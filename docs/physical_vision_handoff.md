@@ -1,5 +1,9 @@
 # SO-101 physical vision handoff
 
+Review: [draft PR #12](https://github.com/drenfr01/rbe501_group_project/pull/12).
+Physical deployment validation remains pending; this document does not authorize
+robot motion.
+
 ## Read this first
 
 Objective: use a fixed external RGB camera and AprilTags to find a stationary

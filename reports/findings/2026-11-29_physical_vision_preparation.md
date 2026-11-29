@@ -1,5 +1,8 @@
 # Physical vision preparation and perception PR validation
 
+Review PR: [#12](https://github.com/drenfr01/rbe501_group_project/pull/12), draft
+and intentionally unmerged.
+
 ## Status
 
 The optional simulated camera/stationary-vision implementation is prepared for
