@@ -11,6 +11,30 @@ describes the existing full-task baseline. Physical vision manipulation remains
 unvalidated. The source scene below has a 50 mm cube; the grasp task compiles
 its configured 25 mm cube without editing that source scene.
 
+### Live-camera MuJoCo pick-and-place viewer
+
+To capture live AprilTag poses from the calibrated USB camera
+(`configs/vision/physical_setup.json`), run the pick-and-place physics in
+MuJoCo, and inspect the trajectory interactively in 3D (never connects to or
+energizes the physical arm):
+
+```bash
+# Capture live from /dev/video0 and launch interactive 3D MuJoCo playback
+LIBGL_ALWAYS_SOFTWARE=1 __GLX_VENDOR_LIBRARY_NAME=mesa \
+  python3 -m scripts.perception.live_sim_pick_place --viewer
+
+# Or replay a previously saved trajectory JSON without opening the camera
+LIBGL_ALWAYS_SOFTWARE=1 __GLX_VENDOR_LIBRARY_NAME=mesa \
+  python3 -m scripts.perception.live_sim_pick_place \
+  --replay /tmp/mujoco_live_replay_traj.json --viewer
+```
+
+Optional flags: `--speed 1.5` (playback speed), `--no-loop` (play once),
+`--save-traj path.json` (save trajectory for offline replay), and
+`--carry-tolerance-m 0.004` (reproduce the stock 4 mm carry handoff tolerance).
+Inside this devcontainer, the `LIBGL_ALWAYS_SOFTWARE=1 __GLX_VENDOR_LIBRARY_NAME=mesa`
+prefix is required so GLFW/MuJoCo opens a software GLX context on `DISPLAY=:1`.
+
 The working MuJoCo scene is `models/so101/so101.xml`. It contains the robot,
 table, floor, lighting, and a 50 mm cube. Simulation uses a 1 ms timestep,
 `implicitfast`, and critically damped position actuators. Cube collisions are
