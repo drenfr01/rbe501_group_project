@@ -34,6 +34,8 @@ def cli_parser() -> argparse.ArgumentParser:
     cli.add_argument("--width", type=int)
     cli.add_argument("--height", type=int)
     cli.add_argument("--fps", type=float, default=30.)
+    cli.add_argument("--focus", type=int, help="Optional manual focus (disables autofocus)")
+    cli.add_argument("--fourcc", help="Optional V4L2/OpenCV fourcc codec, e.g. MJPG")
     files = cli.add_mutually_exclusive_group()
     files.add_argument("--calibration", type=Path)
     files.add_argument("--setup", type=Path)
@@ -148,7 +150,10 @@ def live(args, setup, calibration, sizes, detector) -> None:
     """Open only a camera; Q/Escape stops, S saves a raw calibration frame."""
     fps = setup.fps if setup else args.fps
     camera = UsbCamera(args.device, calibration, fps, width=args.width or 1920, height=args.height or 1080,
-                       backend=BACKENDS[args.backend])
+                       backend=BACKENDS[args.backend], focus=args.focus, fourcc=args.fourcc)
+    if args.focus is not None:
+        for _ in range(12):
+            camera.read_rgb()
     count = saved = 0
     previous_receipt = None
     next_save = time.monotonic()
@@ -182,7 +187,8 @@ def live(args, setup, calibration, sizes, detector) -> None:
             time.sleep(max(0., 1 / fps - (time.monotonic() - start)))
     finally:
         camera.close()
-        cv2.destroyAllWindows()
+        if not args.headless:
+            cv2.destroyAllWindows()
 
 
 def run(args) -> None:

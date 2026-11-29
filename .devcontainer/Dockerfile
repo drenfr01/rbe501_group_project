@@ -13,8 +13,8 @@ RUN set -eux; \
     rm /tmp/miniforge.sh; \
     chown -R vscode:vscode /home/vscode/miniforge3
 
-# SO-101 serial ports on the host are root:dialout (gid 20, same as this image).
-RUN usermod -aG dialout vscode
+# SO-101 serial ports (dialout, gid 20) and USB cameras (video, gid 44) match the host gids.
+RUN usermod -aG dialout,video vscode
 
 USER vscode
 

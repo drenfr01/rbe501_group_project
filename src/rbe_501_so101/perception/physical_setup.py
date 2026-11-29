@@ -70,7 +70,11 @@ class PhysicalSetup:
             raise ValueError("Current destination offset supports translation only; use identity rotation")
         cfg = LocalizationConfig(anchors, float(dimensions[2]), destination_offset_m=tuple(offset.position),
                                  anchor_black_sizes_m={i: sizes[i] for i in anchors})
-        plane = PlaneConfig(table_z_base_m=float(table), tag_black_m=sizes[1], anchor_mode=anchor_mode,
+        residual = record.get("planar_shape_residual_m", PlaneConfig().maximum_shape_residual_m)
+        if not isinstance(residual, (int, float)) or not np.isfinite(residual) or residual <= 0:
+            raise ValueError("Positive planar_shape_residual_m is required when specified")
+        plane = PlaneConfig(table_z_base_m=float(table), tag_black_m=sizes[1],
+                            maximum_shape_residual_m=float(residual), anchor_mode=anchor_mode,
                             destination_black_m=sizes[7])
         fps = record.get("fps")
         if not isinstance(fps, (int, float)) or not np.isfinite(fps) or fps <= 0:
