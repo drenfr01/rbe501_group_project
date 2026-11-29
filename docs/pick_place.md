@@ -1,5 +1,9 @@
 # Full-task pick-and-place environment
 
+The optional [camera/AprilTag pipeline](vision.md) has a separately gated
+[stationary vision pilot](stationary_vision.md). It does not change this
+ground-truth controller or the saved RL policy behavior.
+
 For the current results, review order, checkpoint sharing and physical-robot
 handoff, see the [2026-11-26 team summary](../reports/findings/2026-11-26_team_handoff.md).
 
