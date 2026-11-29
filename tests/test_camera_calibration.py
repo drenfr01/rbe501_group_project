@@ -136,3 +136,68 @@ def test_stream_config_rejects_nonpositive_dimensions() -> None:
     """CameraStreamConfig validates positive width, height, and fps."""
     with pytest.raises(ValueError):
         CameraStreamConfig(width=0)
+
+
+def test_calibration_repository_loads_schema1_intrinsics(tmp_path: Path) -> None:
+    """PR #12 CalibrationRepository must also load schema-1 camera_calibration.json files."""
+    from rbe_501_so101.perception.calibration import CalibrationRepository
+
+    path = tmp_path / "camera_calibration.json"
+    intr = CameraIntrinsics(
+        width=1920,
+        height=1080,
+        camera_matrix=((1500.0, 0.0, 960.0), (0.0, 1500.0, 540.0), (0.0, 0.0, 1.0)),
+        dist_coeffs=(0.05, -0.15, 0.0, 0.0, 0.0),
+        reprojection_rmse_px=0.42,
+        num_frames=25,
+        focus=50,
+        exposure=None,
+        device_name="Logitech C920s",
+    )
+    CameraCalibrationRepository(path).save_intrinsics(intr)
+    loaded = CalibrationRepository(path).load()
+    assert (loaded.width, loaded.height) == (1920, 1080)
+    assert loaded.camera_model == "Logitech C920s"
+    assert loaded.rms_px == pytest.approx(0.42)
+    np.testing.assert_allclose(loaded.intrinsic, intr.k_matrix())
+    np.testing.assert_allclose(loaded.distortion, intr.dist_array())
+
+
+def test_usb_camera_applies_optional_focus_and_fourcc(monkeypatch: pytest.MonkeyPatch) -> None:
+    """UsbCamera configures manual focus and MJPG fourcc when explicitly requested."""
+    from rbe_501_so101.perception.usb_camera import UsbCamera
+
+    props: list[tuple[int, float]] = []
+
+    class FakeCapture:
+        def isOpened(self) -> bool:
+            return True
+
+        def set(self, prop: int, value: float) -> bool:
+            props.append((prop, value))
+            return True
+
+        def release(self) -> None:
+            pass
+
+    monkeypatch.setattr(cv2, "VideoCapture", lambda *_a, **_k: FakeCapture())
+    cam = UsbCamera(0, focus=50, fourcc="MJPG")
+    cam.close()
+    prop_map = dict(props)
+    assert prop_map[cv2.CAP_PROP_AUTOFOCUS] == 0
+    assert prop_map[cv2.CAP_PROP_FOCUS] == 50
+    assert prop_map[cv2.CAP_PROP_FOURCC] == cv2.VideoWriter_fourcc(*"MJPG")
+
+
+def test_physical_setup_loads_project_measured_config() -> None:
+    """Measured configs/vision/physical_setup.json loads cleanly via PhysicalSetup."""
+    from rbe_501_so101.perception.physical_setup import PhysicalSetup
+
+    setup = PhysicalSetup.load(Path("configs/vision/physical_setup.json"), "primary")
+    assert setup.sizes[0] == pytest.approx(0.070)
+    assert setup.sizes[6] == pytest.approx(0.070)
+    assert setup.sizes[7] == pytest.approx(0.070)
+    assert setup.sizes[1] == pytest.approx(0.020)
+    assert setup.plane.maximum_shape_residual_m == pytest.approx(0.003)
+
+

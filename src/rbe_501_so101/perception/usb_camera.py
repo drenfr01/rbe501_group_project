@@ -55,7 +55,8 @@ class UsbCamera:
     """Explicitly opened OpenCV capture with measured intrinsics and RGB output."""
 
     def __init__(self, device: int, calibration: Calibration | None = None, fps: float = 30.,
-                 *, width: int = 1920, height: int = 1080, backend: int = cv2.CAP_ANY) -> None:
+                 *, width: int = 1920, height: int = 1080, backend: int = cv2.CAP_ANY,
+                 focus: int | None = None, fourcc: str | None = None) -> None:
         """Open only on explicit construction, and validate actual frame dimensions later."""
         self.calibration = calibration
         if not np.all(np.isfinite([width, height, fps])) or min(width, height, fps) <= 0:
@@ -65,9 +66,14 @@ class UsbCamera:
         if not self.capture_device.isOpened():
             self.capture_device.release()
             raise OSError(f"Cannot open camera {device}; try --list-cameras, another --device or --backend, and close other camera apps")
+        if fourcc is not None:
+            self.capture_device.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*fourcc))
         self.capture_device.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
         self.capture_device.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
         self.capture_device.set(cv2.CAP_PROP_FPS, fps)
+        if focus is not None:
+            self.capture_device.set(cv2.CAP_PROP_AUTOFOCUS, 0)
+            self.capture_device.set(cv2.CAP_PROP_FOCUS, focus)
 
     def read_rgb(self) -> RawFrame:
         """Timestamp host receipt, not exposure; inspect actual shape before physical calibration."""

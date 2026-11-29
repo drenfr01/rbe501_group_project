@@ -1,0 +1,49 @@
+{
+  "status": "MEASURED_FOR_LOCALIZATION_VALIDATION",
+  "camera_model": "Logitech C920s (manual focus 50)",
+  "resolution_width_height": [1920, 1080],
+  "fps": 30,
+  "calibration_file": "../../data/calibration/camera_calibration.json",
+  "measurements_verified": true,
+  "table_z_base_m": -0.0025,
+  "approximate_camera_position_in_robot_base_m": [0.355, -0.415, 0.335],
+  "base_from_anchor_a_4x4": [
+    [0.0, 1.0, 0.0, 0.0959853],
+    [-1.0, 0.0, 0.0, -0.1397],
+    [0.0, 0.0, 1.0, -0.0025],
+    [0.0, 0.0, 0.0, 1.0]
+  ],
+  "base_from_anchor_b_4x4": [
+    [0.0, 1.0, 0.0, 0.3563353],
+    [-1.0, 0.0, 0.0, 0.2032],
+    [0.0, 0.0, 1.0, -0.0025],
+    [0.0, 0.0, 0.0, 1.0]
+  ],
+  "tag_dictionary": "DICT_APRILTAG_36h11",
+  "black_square_sizes_m": {
+    "0": 0.070,
+    "6": 0.070,
+    "7": 0.070,
+    "1": 0.020,
+    "2": 0.020,
+    "3": 0.020,
+    "4": 0.020,
+    "5": 0.020,
+    "10": 0.020
+  },
+  "cube_dimensions_m": [0.0254, 0.0254, 0.0254],
+  "planar_shape_residual_m": 0.003,
+  "destination_tag_from_cube_center_4x4": [
+    [1.0, 0.0, 0.0, -0.08509],
+    [0.0, 1.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0, 0.0127],
+    [0.0, 0.0, 0.0, 1.0]
+  ],
+  "board_squares_xy": [7, 5],
+  "board_square_length_m": 0.025,
+  "board_marker_length_m": 0.018,
+  "board_marker_ids": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+  "board_legacy_pattern": false,
+  "printed_tag_sheet_verified_against_opencv": true,
+  "printed_charuco_board_verified": true
+}

@@ -66,6 +66,16 @@ class CalibrationRepository:
     def load(self) -> Calibration:
         """Validate recorded camera parameters instead of accepting template placeholders."""
         record = json.loads(self.path.read_text(encoding="utf-8"))
+        if record.get("schema") == CALIBRATION_SCHEMA_VERSION and isinstance(record.get("intrinsics"), dict):
+            raw = record["intrinsics"]
+            return Calibration(
+                width=int(raw["width"]),
+                height=int(raw["height"]),
+                intrinsic=np.asarray(raw["camera_matrix"], dtype=float),
+                distortion=np.asarray(raw["dist_coeffs"], dtype=float),
+                camera_model=str(raw.get("device_name") or "unknown"),
+                rms_px=float(raw["reprojection_rmse_px"]),
+            )
         record.pop("metadata", None)
         record["intrinsic"] = np.asarray(record["intrinsic"], dtype=float)
         record["distortion"] = np.asarray(record["distortion"], dtype=float)
