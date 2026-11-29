@@ -2,6 +2,7 @@
 MUJOCO_LOG.TXT
 
 # Experiments
+experiments/
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

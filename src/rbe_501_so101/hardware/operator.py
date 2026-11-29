@@ -2,8 +2,6 @@
 
 import select
 import sys
-import termios
-import tty
 from collections import deque
 from collections.abc import Iterable
 from types import TracebackType
@@ -30,12 +28,19 @@ class TerminalKeys:
     """Single-key reads from stdin in cbreak mode; use as a context manager."""
 
     def __enter__(self) -> Self:
+        if sys.platform == "win32":
+            raise RuntimeError("TerminalKeys requires a POSIX terminal; use Linux or the devcontainer")
+        import termios
+        import tty
+
         self._fd = sys.stdin.fileno()
         self._saved = termios.tcgetattr(self._fd)
         tty.setcbreak(self._fd)
         return self
 
     def __exit__(self, kind: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None) -> None:
+        import termios
+
         termios.tcsetattr(self._fd, termios.TCSADRAIN, self._saved)
 
     def poll(self, timeout_s: float) -> str | None:
@@ -45,6 +50,9 @@ class TerminalKeys:
 
     def prompt(self, text: str) -> str:
         """Read a full line with normal echo, then return to cbreak mode."""
+        import termios
+        import tty
+
         termios.tcsetattr(self._fd, termios.TCSADRAIN, self._saved)
         try:
             return input(text)

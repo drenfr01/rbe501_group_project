@@ -18,9 +18,10 @@ def test_follower_config_carries_the_p_gain():
 
 
 def test_follower_config_is_accepted_by_lerobot():
-    from lerobot.robots.so_follower import SO101FollowerConfig
+    """Validate real LeRobot config when the optional hardware package is installed."""
+    follower = pytest.importorskip("lerobot.robots.so_follower", reason="LeRobot is an optional hardware dependency")
 
-    robot_cfg = SO101FollowerConfig(**follower_config_kwargs(replace(HardwareConfig(), position_p_gain=24)))
+    robot_cfg = follower.SO101FollowerConfig(**follower_config_kwargs(replace(HardwareConfig(), position_p_gain=24)))
     assert robot_cfg.position_p_coefficient == 24
 
 

@@ -3,8 +3,16 @@
 import numpy as np
 import pytest
 
-from rbe_501_so101.hardware.operator import OperatorAbortPolicy, ScriptedKeys, redraw_text
+from rbe_501_so101.hardware.operator import OperatorAbortPolicy, ScriptedKeys, TerminalKeys, redraw_text
 from rbe_501_so101.hardware.safety import SafetyAbort
+
+
+def test_terminal_keys_explain_windows_limitation(monkeypatch):
+    """Simulation imports stay portable; actual terminal input requires POSIX."""
+    monkeypatch.setattr("sys.platform", "win32")
+    with pytest.raises(RuntimeError, match="POSIX terminal"):
+        with TerminalKeys():
+            pass
 
 
 class _ZeroPolicy:

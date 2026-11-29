@@ -146,7 +146,7 @@ def _relative_script(script: Path, repo_root: Path) -> str:
     """Script path relative to the repo root (absolute if it lies outside)."""
     resolved = script.resolve()
     root = repo_root.resolve()
-    return str(resolved.relative_to(root)) if resolved.is_relative_to(root) else str(resolved)
+    return resolved.relative_to(root).as_posix() if resolved.is_relative_to(root) else resolved.as_posix()
 
 
 def _package_version(name: str) -> PackageVersion:
