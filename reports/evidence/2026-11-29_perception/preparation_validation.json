@@ -1,0 +1,27 @@
+{
+  "full_regression": {
+    "tests": "522",
+    "failures": "0",
+    "errors": "0",
+    "skipped": "1",
+    "time": "55.989"
+  },
+  "passed": 521,
+  "new_physical_preparation_tests": 20,
+  "physical_camera_tested": false,
+  "robot_bus_opened": false,
+  "default_size_comparison_records": 712,
+  "default_size_records_exactly_unchanged": true,
+  "rechecked_random_pick_place": {
+    "attempted": 16,
+    "successful": 16,
+    "warning_episodes": 0,
+    "robot_table_contact_episodes": 0
+  },
+  "torch_version": "2.14.1+cu130",
+  "torch_cuda_runtime": "13.0",
+  "gpu": "NVIDIA GeForce RTX 5070",
+  "cuda_tensor_sum_0_to_99": 4950,
+  "main_integrated": "57fa6ca",
+  "historical_artifacts_restored": 491
+}

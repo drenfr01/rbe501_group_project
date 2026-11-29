@@ -66,7 +66,8 @@ with the commands below. Do not infer neural weights exist from a report.
 | Historical fresh planar test (40 scenes) | 40/40; 0.319 mm mean XY, 0.379 mm p95, 0.053-degree mean yaw | Initial stationary engineering targets met in ideal rendered images |
 | Vision-based simulated reaching | 1 fixed + 8 randomized successes | 9/9 total, not physical validation |
 | Vision-based simulated full task | 1 fixed + 16 randomized successes | 17/17; random placement 2.95 mm mean / 4.56 mm max XY |
-| Historical regression | 497 passed, 1 optional LeRobot skip; later overlay checks 44 passed | See preparation report for latest full-suite result |
+| Historical regression | 497 passed, 1 optional LeRobot skip; later overlay checks 44 passed | Historical milestones |
+| Final preparation regression | **521 passed, 1 optional LeRobot skip** | Latest result after incorporating main; [preparation report](../reports/findings/2026-11-29_physical_vision_preparation.md) |
 | USB discovery/capture/configuration | Mock and recorded-image tests | Prepared, **no camera connected/tested** |
 | Physical calibration, robot-frame localization, grasping | Pending | No fabricated camera matrix or surveyed anchor pose |
 

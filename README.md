@@ -2,6 +2,15 @@
 
 A Gripping Story: Sim2Real with the SO-101 robot
 
+For the current camera/perception work, start with the self-contained
+[physical vision handoff](docs/physical_vision_handoff.md), including camera-only
+USB commands, calibration/survey instructions, milestone gates and a starter
+prompt for another Codex session. [Stationary vision](docs/stationary_vision.md)
+documents the validated simulation pilot; [pick-and-place](docs/pick_place.md)
+describes the existing full-task baseline. Physical vision manipulation remains
+unvalidated. The source scene below has a 50 mm cube; the grasp task compiles
+its configured 25 mm cube without editing that source scene.
+
 The working MuJoCo scene is `models/so101/so101.xml`. It contains the robot,
 table, floor, lighting, and a 50 mm cube. Simulation uses a 1 ms timestep,
 `implicitfast`, and critically damped position actuators. Cube collisions are
@@ -18,7 +27,8 @@ does not move the TCP relative to that body.
 Position-only damped least-squares IK uses five arm joints, their joint limits,
 and one site Jacobian. Gripper opening is commanded separately and held at 40
 degrees during the IK test. The test target remains 6 cm above the cube's initial
-center; orientation, grasp planning, and RL are future work.
+center. This basic position-IK test does not exercise the full orientation-aware
+grasp/RL/vision workflows linked above.
 
 Gravity compensation is disabled in the MJCF (`gravcomp="0"`), and the
 reach backend caps joint torque at the servo stall torque, so the arm sags

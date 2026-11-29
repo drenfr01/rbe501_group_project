@@ -1,5 +1,9 @@
 # Optional fixed-camera AprilTag perception
 
+For USB discovery, physical calibration/survey, remaining hardware interfaces
+and the next teammate/Codex milestones, read the
+[self-contained physical vision handoff](physical_vision_handoff.md).
+
 The camera renders real dictionary-generated tag textures and the detector
 processes those RGB pixels. No detected pose is read from MuJoCo. The original
 multi-face/full-3D localization gate failed. A separate **stationary top-tag,
