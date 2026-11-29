@@ -1,0 +1,57 @@
+{
+  "count_per_stage": 16,
+  "development_seed": 129000,
+  "fresh_seed": 529000,
+  "fresh_count": 40,
+  "workspace": {
+    "axis_xy": [
+      -0.1611647,
+      0.0
+    ],
+    "radius_m": [
+      0.175,
+      0.205
+    ],
+    "bearing_deg": [
+      -32.0,
+      -12.0
+    ],
+    "transfer_deg": [
+      10.0,
+      12.0
+    ],
+    "fixed_radius_m": 0.19,
+    "fixed_pickup_deg": -28.0,
+    "fixed_destination_deg": -16.0,
+    "center_z_m": 0.4875,
+    "pickup_radius_m": [
+      0.185,
+      0.195
+    ],
+    "pickup_bearing_deg": [
+      -30.0,
+      -26.0
+    ],
+    "expanded_transfer_deg": [
+      11.0,
+      12.0
+    ]
+  },
+  "observation": {
+    "joint_deg": [
+      -60.0,
+      -45.0,
+      60.0,
+      20.0,
+      0.0,
+      45.0
+    ],
+    "minimum_clearance_m": 0.01
+  },
+  "acceptance": {
+    "rate_min": 0.95,
+    "mean_xy_mm_max": 2.0,
+    "p95_xy_mm_max": 3.0,
+    "mean_yaw_deg_max": 2.0
+  }
+}

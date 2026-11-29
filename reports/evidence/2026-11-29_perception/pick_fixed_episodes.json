@@ -1,0 +1,50 @@
+[
+  {
+    "seed": 329000,
+    "stage": "fixed",
+    "pickup": [
+      0.006595342643196139,
+      -0.08919959692931925,
+      0.4875
+    ],
+    "destination": [
+      0.0214750222282806,
+      -0.052371097605229844,
+      0.4875
+    ],
+    "mode": "pick-place",
+    "feedback": "initial vision poses + hand-relative propagation + simulated contact/velocity guards",
+    "initial_cube_estimate": [
+      0.006942612166005141,
+      -0.08923161158108352,
+      0.48749999999999993
+    ],
+    "initial_destination_estimate": [
+      0.021759674646336852,
+      -0.05251902216136026,
+      0.48749999999999993
+    ],
+    "success": true,
+    "failure": "",
+    "phase": "settle",
+    "steps": 444,
+    "robot_table_contact_steps": 0,
+    "mujoco_warning": false,
+    "true_final_cube": [
+      0.02263062946445082,
+      -0.05524686024321371,
+      0.4873922445797833
+    ],
+    "true_final_xy_error_mm": 3.099264240801822,
+    "return_to_observation": true,
+    "final_camera_cube": [
+      0.02297915428036032,
+      -0.05533942698490042,
+      0.48749999999999993
+    ],
+    "final_camera_error_mm": 0.3763633501550833,
+    "verified_destination_xy_mm": 3.072753479608581,
+    "vision_placement_verified": true,
+    "true_supported_ungrasped": true
+  }
+]

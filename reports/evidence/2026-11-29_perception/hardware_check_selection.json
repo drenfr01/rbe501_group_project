@@ -1,0 +1,116 @@
+{
+  "selected": {
+    "experiment": "E",
+    "anchors": "joint",
+    "gate": {
+      "passed": true,
+      "checks": {
+        "localization_rate": true,
+        "mean_xy_le_2mm": true,
+        "p95_xy_le_3mm": true,
+        "mean_yaw_le_2deg": true
+      },
+      "attempted": 48,
+      "localized": 48
+    },
+    "mean_xy_mm": 0.3265483274866759
+  },
+  "candidates": [
+    {
+      "experiment": "E",
+      "anchors": "primary",
+      "gate": {
+        "passed": true,
+        "checks": {
+          "localization_rate": true,
+          "mean_xy_le_2mm": true,
+          "p95_xy_le_3mm": true,
+          "mean_yaw_le_2deg": true
+        },
+        "attempted": 48,
+        "localized": 48
+      },
+      "mean_xy_mm": 0.5981319507672932
+    },
+    {
+      "experiment": "E",
+      "anchors": "joint",
+      "gate": {
+        "passed": true,
+        "checks": {
+          "localization_rate": true,
+          "mean_xy_le_2mm": true,
+          "p95_xy_le_3mm": true,
+          "mean_yaw_le_2deg": true
+        },
+        "attempted": 48,
+        "localized": 48
+      },
+      "mean_xy_mm": 0.3265483274866759
+    },
+    {
+      "experiment": "F1",
+      "anchors": "primary",
+      "gate": {
+        "passed": true,
+        "checks": {
+          "localization_rate": true,
+          "mean_xy_le_2mm": true,
+          "p95_xy_le_3mm": true,
+          "mean_yaw_le_2deg": true
+        },
+        "attempted": 48,
+        "localized": 48
+      },
+      "mean_xy_mm": 0.550239470758196
+    },
+    {
+      "experiment": "F1",
+      "anchors": "joint",
+      "gate": {
+        "passed": true,
+        "checks": {
+          "localization_rate": true,
+          "mean_xy_le_2mm": true,
+          "p95_xy_le_3mm": true,
+          "mean_yaw_le_2deg": true
+        },
+        "attempted": 48,
+        "localized": 48
+      },
+      "mean_xy_mm": 0.3040291379962499
+    },
+    {
+      "experiment": "F2",
+      "anchors": "primary",
+      "gate": {
+        "passed": true,
+        "checks": {
+          "localization_rate": true,
+          "mean_xy_le_2mm": true,
+          "p95_xy_le_3mm": true,
+          "mean_yaw_le_2deg": true
+        },
+        "attempted": 48,
+        "localized": 48
+      },
+      "mean_xy_mm": 0.5182428442376182
+    },
+    {
+      "experiment": "F2",
+      "anchors": "joint",
+      "gate": {
+        "passed": true,
+        "checks": {
+          "localization_rate": true,
+          "mean_xy_le_2mm": true,
+          "p95_xy_le_3mm": true,
+          "mean_yaw_le_2deg": true
+        },
+        "attempted": 48,
+        "localized": 48
+      },
+      "mean_xy_mm": 0.3105103089456742
+    }
+  ]
+}

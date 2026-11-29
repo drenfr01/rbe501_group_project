@@ -1,0 +1,239 @@
+{
+  "all": {
+    "trials": 108,
+    "localized": 77,
+    "success_rate": 0.7129629629629629,
+    "position_error_mm": {
+      "mean": 7.080880948751207,
+      "max": 13.847796125479498,
+      "p95": 11.088877187904139
+    },
+    "yaw_error_deg": {
+      "mean": 0.09005959422749649,
+      "max": 0.41081042378053745,
+      "p95": 0.2373324323235671
+    },
+    "destination_error_mm": {
+      "mean": 0.6805996212181443,
+      "max": 0.7128044186948845,
+      "p95": 0.7128044186948845
+    },
+    "abs_xyz_mm": {
+      "mean": [
+        0.8503527064194529,
+        4.909822899594065,
+        4.829840123909569
+      ],
+      "max": [
+        2.9482227601984774,
+        11.575631772274983,
+        7.005312866655233
+      ]
+    },
+    "failures": {
+      "Missing cube tag": 31
+    },
+    "capture_and_detection_ms": {
+      "mean": 42.283064814775436,
+      "max": 208.35100000113016
+    },
+    "reprojection_px": {
+      "mean": 0.0372709425135836,
+      "max": 0.21288459226715328
+    }
+  },
+  "anchor_a_only": {
+    "trials": 108,
+    "localized": 77,
+    "success_rate": 0.7129629629629629,
+    "position_error_mm": {
+      "mean": 7.080880948751207,
+      "max": 13.847796125479498,
+      "p95": 11.088877187904139
+    },
+    "yaw_error_deg": {
+      "mean": 0.09005959422749649,
+      "max": 0.41081042378053745,
+      "p95": 0.2373324323235671
+    },
+    "destination_error_mm": {
+      "mean": 0.6805996212181443,
+      "max": 0.7128044186948845,
+      "p95": 0.7128044186948845
+    },
+    "abs_xyz_mm": {
+      "mean": [
+        0.8503527064194529,
+        4.909822899594065,
+        4.829840123909569
+      ],
+      "max": [
+        2.9482227601984774,
+        11.575631772274983,
+        7.005312866655233
+      ]
+    },
+    "failures": {
+      "Missing cube tag": 31
+    },
+    "capture_and_detection_ms": {
+      "mean": 42.283064814775436,
+      "max": 208.35100000113016
+    },
+    "reprojection_px": {
+      "mean": 0.03765940332002304,
+      "max": 0.21288459226715328
+    }
+  },
+  "anchor_b_only": {
+    "trials": 108,
+    "localized": 48,
+    "success_rate": 0.4444444444444444,
+    "position_error_mm": {
+      "mean": 5.040870530548016,
+      "max": 10.500118703979174,
+      "p95": 8.17806837778167
+    },
+    "yaw_error_deg": {
+      "mean": 0.08778374165655123,
+      "max": 0.3724088260429063,
+      "p95": 0.2220164195922182
+    },
+    "destination_error_mm": {
+      "mean": 3.1372604571870624,
+      "max": 3.816516129212089,
+      "p95": 3.816516129212089
+    },
+    "abs_xyz_mm": {
+      "mean": [
+        2.0923657271278873,
+        2.1030039263057962,
+        3.7095292462933007
+      ],
+      "max": [
+        4.179527912948973,
+        7.862786285343898,
+        6.136312217093042
+      ]
+    },
+    "failures": {
+      "Missing cube tag": 24,
+      "Missing table anchor": 36
+    },
+    "capture_and_detection_ms": {
+      "mean": 42.283064814775436,
+      "max": 208.35100000113016
+    },
+    "reprojection_px": {
+      "mean": 0.037296515573585036,
+      "max": 0.21288459226715328
+    }
+  },
+  "complete_image_occlusion": {
+    "trials": 108,
+    "localized": 0,
+    "success_rate": 0.0,
+    "failures": {
+      "Missing cube tag": 108
+    }
+  },
+  "no_anchor": {
+    "trials": 108,
+    "localized": 0,
+    "success_rate": 0.0,
+    "failures": {
+      "Missing table anchor": 108
+    },
+    "capture_and_detection_ms": {
+      "mean": 42.283064814775436,
+      "max": 208.35100000113016
+    },
+    "reprojection_px": {
+      "mean": 0.037921706257946435,
+      "max": 0.21288459226715328
+    }
+  },
+  "no_cube": {
+    "trials": 108,
+    "localized": 0,
+    "success_rate": 0.0,
+    "failures": {
+      "Missing cube tag": 108
+    },
+    "capture_and_detection_ms": {
+      "mean": 42.283064814775436,
+      "max": 208.35100000113016
+    },
+    "reprojection_px": {
+      "mean": 0.03262684042230292,
+      "max": 0.05051906999801322
+    }
+  },
+  "partial_image_occlusion": {
+    "trials": 108,
+    "localized": 0,
+    "success_rate": 0.0,
+    "failures": {
+      "Missing cube tag": 108
+    }
+  },
+  "side_only": {
+    "trials": 108,
+    "localized": 0,
+    "success_rate": 0.0,
+    "failures": {
+      "Missing cube tag": 108
+    },
+    "capture_and_detection_ms": {
+      "mean": 42.283064814775436,
+      "max": 208.35100000113016
+    },
+    "reprojection_px": {
+      "mean": 0.03262684042230292,
+      "max": 0.05051906999801322
+    }
+  },
+  "top_only": {
+    "trials": 108,
+    "localized": 77,
+    "success_rate": 0.7129629629629629,
+    "position_error_mm": {
+      "mean": 7.080880948751207,
+      "max": 13.847796125479498,
+      "p95": 11.088877187904139
+    },
+    "yaw_error_deg": {
+      "mean": 0.09005959422749649,
+      "max": 0.41081042378053745,
+      "p95": 0.2373324323235671
+    },
+    "destination_error_mm": {
+      "mean": 0.6805996212181443,
+      "max": 0.7128044186948845,
+      "p95": 0.7128044186948845
+    },
+    "abs_xyz_mm": {
+      "mean": [
+        0.8503527064194529,
+        4.909822899594065,
+        4.829840123909569
+      ],
+      "max": [
+        2.9482227601984774,
+        11.575631772274983,
+        7.005312866655233
+      ]
+    },
+    "failures": {
+      "Missing cube tag": 31
+    },
+    "capture_and_detection_ms": {
+      "mean": 42.283064814775436,
+      "max": 208.35100000113016
+    },
+    "reprojection_px": {
+      "mean": 0.0372709425135836,
+      "max": 0.21288459226715328
+    }
+  }
+}

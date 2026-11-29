@@ -1,0 +1,770 @@
+[
+  {
+    "seed": 429000,
+    "stage": "random_both",
+    "pickup": [
+      -0.00655903570995256,
+      -0.08902371782912537,
+      0.4875
+    ],
+    "destination": [
+      0.007120039184903892,
+      -0.059231582151378206,
+      0.4875
+    ],
+    "mode": "pick-place",
+    "feedback": "initial vision poses + hand-relative propagation + simulated contact/velocity guards",
+    "initial_cube_estimate": [
+      -0.006248891379129512,
+      -0.08905865566022322,
+      0.48749999999999993
+    ],
+    "initial_destination_estimate": [
+      0.007350805538862443,
+      -0.05937482459646895,
+      0.48749999999999993
+    ],
+    "success": true,
+    "failure": "",
+    "phase": "settle",
+    "steps": 446,
+    "robot_table_contact_steps": 0,
+    "mujoco_warning": false,
+    "true_final_cube": [
+      0.008307084449308402,
+      -0.06326277957654158,
+      0.4873922445797833
+    ],
+    "true_final_xy_error_mm": 4.2023361527118475,
+    "return_to_observation": true,
+    "final_camera_cube": [
+      0.008647597374447535,
+      -0.06337133072441181,
+      0.48749999999999993
+    ],
+    "final_camera_error_mm": 0.3732876498777555,
+    "verified_destination_xy_mm": 4.20163424104538,
+    "vision_placement_verified": true,
+    "true_supported_ungrasped": true
+  },
+  {
+    "seed": 429001,
+    "stage": "random_both",
+    "pickup": [
+      0.006616447970313466,
+      -0.1003857759039561,
+      0.4875
+    ],
+    "destination": [
+      0.023727350659573015,
+      -0.06358260155870792,
+      0.4875
+    ],
+    "mode": "pick-place",
+    "feedback": "initial vision poses + hand-relative propagation + simulated contact/velocity guards",
+    "initial_cube_estimate": [
+      0.0069435160371775495,
+      -0.10044662804500845,
+      0.48749999999999993
+    ],
+    "initial_destination_estimate": [
+      0.024032626809691426,
+      -0.06374855469959062,
+      0.48749999999999993
+    ],
+    "success": true,
+    "failure": "",
+    "phase": "settle",
+    "steps": 483,
+    "robot_table_contact_steps": 0,
+    "mujoco_warning": false,
+    "true_final_cube": [
+      0.023382637289072136,
+      -0.06812875650252528,
+      0.4873922445797833
+    ],
+    "true_final_xy_error_mm": 4.559205202773525,
+    "return_to_observation": true,
+    "final_camera_cube": [
+      0.02370763915763402,
+      -0.06821758034482486,
+      0.48749999999999993
+    ],
+    "final_camera_error_mm": 0.35373306942440236,
+    "verified_destination_xy_mm": 4.480826619246847,
+    "vision_placement_verified": true,
+    "true_supported_ungrasped": true
+  },
+  {
+    "seed": 429002,
+    "stage": "random_both",
+    "pickup": [
+      0.01371645817066866,
+      -0.08487619992759621,
+      0.4875
+    ],
+    "destination": [
+      0.027126859894204713,
+      -0.04830814910417122,
+      0.4875
+    ],
+    "mode": "pick-place",
+    "feedback": "initial vision poses + hand-relative propagation + simulated contact/velocity guards",
+    "initial_cube_estimate": [
+      0.01407662091085532,
+      -0.08494481115194429,
+      0.48749999999999993
+    ],
+    "initial_destination_estimate": [
+      0.027421107492163282,
+      -0.04846619123773431,
+      0.48749999999999993
+    ],
+    "success": true,
+    "failure": "",
+    "phase": "settle",
+    "steps": 442,
+    "robot_table_contact_steps": 0,
+    "mujoco_warning": false,
+    "true_final_cube": [
+      0.02864119689476985,
+      -0.0511545700850426,
+      0.4873922445797833
+    ],
+    "true_final_xy_error_mm": 3.2241788026760236,
+    "return_to_observation": true,
+    "final_camera_cube": [
+      0.028993070981576607,
+      -0.051260886326297994,
+      0.48749999999999993
+    ],
+    "final_camera_error_mm": 0.3830531884607773,
+    "verified_destination_xy_mm": 3.2064606422175985,
+    "vision_placement_verified": true,
+    "true_supported_ungrasped": true
+  },
+  {
+    "seed": 429003,
+    "stage": "random_both",
+    "pickup": [
+      0.013491503576019304,
+      -0.10464703098121703,
+      0.4875
+    ],
+    "destination": [
+      0.0313157041516989,
+      -0.06638587619644973,
+      0.4875
+    ],
+    "mode": "pick-place",
+    "feedback": "initial vision poses + hand-relative propagation + simulated contact/velocity guards",
+    "initial_cube_estimate": [
+      0.013847741148809573,
+      -0.10471991103650104,
+      0.48749999999999993
+    ],
+    "initial_destination_estimate": [
+      0.031634787010016346,
+      -0.06656884197617316,
+      0.48749999999999993
+    ],
+    "success": true,
+    "failure": "",
+    "phase": "settle",
+    "steps": 456,
+    "robot_table_contact_steps": 0,
+    "mujoco_warning": false,
+    "true_final_cube": [
+      0.03335982915646954,
+      -0.06876385552402349,
+      0.4873922445797833
+    ],
+    "true_final_xy_error_mm": 3.1357985773159465,
+    "return_to_observation": true,
+    "final_camera_cube": [
+      0.03371501093456514,
+      -0.06887871480078958,
+      0.48749999999999993
+    ],
+    "final_camera_error_mm": 0.3885331166162978,
+    "verified_destination_xy_mm": 3.108511547697164,
+    "vision_placement_verified": true,
+    "true_supported_ungrasped": true
+  },
+  {
+    "seed": 429004,
+    "stage": "random_both",
+    "pickup": [
+      0.011574437411725036,
+      -0.07783389855967267,
+      0.4875
+    ],
+    "destination": [
+      0.022485187482244484,
+      -0.046579439525429873,
+      0.4875
+    ],
+    "mode": "pick-place",
+    "feedback": "initial vision poses + hand-relative propagation + simulated contact/velocity guards",
+    "initial_cube_estimate": [
+      0.011887226375411342,
+      -0.07789368598973881,
+      0.48749999999999993
+    ],
+    "initial_destination_estimate": [
+      0.022745671742470414,
+      -0.046722168068500186,
+      0.48749999999999993
+    ],
+    "success": true,
+    "failure": "",
+    "phase": "settle",
+    "steps": 445,
+    "robot_table_contact_steps": 0,
+    "mujoco_warning": false,
+    "true_final_cube": [
+      0.024331503085221497,
+      -0.048035419378667274,
+      0.4873922445797833
+    ],
+    "true_final_xy_error_mm": 2.351331248214418,
+    "return_to_observation": true,
+    "final_camera_cube": [
+      0.024659288537798196,
+      -0.04811631006192699,
+      0.48749999999999993
+    ],
+    "final_camera_error_mm": 0.35439783847375583,
+    "verified_destination_xy_mm": 2.367606626362713,
+    "vision_placement_verified": true,
+    "true_supported_ungrasped": true
+  },
+  {
+    "seed": 429005,
+    "stage": "random_both",
+    "pickup": [
+      0.011053684452138418,
+      -0.08067076960184406,
+      0.4875
+    ],
+    "destination": [
+      0.02248722864797162,
+      -0.04938536337153659,
+      0.4875
+    ],
+    "mode": "pick-place",
+    "feedback": "initial vision poses + hand-relative propagation + simulated contact/velocity guards",
+    "initial_cube_estimate": [
+      0.011388474166427548,
+      -0.08073192831490664,
+      0.48749999999999993
+    ],
+    "initial_destination_estimate": [
+      0.02273394899752751,
+      -0.04952955853514748,
+      0.48749999999999993
+    ],
+    "success": true,
+    "failure": "",
+    "phase": "settle",
+    "steps": 445,
+    "robot_table_contact_steps": 0,
+    "mujoco_warning": false,
+    "true_final_cube": [
+      0.023833011536451773,
+      -0.05229579460856049,
+      0.4873922445797833
+    ],
+    "true_final_xy_error_mm": 3.206515486999944,
+    "return_to_observation": true,
+    "final_camera_cube": [
+      0.02417103199763959,
+      -0.05238987960942136,
+      0.48749999999999993
+    ],
+    "final_camera_error_mm": 0.3670436177011016,
+    "verified_destination_xy_mm": 3.2010379874575703,
+    "vision_placement_verified": true,
+    "true_supported_ungrasped": true
+  },
+  {
+    "seed": 429006,
+    "stage": "random_both",
+    "pickup": [
+      0.006349446039887963,
+      -0.08691395960743636,
+      0.4875
+    ],
+    "destination": [
+      0.02025062482298748,
+      -0.05199524418142435,
+      0.4875
+    ],
+    "mode": "pick-place",
+    "feedback": "initial vision poses + hand-relative propagation + simulated contact/velocity guards",
+    "initial_cube_estimate": [
+      0.006642141036695998,
+      -0.08695083553141801,
+      0.48749999999999993
+    ],
+    "initial_destination_estimate": [
+      0.02051959759799557,
+      -0.05214556339495162,
+      0.48749999999999993
+    ],
+    "success": true,
+    "failure": "",
+    "phase": "settle",
+    "steps": 446,
+    "robot_table_contact_steps": 0,
+    "mujoco_warning": false,
+    "true_final_cube": [
+      0.021832422545387288,
+      -0.05312087509164937,
+      0.4873922445797833
+    ],
+    "true_final_xy_error_mm": 1.9414244720419134,
+    "return_to_observation": true,
+    "final_camera_cube": [
+      0.022138423731337342,
+      -0.05318576516164639,
+      0.48749999999999993
+    ],
+    "final_camera_error_mm": 0.3308454120248162,
+    "verified_destination_xy_mm": 1.9242187415741454,
+    "vision_placement_verified": true,
+    "true_supported_ungrasped": true
+  },
+  {
+    "seed": 429007,
+    "stage": "random_both",
+    "pickup": [
+      0.0214603292765268,
+      -0.09207018611794844,
+      0.4875
+    ],
+    "destination": [
+      0.034906277395137686,
+      -0.0581806867728573,
+      0.4875
+    ],
+    "mode": "pick-place",
+    "feedback": "initial vision poses + hand-relative propagation + simulated contact/velocity guards",
+    "initial_cube_estimate": [
+      0.0217707042527851,
+      -0.09212864136588511,
+      0.48749999999999993
+    ],
+    "initial_destination_estimate": [
+      0.03525191292137772,
+      -0.05835609635401537,
+      0.48749999999999993
+    ],
+    "success": true,
+    "failure": "",
+    "phase": "settle",
+    "steps": 459,
+    "robot_table_contact_steps": 0,
+    "mujoco_warning": false,
+    "true_final_cube": [
+      0.037342330408503266,
+      -0.058844155200522386,
+      0.4873922445797833
+    ],
+    "true_final_xy_error_mm": 2.5247860579534067,
+    "return_to_observation": true,
+    "final_camera_cube": [
+      0.03763019294149089,
+      -0.05892862022528994,
+      0.48749999999999993
+    ],
+    "final_camera_error_mm": 0.31876384654862755,
+    "verified_destination_xy_mm": 2.446221461202712,
+    "vision_placement_verified": true,
+    "true_supported_ungrasped": true
+  },
+  {
+    "seed": 429008,
+    "stage": "random_both",
+    "pickup": [
+      0.00835272756855035,
+      -0.07735042668942713,
+      0.4875
+    ],
+    "destination": [
+      0.019695208591654967,
+      -0.04482120282537451,
+      0.4875
+    ],
+    "mode": "pick-place",
+    "feedback": "initial vision poses + hand-relative propagation + simulated contact/velocity guards",
+    "initial_cube_estimate": [
+      0.008630017166302822,
+      -0.07736887800125379,
+      0.48749999999999993
+    ],
+    "initial_destination_estimate": [
+      0.019996837957555025,
+      -0.04495793375768116,
+      0.48749999999999993
+    ],
+    "success": true,
+    "failure": "",
+    "phase": "settle",
+    "steps": 442,
+    "robot_table_contact_steps": 0,
+    "mujoco_warning": false,
+    "true_final_cube": [
+      0.021903189074303015,
+      -0.04573888100302062,
+      0.4873922445797833
+    ],
+    "true_final_xy_error_mm": 2.391089929191831,
+    "return_to_observation": true,
+    "final_camera_cube": [
+      0.022198688241476,
+      -0.04578507561079105,
+      0.48749999999999993
+    ],
+    "final_camera_error_mm": 0.31790711828677803,
+    "verified_destination_xy_mm": 2.352085950378715,
+    "vision_placement_verified": true,
+    "true_supported_ungrasped": true
+  },
+  {
+    "seed": 429009,
+    "stage": "random_both",
+    "pickup": [
+      0.006663875235955269,
+      -0.084975153979882,
+      0.4875
+    ],
+    "destination": [
+      0.0197492991150906,
+      -0.05154931991617695,
+      0.4875
+    ],
+    "mode": "pick-place",
+    "feedback": "initial vision poses + hand-relative propagation + simulated contact/velocity guards",
+    "initial_cube_estimate": [
+      0.006976428038901861,
+      -0.08501886085064064,
+      0.48749999999999993
+    ],
+    "initial_destination_estimate": [
+      0.020002284415542082,
+      -0.051701065019949824,
+      0.48749999999999993
+    ],
+    "success": true,
+    "failure": "",
+    "phase": "settle",
+    "steps": 446,
+    "robot_table_contact_steps": 0,
+    "mujoco_warning": false,
+    "true_final_cube": [
+      0.020443129926203236,
+      -0.05393255509936079,
+      0.4873922445797833
+    ],
+    "true_final_xy_error_mm": 2.482178706865106,
+    "return_to_observation": true,
+    "final_camera_cube": [
+      0.020772251116539686,
+      -0.05402112072369861,
+      0.48749999999999993
+    ],
+    "final_camera_error_mm": 0.35745747094185365,
+    "verified_destination_xy_mm": 2.4444850560276277,
+    "vision_placement_verified": true,
+    "true_supported_ungrasped": true
+  },
+  {
+    "seed": 429010,
+    "stage": "random_both",
+    "pickup": [
+      0.004790735507235189,
+      -0.08688960126302851,
+      0.4875
+    ],
+    "destination": [
+      0.017621136318673902,
+      -0.05591631348610645,
+      0.4875
+    ],
+    "mode": "pick-place",
+    "feedback": "initial vision poses + hand-relative propagation + simulated contact/velocity guards",
+    "initial_cube_estimate": [
+      0.005131925476836996,
+      -0.08694546791037062,
+      0.48749999999999993
+    ],
+    "initial_destination_estimate": [
+      0.017876879514890004,
+      -0.056070750545312076,
+      0.48749999999999993
+    ],
+    "success": true,
+    "failure": "",
+    "phase": "settle",
+    "steps": 447,
+    "robot_table_contact_steps": 0,
+    "mujoco_warning": false,
+    "true_final_cube": [
+      0.0190370986916937,
+      -0.05970719290581693,
+      0.4873922445797833
+    ],
+    "true_final_xy_error_mm": 4.046692009109702,
+    "return_to_observation": true,
+    "final_camera_cube": [
+      0.019384941704540415,
+      -0.059803515171637484,
+      0.48749999999999993
+    ],
+    "final_camera_error_mm": 0.3766748952774929,
+    "verified_destination_xy_mm": 4.025889134514196,
+    "vision_placement_verified": true,
+    "true_supported_ungrasped": true
+  },
+  {
+    "seed": 429011,
+    "stage": "random_both",
+    "pickup": [
+      -0.0022785917361102526,
+      -0.07847102952580445,
+      0.4875
+    ],
+    "destination": [
+      0.00984090485286196,
+      -0.04647129203057521,
+      0.4875
+    ],
+    "mode": "pick-place",
+    "feedback": "initial vision poses + hand-relative propagation + simulated contact/velocity guards",
+    "initial_cube_estimate": [
+      -0.0020128848297765733,
+      -0.07846830069623181,
+      0.48749999999999993
+    ],
+    "initial_destination_estimate": [
+      0.010071847943639634,
+      -0.046611398094504874,
+      0.48749999999999993
+    ],
+    "success": true,
+    "failure": "",
+    "phase": "settle",
+    "steps": 449,
+    "robot_table_contact_steps": 0,
+    "mujoco_warning": false,
+    "true_final_cube": [
+      0.012006042890772594,
+      -0.04787705023348822,
+      0.4873922445797833
+    ],
+    "true_final_xy_error_mm": 2.5814683512033842,
+    "return_to_observation": true,
+    "final_camera_cube": [
+      0.012272629319671186,
+      -0.04790377780075068,
+      0.48749999999999993
+    ],
+    "final_camera_error_mm": 0.288780053647893,
+    "verified_destination_xy_mm": 2.552191993209628,
+    "vision_placement_verified": true,
+    "true_supported_ungrasped": true
+  },
+  {
+    "seed": 429012,
+    "stage": "random_both",
+    "pickup": [
+      -0.004836885120802992,
+      -0.09159276335296199,
+      0.4875
+    ],
+    "destination": [
+      0.010288499526845268,
+      -0.058578326841451936,
+      0.4875
+    ],
+    "mode": "pick-place",
+    "feedback": "initial vision poses + hand-relative propagation + simulated contact/velocity guards",
+    "initial_cube_estimate": [
+      -0.0045297025343947195,
+      -0.09162820458648085,
+      0.48749999999999993
+    ],
+    "initial_destination_estimate": [
+      0.01051135995046762,
+      -0.05872637740125718,
+      0.48749999999999993
+    ],
+    "success": true,
+    "failure": "",
+    "phase": "settle",
+    "steps": 479,
+    "robot_table_contact_steps": 0,
+    "mujoco_warning": false,
+    "true_final_cube": [
+      0.009877727405561303,
+      -0.06272615843019735,
+      0.4873922445797833
+    ],
+    "true_final_xy_error_mm": 4.168121954096169,
+    "return_to_observation": true,
+    "final_camera_cube": [
+      0.010206209025206858,
+      -0.06280288439860278,
+      0.48749999999999993
+    ],
+    "final_camera_error_mm": 0.35411614700486854,
+    "verified_destination_xy_mm": 4.087912228337976,
+    "vision_placement_verified": true,
+    "true_supported_ungrasped": true
+  },
+  {
+    "seed": 429013,
+    "stage": "random_both",
+    "pickup": [
+      0.007783091661682617,
+      -0.0917829002603913,
+      0.4875
+    ],
+    "destination": [
+      0.021755664154168464,
+      -0.05922497332438957,
+      0.4875
+    ],
+    "mode": "pick-place",
+    "feedback": "initial vision poses + hand-relative propagation + simulated contact/velocity guards",
+    "initial_cube_estimate": [
+      0.008098386833042093,
+      -0.09184450620652304,
+      0.48749999999999993
+    ],
+    "initial_destination_estimate": [
+      0.022046462265612965,
+      -0.05938649473892568,
+      0.48749999999999993
+    ],
+    "success": true,
+    "failure": "",
+    "phase": "settle",
+    "steps": 456,
+    "robot_table_contact_steps": 0,
+    "mujoco_warning": false,
+    "true_final_cube": [
+      0.02279863894837342,
+      -0.0618610170782945,
+      0.4873922445797833
+    ],
+    "true_final_xy_error_mm": 2.83487620432499,
+    "return_to_observation": true,
+    "final_camera_cube": [
+      0.023148012821036956,
+      -0.06197355812915449,
+      0.48749999999999993
+    ],
+    "final_camera_error_mm": 0.38254255014222915,
+    "verified_destination_xy_mm": 2.8118162477688826,
+    "vision_placement_verified": true,
+    "true_supported_ungrasped": true
+  },
+  {
+    "seed": 429014,
+    "stage": "random_both",
+    "pickup": [
+      0.013637172295677236,
+      -0.09387103276125326,
+      0.4875
+    ],
+    "destination": [
+      0.02872302355073933,
+      -0.0575336231646898,
+      0.4875
+    ],
+    "mode": "pick-place",
+    "feedback": "initial vision poses + hand-relative propagation + simulated contact/velocity guards",
+    "initial_cube_estimate": [
+      0.013979825370102311,
+      -0.09396163957972188,
+      0.48749999999999993
+    ],
+    "initial_destination_estimate": [
+      0.029033132836123632,
+      -0.057702268592188216,
+      0.48749999999999993
+    ],
+    "success": true,
+    "failure": "",
+    "phase": "settle",
+    "steps": 456,
+    "robot_table_contact_steps": 0,
+    "mujoco_warning": false,
+    "true_final_cube": [
+      0.02992114276561496,
+      -0.05889284678234426,
+      0.4873922445797833
+    ],
+    "true_final_xy_error_mm": 1.8118991406377631,
+    "return_to_observation": true,
+    "final_camera_cube": [
+      0.03027794081500007,
+      -0.059019617979532896,
+      0.48749999999999993
+    ],
+    "final_camera_error_mm": 0.3936839012482376,
+    "verified_destination_xy_mm": 1.8124448440192178,
+    "vision_placement_verified": true,
+    "true_supported_ungrasped": true
+  },
+  {
+    "seed": 429015,
+    "stage": "random_both",
+    "pickup": [
+      0.01218590693194277,
+      -0.07284247200943024,
+      0.4875
+    ],
+    "destination": [
+      0.022424921633323103,
+      -0.040636307418992004,
+      0.4875
+    ],
+    "mode": "pick-place",
+    "feedback": "initial vision poses + hand-relative propagation + simulated contact/velocity guards",
+    "initial_cube_estimate": [
+      0.012500383099565804,
+      -0.07288660060197584,
+      0.48749999999999993
+    ],
+    "initial_destination_estimate": [
+      0.022690465922093478,
+      -0.04077398848970644,
+      0.48749999999999993
+    ],
+    "success": true,
+    "failure": "",
+    "phase": "settle",
+    "steps": 447,
+    "robot_table_contact_steps": 0,
+    "mujoco_warning": false,
+    "true_final_cube": [
+      0.02341257303057857,
+      -0.0420606781214389,
+      0.4873922445797833
+    ],
+    "true_final_xy_error_mm": 1.7332879681373587,
+    "return_to_observation": true,
+    "final_camera_cube": [
+      0.02373347377697646,
+      -0.04215179793461307,
+      0.48749999999999993
+    ],
+    "final_camera_error_mm": 0.35055862181062786,
+    "verified_destination_xy_mm": 1.7280695159111874,
+    "vision_placement_verified": true,
+    "true_supported_ungrasped": true
+  }
+]
