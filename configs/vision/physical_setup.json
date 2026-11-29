@@ -5,18 +5,18 @@
   "fps": 30,
   "calibration_file": "../../data/calibration/camera_calibration.json",
   "measurements_verified": true,
-  "table_z_base_m": -0.0025,
-  "approximate_camera_position_in_robot_base_m": [0.355, -0.415, 0.335],
+  "table_z_base_m": 0.00491,
+  "approximate_camera_position_in_robot_base_m": [0.340, -0.415, 0.345],
   "base_from_anchor_a_4x4": [
-    [0.0, 1.0, 0.0, 0.0959853],
-    [-1.0, 0.0, 0.0, -0.1397],
-    [0.0, 0.0, 1.0, -0.0025],
+    [0.0237342, 0.9997183, 0.0, 0.08437],
+    [-0.9997183, 0.0237342, 0.0, -0.13888],
+    [0.0, 0.0, 1.0, 0.00491],
     [0.0, 0.0, 0.0, 1.0]
   ],
   "base_from_anchor_b_4x4": [
-    [0.0, 1.0, 0.0, 0.3563353],
-    [-1.0, 0.0, 0.0, 0.2032],
-    [0.0, 0.0, 1.0, -0.0025],
+    [0.0237342, 0.9997183, 0.0, 0.3379],
+    [-0.9997183, 0.0237342, 0.0, 0.2117],
+    [0.0, 0.0, 1.0, 0.00491],
     [0.0, 0.0, 0.0, 1.0]
   ],
   "tag_dictionary": "DICT_APRILTAG_36h11",

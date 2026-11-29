@@ -187,8 +187,9 @@ class CharucoCalibrator:
         if len(detections) < MIN_VIEWS_FOR_CALIBRATION:
             raise ValueError(f"Need at least {MIN_VIEWS_FOR_CALIBRATION} valid ChArUco views")
         obj_points, img_points = self._match_views(detections)
+        pinhole_flags = cv2.CALIB_FIX_K1 | cv2.CALIB_FIX_K2 | cv2.CALIB_FIX_K3 | cv2.CALIB_ZERO_TANGENT_DIST
         rmse, k_mat, dist, rvecs, tvecs = cv2.calibrateCamera(
-            obj_points, img_points, image_size, None, None, flags=cv2.CALIB_FIX_K3
+            obj_points, img_points, image_size, None, None, flags=pinhole_flags
         )
         per_frame = _per_frame_rmse(obj_points, img_points, rvecs, tvecs, k_mat, dist)
         intrinsics = CameraIntrinsics(

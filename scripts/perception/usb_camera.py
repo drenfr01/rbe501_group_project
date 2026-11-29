@@ -152,7 +152,7 @@ def live(args, setup, calibration, sizes, detector) -> None:
     camera = UsbCamera(args.device, calibration, fps, width=args.width or 1920, height=args.height or 1080,
                        backend=BACKENDS[args.backend], focus=args.focus, fourcc=args.fourcc)
     if args.focus is not None:
-        for _ in range(5):
+        for _ in range(12):
             camera.read_rgb()
     count = saved = 0
     previous_receipt = None
