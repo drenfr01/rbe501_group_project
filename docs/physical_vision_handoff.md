@@ -67,7 +67,7 @@ with the commands below. Do not infer neural weights exist from a report.
 | Vision-based simulated reaching | 1 fixed + 8 randomized successes | 9/9 total, not physical validation |
 | Vision-based simulated full task | 1 fixed + 16 randomized successes | 17/17; random placement 2.95 mm mean / 4.56 mm max XY |
 | Historical regression | 497 passed, 1 optional LeRobot skip; later overlay checks 44 passed | Historical milestones |
-| Final preparation regression | **521 passed, 1 optional LeRobot skip** | Latest result after incorporating main; [preparation report](../reports/findings/2026-11-29_physical_vision_preparation.md) |
+| Final preparation regression | **522 passed, 1 optional LeRobot skip** | Latest result after incorporating main; [preparation report](../reports/findings/2026-11-29_physical_vision_preparation.md) |
 | USB discovery/capture/configuration | Mock and recorded-image tests | Prepared, **no camera connected/tested** |
 | Physical calibration, robot-frame localization, grasping | Pending | No fabricated camera matrix or surveyed anchor pose |
 
@@ -355,6 +355,10 @@ B and detected ID 6. Missing essentials or disagreement rejects the estimate;
 no previous good pose or simulated truth replaces it. Configured measured sizes
 are used consistently for detector PnP, joint anchor fitting and planar geometry.
 No cube velocity, grasp or table support is inferred by these commands.
+Bounded/headless output includes detected camera-frame translations, rotation
+matrices and reprojection residuals; a measured setup additionally reports the
+estimated `base_from_camera_4x4`, cube yaw and anchors used. These are estimates
+for independent checking, not measurements of physical accuracy.
 
 Validate against independent measured cube centers/destinations across positions
 and yaws, not the anchor-derived estimates themselves. Save attempted trials,

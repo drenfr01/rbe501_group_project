@@ -91,7 +91,8 @@ def calibrated_overlay(output, image, timestamp, calibration, setup, sizes, dete
     frame = CameraFrame(image, timestamp, calibration.intrinsic, calibration.distortion)
     detections = detector.detect(frame, sizes)
     result["mode"] = "camera_frame_tag_poses"
-    result["tag_poses_camera_m"] = {str(d.tag_id): d.camera_from_tag.position.tolist() for d in detections}
+    result["tag_poses_camera_m"] = {str(d.tag_id): {"translation_m": d.camera_from_tag.position.tolist(),
+        "rotation_matrix": d.camera_from_tag.matrix[:3, :3].tolist(), "reprojection_px": d.reprojection_px} for d in detections}
     for detection in detections:
         draw_tag(output, frame, detection, sizes[detection.tag_id])
         p = detection.camera_from_tag.position
@@ -110,6 +111,9 @@ def calibrated_overlay(output, image, timestamp, calibration, setup, sizes, dete
             result[label.lower() + "_base_m"] = pose.position.tolist()
             lines.append(f"{label} BASE XYZ (m): {pose.position.round(4)} | yaw {np.rad2deg(pose.yaw):+.2f} deg")
         result.update(localized=True, mode="physical_stationary_planar_validation")
+        result["base_from_camera_4x4"] = estimate.base_from_camera.matrix.tolist()
+        result["cube_yaw_rad"] = estimate.base_from_cube.yaw
+        result["anchor_ids_used"] = list(estimate.anchor_ids)
     except LocalizationError as error:
         result["rejection"] = str(error)
         lines.append("LOCALIZATION REJECTED: " + str(error))

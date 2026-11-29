@@ -80,6 +80,20 @@ def test_saved_calibration_png_is_raw_rgb(tmp_path):
     np.testing.assert_array_equal(decoded, image)
 
 
+def test_calibrated_preview_reports_translation_and_rotation():
+    """Recorded-image path exposes full camera-frame pose for independent physical diagnostics."""
+    calibration = Calibration(640, 480, np.array([[500., 0, 320], [0, 500, 240], [0, 0, 1.]]), np.zeros(5), "SYNTHETIC", .1)
+    corners = cv2.projectPoints(square_corners(.025), np.array([2.4, .2, .1]), np.array([.01, 0, .1]),
+                               calibration.intrinsic, calibration.distortion)[0].reshape(4, 2)
+    warp = cv2.getPerspectiveTransform(np.float32([[0, 0], [199, 0], [199, 199], [0, 199]]), corners.astype(np.float32))
+    gray = cv2.warpPerspective(tag_image(1, 160), warp, (640, 480), borderValue=255)
+    image = cv2.cvtColor(gray, cv2.COLOR_GRAY2RGB)
+    _, result = overlay_rgb(image, 1., calibration, None, {1: .02}, TagDetector())
+    pose = result["tag_poses_camera_m"]["1"]
+    assert np.asarray(pose["rotation_matrix"]).shape == (3, 3)
+    assert pose["translation_m"][2] > 0 and not result["localized"]
+
+
 def test_measured_marker_sizes_reach_joint_and_planar_fits():
     """Unequal measured anchors/destination do not use hidden nominal 50 mm values."""
     cfg = LocalizationConfig(base_from_anchor={0: Pose.euler_z(0, [-.1, -.1, 0]), 6: Pose.euler_z(0, [.1, .1, 0])},

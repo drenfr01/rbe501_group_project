@@ -1,13 +1,13 @@
 {
   "full_regression": {
-    "tests": "522",
+    "tests": "523",
     "failures": "0",
     "errors": "0",
     "skipped": "1",
-    "time": "55.989"
+    "time": "55.053"
   },
-  "passed": 521,
-  "new_physical_preparation_tests": 20,
+  "passed": 522,
+  "new_physical_preparation_tests": 21,
   "physical_camera_tested": false,
   "robot_bus_opened": false,
   "default_size_comparison_records": 712,
@@ -23,5 +23,15 @@
   "gpu": "NVIDIA GeForce RTX 5070",
   "cuda_tensor_sum_0_to_99": 4950,
   "main_integrated": "57fa6ca",
-  "historical_artifacts_restored": 491
+  "historical_artifacts_restored": 491,
+  "previous_preparation_full_regression": {
+    "passed": 521,
+    "full_regression": {
+      "tests": "522",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "1",
+      "time": "55.989"
+    }
+  }
 }

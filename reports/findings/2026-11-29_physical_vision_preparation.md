@@ -48,10 +48,10 @@ correctly leaving metric localization disabled without calibration.
 
 ## Final executed checks
 
-- Full regression after merging current main: **521 passed, 1 skipped in 56.01 s**.
+- Full regression after merging current main: **522 passed, 1 skipped in 55.21 s**.
   Command: `.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider`, with
   `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` for the existing Windows cleanup issue.
-  JUnit XML is local under `experiments/2026-11-29_hardware_prep_tests.xml`.
+  JUnit XML is local under `experiments/2026-11-29_hardware_prep_final_tests.xml`.
 - Skip: existing optional real LeRobot configuration compatibility test; the
   real motor library/hardware was not installed/operated by this task.
 - `usb_camera --help`, `calibrate_camera --help`, `camera_demo --help` executed.
