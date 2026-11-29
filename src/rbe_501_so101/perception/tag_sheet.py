@@ -26,9 +26,10 @@ class TagSheetConfig:
     dictionary_id: int = cv2.aruco.DICT_APRILTAG_36h11
     page_width_mm: float = LETTER_WIDTH_MM
     page_height_mm: float = LETTER_HEIGHT_MM
-    anchor_id: int = 0
-    anchor_tag_mm: float = 50.0
-    anchor_cut_mm: float = 64.0
+    anchor_ids: tuple[int, ...] = (0, 6)
+    destination_tag_id: int = 7
+    anchor_tag_mm: float = 70.0
+    anchor_cut_mm: float = 90.0
     cube_tag_ids: tuple[int, ...] = (1, 2, 3, 4, 5)
     gripper_tag_id: int = 10
     cube_tag_mm: float = 20.0
@@ -43,13 +44,16 @@ class TagSheetConfig:
     pdf_dpi: int = 300
 
     def __post_init__(self) -> None:
-        """Validate that tags leave a positive white quiet zone inside guides/squares."""
+        """Validate that tags leave a positive white quiet zone and all IDs are unique."""
         if self.anchor_tag_mm <= 0 or self.anchor_tag_mm >= self.anchor_cut_mm:
             raise ValueError("anchor_tag_mm must be positive and smaller than anchor_cut_mm")
         if self.cube_tag_mm <= 0 or self.cube_tag_mm >= self.cube_cut_mm:
             raise ValueError("cube_tag_mm must be positive and smaller than cube_cut_mm")
         if self.charuco_marker_mm <= 0 or self.charuco_marker_mm >= self.charuco_square_mm:
             raise ValueError("charuco_marker_mm must be positive and smaller than charuco_square_mm")
+        all_ids = (*self.anchor_ids, self.destination_tag_id, *self.cube_tag_ids, self.gripper_tag_id)
+        if len(all_ids) != len(set(all_ids)):
+            raise ValueError("All anchor, destination, cube, and gripper tag IDs must be unique")
 
 
 def render_marker(tag_id: int, side_px: int, dictionary_id: int = cv2.aruco.DICT_APRILTAG_36h11) -> np.ndarray:
@@ -115,28 +119,50 @@ def _draw_tag_tile(
     ax.text(x_cut_mm + cut_mm / 2, y_cut_mm - 2.5, label, fontsize=7.5, ha="center", va="top")
 
 
+def _draw_anchor_row(ax: Axes, cfg: TagSheetConfig) -> None:
+    """Draw the two upsized table anchor tags side by side in the upper section."""
+    left_x = 13.0
+    right_x = cfg.page_width_mm - left_x - cfg.anchor_cut_mm
+    header = f"Table Anchor Tags — {cfg.anchor_tag_mm:.0f} mm black square, {cfg.anchor_cut_mm:.0f} mm cut (Anchor A + B)"
+    ax.text(left_x, 224.0, header, fontsize=9.5, fontweight="bold")
+    names = ("Anchor A", "Anchor B")
+    for idx, aid in enumerate(cfg.anchor_ids[:2]):
+        x_cut = left_x if idx == 0 else right_x
+        label = f"ID {aid} — {names[idx]} ({cfg.anchor_tag_mm:.0f} mm)"
+        _draw_tag_tile(ax, aid, x_cut, 130.0, cfg.anchor_tag_mm, cfg.anchor_cut_mm, label, cfg)
+
+
+def _draw_destination_and_cube_block(ax: Axes, cfg: TagSheetConfig) -> None:
+    """Draw the upsized destination tag on the left and 1-inch cube/gripper tags on the right."""
+    left_x = 13.0
+    ax.text(left_x, 117.0, f"Destination Tag — {cfg.anchor_tag_mm:.0f} mm black square", fontsize=9.5, fontweight="bold")
+    dest_label = f"ID {cfg.destination_tag_id} — Destination ({cfg.anchor_tag_mm:.0f} mm)"
+    _draw_tag_tile(ax, cfg.destination_tag_id, left_x, 24.0, cfg.anchor_tag_mm, cfg.anchor_cut_mm, dest_label, cfg)
+
+    right_x = 113.0
+    ax.text(right_x, 117.0, f"1\" Cube & Gripper — {cfg.cube_tag_mm:.0f} mm black / {cfg.cube_cut_mm:.0f} mm cut", fontsize=9.0, fontweight="bold")
+    top_id = cfg.cube_tag_ids[0]
+    rows: tuple[tuple[tuple[int, str], ...], ...] = (
+        ((top_id, f"ID {top_id} (top)"), (cfg.cube_tag_ids[1], f"ID {cfg.cube_tag_ids[1]}"), (cfg.cube_tag_ids[2], f"ID {cfg.cube_tag_ids[2]}")),
+        ((cfg.cube_tag_ids[3], f"ID {cfg.cube_tag_ids[3]}"), (cfg.cube_tag_ids[4], f"ID {cfg.cube_tag_ids[4]}"), (cfg.gripper_tag_id, f"ID {cfg.gripper_tag_id} (grip)")),
+        ((top_id, f"ID {top_id} (spare)"), (top_id, f"ID {top_id} (spare)"), (cfg.gripper_tag_id, f"ID {cfg.gripper_tag_id} (spare)")),
+    )
+    pitch_x = cfg.cube_cut_mm + 5.0
+    for row_idx, y_cut in enumerate((89.0, 56.5, 24.0)):
+        for col_idx, (tid, label) in enumerate(rows[row_idx]):
+            _draw_tag_tile(ax, tid, right_x + 2.0 + col_idx * pitch_x, y_cut, cfg.cube_tag_mm, cfg.cube_cut_mm, label, cfg)
+
+
 def _build_tags_page(cfg: TagSheetConfig) -> Figure:
-    """Build Page 1: table anchor tags, cube/gripper tags, and ruler check bar."""
+    """Build Page 1: upsized table anchor/destination tags, cube/gripper tags, and ruler bar."""
     fig, ax = _new_mm_page(cfg)
-    ax.text(18.0, 265.0, "SO-101 AprilTag Sheet (DICT_APRILTAG_36h11)", fontsize=13, fontweight="bold")
-    ax.text(18.0, 257.5, "PRINT AT 100% / ACTUAL SIZE (disable Fit-to-Page). Measure BLACK square outer edges.", fontsize=8.5)
-    _draw_scale_bar(ax, 18.0, 240.0, cfg.scale_bar_mm)
-
-    ax.text(18.0, 220.0, f"Table Anchor Tags — {cfg.anchor_tag_mm:.0f} mm black square (primary + spare)", fontsize=9.5, fontweight="bold")
-    _draw_tag_tile(ax, cfg.anchor_id, 20.0, 150.0, cfg.anchor_tag_mm, cfg.anchor_cut_mm, "ID 0 — Table Anchor (50 mm)", cfg)
-    _draw_tag_tile(ax, cfg.anchor_id, 108.0, 150.0, cfg.anchor_tag_mm, cfg.anchor_cut_mm, "ID 0 — Spare Anchor (50 mm)", cfg)
-
-    ax.text(18.0, 130.0, f"Cube & Gripper Tags — {cfg.cube_tag_mm:.0f} mm black square, {cfg.cube_cut_mm:.0f} mm cut line (2 sets)", fontsize=9.5, fontweight="bold")
-    small_specs = [(tid, f"ID {tid} (top)" if tid == cfg.cube_tag_ids[0] else f"ID {tid}") for tid in cfg.cube_tag_ids]
-    small_specs.append((cfg.gripper_tag_id, f"ID {cfg.gripper_tag_id} (grip)"))
-    pitch_mm = cfg.cube_cut_mm + 5.0
-    for row_idx, y_cut in enumerate((96.0, 52.0)):
-        for col_idx, (tid, name) in enumerate(small_specs):
-            label = name if row_idx == 0 else f"{name} (spare)"
-            _draw_tag_tile(ax, tid, 18.0 + col_idx * pitch_mm, y_cut, cfg.cube_tag_mm, cfg.cube_cut_mm, label, cfg)
-
-    note = "Tip: Use matte paper. Keep the white border intact (cut on dashed line). Avoid shiny tape over black squares."
-    ax.text(18.0, 26.0, note, fontsize=8, color="#333333")
+    ax.text(13.0, 263.0, "SO-101 AprilTag Sheet (DICT_APRILTAG_36h11)", fontsize=13, fontweight="bold")
+    ax.text(13.0, 256.0, "PRINT AT 100% / ACTUAL SIZE (disable Fit-to-Page). Measure BLACK square outer edges.", fontsize=8.5)
+    _draw_scale_bar(ax, 13.0, 240.0, cfg.scale_bar_mm)
+    _draw_anchor_row(ax, cfg)
+    _draw_destination_and_cube_block(ax, cfg)
+    note = "Tip: Use matte paper. Keep white border intact (cut on dashed line). Avoid shiny tape over black squares."
+    ax.text(13.0, 11.5, note, fontsize=7.8, color="#333333")
     return fig
 
 

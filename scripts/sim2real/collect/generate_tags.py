@@ -24,7 +24,7 @@ def main() -> None:
     print(
         f"Verify with a ruler after printing at 100% scale: "
         f"scale bar = {cfg.scale_bar_mm:.0f} mm, "
-        f"anchor ID {cfg.anchor_id} black square = {cfg.anchor_tag_mm:.0f} mm, "
+        f"table anchor IDs {list(cfg.anchor_ids)} + destination ID {cfg.destination_tag_id} black square = {cfg.anchor_tag_mm:.0f} mm, "
         f"cube IDs {list(cfg.cube_tag_ids)} + gripper ID {cfg.gripper_tag_id} black square = {cfg.cube_tag_mm:.0f} mm, "
         f"ChArUco square = {cfg.charuco_square_mm:.0f} mm."
     )
