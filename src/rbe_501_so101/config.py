@@ -8,6 +8,7 @@ from typing import Any, Literal, Self
 import numpy as np
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+CONFIGS_DIR = PROJECT_ROOT / "configs"
 MODELS_DIR = PROJECT_ROOT / "models"
 CHECKPOINTS_DIR = PROJECT_ROOT / "checkpoints"
 DATA_DIR = PROJECT_ROOT / "data"
@@ -15,6 +16,15 @@ EXPERIMENTS_DIR = PROJECT_ROOT / "experiments"
 REPORTS_DIR = PROJECT_ROOT / "reports"
 ENCODER_COUNTS_PER_REV = 4096
 PICK_LIFT_CHECKPOINTS_DIR = CHECKPOINTS_DIR / "pick-lift checkpoint"
+DEFAULT_PHYSICAL_SETUP_FILE = "configs/vision/physical_setup.json"
+MEASURED_SETUP_STATUS = "MEASURED_FOR_LOCALIZATION_VALIDATION"
+
+# Nominal MuJoCo model geometry (models/so101/so101.xml) shared across sim configs.
+SIM_ROBOT_MOUNT_POS_M: tuple[float, float, float] = (-0.20, 0.0, 0.4775)
+SIM_TABLE_Z_WORLD_M: float = 0.475
+SIM_TABLE_Z_BASE_M: float = SIM_TABLE_Z_WORLD_M - SIM_ROBOT_MOUNT_POS_M[2]
+SIM_CUBE_SIDE_M: float = 0.025
+SIM_PAN_AXIS_XY: tuple[float, float] = (-0.1611647, 0.0)
 
 
 @dataclass(frozen=True)
@@ -45,6 +55,7 @@ class SimConfig:
     table_top_geom: str = "table_top"
     parked_bodies: tuple[str, ...] = ("cube",)
     calibration_path: Path | None = None
+    table_z_world_m: float | None = None
 
     @property
     def control_dt(self) -> float:
@@ -496,6 +507,86 @@ class SafetyConfig:
     table_clearance_m: float = 0.02
     status_check_every_steps: int = 10
     clearance_root_body: str = "upper_arm_link"
+    use_geom_clearance: bool = False
+    distance_search_m: float = 0.05
+
+    @classmethod
+    def for_manipulation(cls, table_clearance_m: float = 0.004) -> Self:
+        """Safety thresholds for close-to-table grasping using collision-geom clearance."""
+        return cls(table_clearance_m=table_clearance_m, use_geom_clearance=True)
+
+
+@dataclass(frozen=True)
+class PhysicalEnvironmentConfig:
+    """Single source of truth for measured physical desk, cube, clearance, and camera settings.
+
+    Defaults match `configs/vision/physical_setup.json` (2026-11-29 passive touch-off survey).
+    Load live overrides via `PhysicalEnvironmentRepository` rather than duplicating constants.
+    """
+
+    robot_mount_pos_m: tuple[float, float, float] = SIM_ROBOT_MOUNT_POS_M
+    table_z_base_m: float = 0.00491
+    cube_side_m: float = 0.0254
+    manipulation_table_clearance_m: float = 0.004
+    reach_table_clearance_m: float = 0.020
+    abort_retreat_z_m: float = 0.050
+    camera_device: int = 0
+    camera_focus: int = 50
+    camera_fourcc: str = "MJPG"
+    camera_warmup_frames: int = 12
+    camera_exposure: int | None = None
+    setup_path: Path = field(default_factory=lambda: resolve_project_path(DEFAULT_PHYSICAL_SETUP_FILE))
+
+    def __post_init__(self) -> None:
+        """Reject non-finite geometry, non-positive cube/retreat sizes, or invalid camera warmup."""
+        if len(self.robot_mount_pos_m) != 3 or not np.all(np.isfinite(self.robot_mount_pos_m)):
+            raise ValueError("robot_mount_pos_m must contain three finite coordinates")
+        if not np.isfinite(self.table_z_base_m):
+            raise ValueError("table_z_base_m must be finite")
+        if not np.isfinite(self.cube_side_m) or self.cube_side_m <= 0.0:
+            raise ValueError("cube_side_m must be finite and positive")
+        if not np.isfinite(self.manipulation_table_clearance_m) or self.manipulation_table_clearance_m < 0.0:
+            raise ValueError("manipulation_table_clearance_m must be finite and non-negative")
+        if not np.isfinite(self.reach_table_clearance_m) or self.reach_table_clearance_m < 0.0:
+            raise ValueError("reach_table_clearance_m must be finite and non-negative")
+        if not np.isfinite(self.abort_retreat_z_m) or self.abort_retreat_z_m <= 0.0:
+            raise ValueError("abort_retreat_z_m must be finite and positive")
+        if self.camera_warmup_frames < 1:
+            raise ValueError("camera_warmup_frames must be at least 1")
+
+    @property
+    def table_z_world_m(self) -> float:
+        """Physical tabletop height expressed in MuJoCo world coordinates (m)."""
+        return float(self.robot_mount_pos_m[2] + self.table_z_base_m)
+
+    @property
+    def table_z_offset_m(self) -> float:
+        """Vertical difference between the physical tabletop and nominal `so101.xml` (m)."""
+        return float(self.table_z_world_m - SIM_TABLE_Z_WORLD_M)
+
+    @property
+    def cube_rest_z_world_m(self) -> float:
+        """World Z of the physical cube center when resting flat on the desk (m)."""
+        return float(self.table_z_world_m + self.cube_side_m / 2.0)
+
+    @property
+    def cube_rest_z_base_m(self) -> float:
+        """`robot_mount`-frame Z of the physical cube center when resting flat on the desk (m)."""
+        return float(self.table_z_base_m + self.cube_side_m / 2.0)
+
+    def sim_config(self, parked_bodies: tuple[str, ...] = ("cube",)) -> SimConfig:
+        """`SimConfig` shifted to the measured physical table height."""
+        return SimConfig(parked_bodies=parked_bodies, table_z_world_m=self.table_z_world_m)
+
+    def object_config(self) -> "ObjectConfig":
+        """`ObjectConfig` sized to the measured physical cube."""
+        return ObjectConfig(side_m=self.cube_side_m)
+
+    def safety_config(self, *, manipulation: bool = False) -> SafetyConfig:
+        """`SafetyConfig` tuned for either reaching or close-to-table manipulation."""
+        if manipulation:
+            return SafetyConfig.for_manipulation(table_clearance_m=self.manipulation_table_clearance_m)
+        return SafetyConfig(table_clearance_m=self.reach_table_clearance_m, use_geom_clearance=False)
 
 
 @dataclass(frozen=True)

@@ -6,6 +6,7 @@ import mujoco
 import numpy as np
 
 from rbe_501_so101.config import ContactSolverConfig, GripperConfig, ObjectConfig, SimConfig
+from rbe_501_so101.envs.model_indices import apply_table_z_to_spec
 
 FIXED_PAD_GEOM = "fixed_finger_pad"
 MOVING_PAD_GEOM = "moving_finger_pad"
@@ -37,6 +38,8 @@ def build_grasp_model(
     for hull in hulls:
         _add_hull_geom(spec, hull, gripper_cfg)
     spec.geom(object_cfg.geom).size = [object_cfg.side_m / 2] * 3
+    if sim_cfg.table_z_world_m is not None:
+        apply_table_z_to_spec(spec, sim_cfg.table_top_geom, sim_cfg.table_z_world_m)
     spec.site(sim_cfg.target_site).rgba = list(INVISIBLE_RGBA)
     _set_contact_solver(spec, contact_cfg)
     return spec.compile()

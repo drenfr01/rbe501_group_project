@@ -17,7 +17,7 @@ import cv2
 import mujoco
 import numpy as np
 
-from rbe_501_so101.config import SimConfig
+from rbe_501_so101.config import PhysicalEnvironmentConfig, SimConfig
 from rbe_501_so101.control.carry_place import TransferConfig
 from rbe_501_so101.envs.pick_place_config import PickPlaceConfig
 from rbe_501_so101.envs.pick_place_env import SO101PickPlaceEnv
@@ -30,8 +30,9 @@ from rbe_501_so101.perception.scene import SceneConfig
 from rbe_501_so101.perception.usb_camera import UsbCamera
 from rbe_501_so101.perception.vision_control import InitialPoseFeedback
 
-DEFAULT_SETUP_PATH = Path("configs/vision/physical_setup.json")
-DEFAULT_WARMUP_FRAMES = 12
+DEFAULT_PHYS_ENV = PhysicalEnvironmentConfig()
+DEFAULT_SETUP_PATH = DEFAULT_PHYS_ENV.setup_path
+DEFAULT_WARMUP_FRAMES = DEFAULT_PHYS_ENV.camera_warmup_frames
 DEFAULT_CARRY_TOLERANCE_M = 0.005
 DEFAULT_SEED = 93000
 VIEWER_LOOKAT = (-0.04, -0.01, 0.54)
@@ -241,9 +242,9 @@ def _build_parser() -> argparse.ArgumentParser:
     """Define CLI arguments for live capture or saved-trajectory 3D MuJoCo replay."""
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--setup", type=Path, default=DEFAULT_SETUP_PATH)
-    cli.add_argument("--device", type=int, default=0)
-    cli.add_argument("--focus", type=int, default=50)
-    cli.add_argument("--fourcc", default="MJPG")
+    cli.add_argument("--device", type=int, default=DEFAULT_PHYS_ENV.camera_device)
+    cli.add_argument("--focus", type=int, default=DEFAULT_PHYS_ENV.camera_focus)
+    cli.add_argument("--fourcc", default=DEFAULT_PHYS_ENV.camera_fourcc)
     cli.add_argument("--anchor-fit", choices=("primary", "joint"), default="joint")
     cli.add_argument("--carry-tolerance-m", type=float, default=DEFAULT_CARRY_TOLERANCE_M)
     cli.add_argument("--speed", type=float, default=1.0, help="Viewer playback speed multiplier")

@@ -3,9 +3,10 @@
 A Gripping Story: Sim2Real with the SO-101 robot
 
 For the current camera/perception work, start with the self-contained
-[physical vision handoff](docs/physical_vision_handoff.md), including camera-only
-USB commands, calibration/survey instructions, milestone gates and a starter
-prompt for another Codex session. [Stationary vision](docs/stationary_vision.md)
+[physical vision handoff](docs/physical_vision_handoff.md) and the
+[physical pick-and-place transfer spec](docs/physical_pick_place_transfer_spec.md),
+including camera-only USB commands, calibration/survey findings, milestone gates,
+and the hardware transfer + RL retraining plan. [Stationary vision](docs/stationary_vision.md)
 documents the validated simulation pilot; [pick-and-place](docs/pick_place.md)
 describes the existing full-task baseline. Physical vision manipulation remains
 unvalidated. The source scene below has a 50 mm cube; the grasp task compiles

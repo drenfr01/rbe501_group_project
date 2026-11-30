@@ -24,7 +24,14 @@ from pathlib import Path
 
 import mujoco
 
-from rbe_501_so101.config import HardwareConfig, SagCheckConfig, SimConfig, resolve_project_path
+from rbe_501_so101.config import (
+    HardwareConfig,
+    PhysicalEnvironmentConfig,
+    SagCheckConfig,
+    SimConfig,
+    resolve_project_path,
+)
+from rbe_501_so101.envs.model_indices import load_sim_model
 from rbe_501_so101.hardware.bus import JointBus, LeRobotJointBus
 from rbe_501_so101.hardware.clock import Clock
 from rbe_501_so101.hardware.joint_mapping import JointMap, pos_key
@@ -126,11 +133,12 @@ def check_path(
     joint_map: JointMap,
     model: mujoco.MjModel,
     cfg: SagCheckConfig,
+    sim_cfg: SimConfig = SimConfig(),
 ) -> None:
     """Refuse the run (before torque on) if any planned point comes near the table."""
     path = [joint_map.to_sim(goal) for goal in [rest, *runner.plan(poses, rest)]]
     try:
-        margin = preflight(SafetyMonitor.from_model(model, SimConfig()), path, cfg.path_check)
+        margin = preflight(SafetyMonitor.from_model(model, sim_cfg), path, cfg.path_check)
     except SafetyAbort as exc:
         sys.exit(f"refusing to move: {exc}. Re-record the poses higher.")
     print(f"path check passed: lowest point stays {MM_PER_M * margin:.0f} mm above the table clearance (with sag allowance)")
@@ -149,12 +157,13 @@ def run_session(repo: SagRepository, args: argparse.Namespace, hw: HardwareConfi
     if pose_joints != joints():
         sys.exit(f"pose file joints {pose_joints} do not match {joints()}")
     robot_id = robot_id_for(args.sim, hw)
-    model = mujoco.MjModel.from_xml_path(str(SimConfig().model_path))
-    joint_map = JointMap.from_model(model, SimConfig(), hw)
-    bus, clock = open_bus(args.sim, hw)
+    sim_cfg = SimConfig() if args.sim else PhysicalEnvironmentConfig().sim_config()
+    model = load_sim_model(sim_cfg)
+    joint_map = JointMap.from_model(model, sim_cfg, hw)
+    bus, clock = open_bus(args.sim, hw, sim_cfg)
     runner, rest = build_runner(bus, clock, cfg, joint_map), bus.read_positions()
     try:
-        check_path(runner, poses, rest, joint_map, model, cfg)
+        check_path(runner, poses, rest, joint_map, model, cfg, sim_cfg)
     except SystemExit:
         bus.close()
         raise
