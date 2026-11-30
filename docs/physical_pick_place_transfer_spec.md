@@ -45,7 +45,9 @@ We follow a strict **"measure reality first, then let RL solve a real gap"** seq
    - **Rung 0 — Physical Gripper Calibration (`scripts/sim2real/collect/calibrate_gripper.py`):** Before commanding any grasp, calibrate the real jaw in two short stages and save `data/calibration/gripper_calibration.json`:
      - *Stage 1 (Torque OFF, by hand):* Move the unpowered jaw to empty-closed (`0 mm`), light flush touch on the `25.4 mm` cube, mid-open (`~40 mm`), and full open to map physical width (mm) to LeRobot `gripper.pos` (`%`) with zero finger flex.
      - *Stage 2 (Torque ON, arm held fixed):* Hold all 5 arm joints stationary, place the cube between the open jaws, and step `gripper.pos` inward by `2%` while monitoring `Present_Load` (auto-stopping above `60%`) until the cube passes a gentle tug test; then verify an empty close at that same command so `[jaw_cube_min_pct, jaw_cube_max_pct]` has clean separation from empty air.
-   - **Rung A — High Hover Reach (`+6 cm` above cube):** Localize `[0, 1, 6, 7]` live, slowly move the real open gripper to `6 cm` directly above the blue cube, stop, and visually inspect alignment. Zero table-contact risk.
+   - **Rung A — 3-Point Desk-Tilt Check & Quantitative High Hover Reach (`+6 cm` above cube):**
+     - First perform a quick **3-point passive touch-off** (`ID 0`, `ID 7`, and the `+Y` drop zone) to measure real desk roll/pitch relative to the robot clamp (our first two points already differed by `1.04 mm`). If total tilt across the workspace exceeds `~1.5 mm`, fit a tilted plane `z(x, y) = ax + by + c`; if `< 1.5 mm`, keep the flat `table_z_base_m` and log the measured residual as part of the real sim2real gap.
+     - Then localize `[0, 1, 6, 7]` live and slowly hover the real open gripper `6 cm` above the cube across **3–4 desk locations** (zero table-contact risk). Quantitatively measure physical XY/Z alignment error at each spot so any constant camera-to-robot bias (e.g., our `4.34 mm` offset, which could otherwise land the asymmetric **fixed** jaw on top of the cube) is separated from spatially varying error and calibrated out in `base_from_anchor` before Rung B.
    - **Rung B — Pick & Lift Only:** Descend to calibrated grasp height, close jaws to `grasp_cmd_pct`, verify `GripperCalibration.is_cube_grasped(measured_pct)` confirms a held cube (not empty air), lift `5 cm`, hold 2 s, set back down, open to `open_cmd_pct`, retreat.
    - **Rung C — Full Physical Pick-and-Place + Vision Verification:** Run 5–10 trials from live cube pose → live drop target (`3.35"` left of `ID 7`) → return to observation pose → capture a second camera frame to measure **true physical placement error (mm)** and record every failure mode (light cube vs. weighted cubes).
 3. **Decide & Trigger Sim2Real RL Retraining (Only After Rung C Data Exists)**
@@ -61,9 +63,45 @@ We follow a strict **"measure reality first, then let RL solve a real gap"** seq
 
 ---
 
-## 3. Technical Implementation Details
+## 3. How Pick-and-Place RL Should Work on the Real Robot
 
-### 3.1 Verified Configuration & Calibration Contracts
+### How the Real-Robot Loop Should Run (2 Stationary Photos + `30 Hz` Encoder Control)
+
+On the real desk, the policy does **not** stream continuous camera video (not 30 fps, not 1 fps). Continuous tracking breaks down here for two physical reasons: the gripper fingers cover the cube's top `20 mm` AprilTag during grasping, and lifting the cube off the known table plane degrades single-tag depth accuracy by ~10× (from `< 0.05 mm` back to `~8 mm`). Meanwhile, the dynamics gap our paper studies — heavy-cube droop, soft servo stiffness, sticky gears, and early desk touchdown — shows up directly in the **6 motor encoders at `30 Hz`**.
+
+The clean real-robot execution loop is therefore:
+1. **Photo 1 — Pre-Pick (arm parked out of the way):** Average a few stationary frames to locate the cube `(x, y, yaw)` and destination `(x, y)` on the desk plane, then run a fast pre-flight kinematic + clearance check.
+2. **`30 Hz` Encoder-Driven Motion (Pick → Lift → Carry → Lower → Release):**
+   - Maintain a small rolling buffer (`deque(maxlen=H)`, `H = 4–8` steps ≈ `0.15–0.25 s`) of fast-changing motor signals `(q, q_dot, q_cmd - q, prev_action)` — initialized with `H` copies of the starting pose so startup matches MuJoCo `reset()`.
+   - Every `33 ms`, push the newest STS3215 encoder reading onto the buffer, glue it to one copy of the static scene context (`p_cube_init`, `yaw_cube_init`, `p_dest`, active phase, waypoint error), normalize with frozen `VecNormalize` stats, and run the deterministic SAC actor (`predict(..., deterministic=True)` — no critic, no replay buffer).
+   - Add the policy's bounded, smooth residual onto the scripted controller, pass through the shifted-table FK clearance check and `SafetyMonitor`, and send to `/dev/so101_follower`.
+   - Confirm grasp via `GripperCalibration.is_cube_grasped(measured_pct)` (not the camera).
+3. **Photo 2 — Post-Retreat (arm parked back out of the way):** Snap a fresh frame to verify the cube stayed upright and measure true physical XY/yaw placement error (mm) for the paper.
+
+*(Note: Observation history lives **inside `obs_t`** at both training and inference time; it is separate from SAC's **replay buffer**, which is only a training-time database of past transitions and does not exist on the real robot.)*
+
+### Gaps in How Pick-and-Place RL Works Today (`SO101PickPlace-v1`)
+
+1. **Reads simulator-only "cheats":** `SO101PickPlace-v1` feeds the policy `70` floats including exact cube quaternion, linear/angular velocity, true cube mass, and MuJoCo fingertip/table contact booleans — none of which exist on the physical arm.
+2. **Single freeze-frame input (no memory):** Looking at only one instant of `(q, q_dot, q_cmd - q)`, four very different situations look identical: a heavy cube, a softer motor, gears stuck against internal friction after reversing direction, or early touchdown on a slightly high spot of the desk. Without a short `0.15–0.25 s` history clip, the policy cannot tell *why* the arm is lagging or which way the gears are loaded.
+3. **Authority is too small and too narrow:** Today's policy outputs a `<= 1 mm` 3D XYZ nudge *only* during `CARRY` and `LOWER`, and is completely ignored during `ACQUIRE` and `LIFT`. If a heavier physical cube causes `10–20 mm` of arm droop, a `1 mm` cap saturates immediately.
+4. **Asking RL to guess unobservable camera offsets:** Once the camera stops looking after Photo 1, a constant `±4–5 mm` open-loop camera bias is completely invisible in the encoder stream. Fixed geometric offsets should be calibrated out in Rung A rather than handed to a blindfolded policy.
+
+### Planned Improvements for Real Deployment (`SO101PickPlaceReal-v0`)
+
+1. **Add Short-Term Observation Memory (Frame Stacking + SAC):** Stack the last **4–8 steps** of fast-changing encoder signals inside `obs_t` (standard in sim2real SAC because it stays a plain flat vector in the replay buffer and runs in `< 0.5 ms` on CPU). Consider `RecurrentPPO` only if Rung C shows `0.25 s` is too short to distinguish unknown cube mass from servo stiffness across the episode.
+2. **Emit 5D Joint-Angle Residuals vs. 3D XYZ Residuals (Recommended Upgrade):**
+   - *Current pick-and-place (`3D XYZ nudge`):* Intuitive in task space, but forces re-running `JawIKSolver` after every RL step (hurting our `30 Hz` loop budget) and can fail IK near workspace boundaries.
+   - *Joint-angle residuals (`5D Δq` on the IK target, matching our proven real-arm `SO101ReachEnv` `residual_ik` policy):* **Recommended** — skips extra per-step IK solves, maps directly onto joint-level physics (`shoulder_lift`/`elbow_flex` droop and `shoulder_pan` stiction), and cleanly supports `SIM2REAL_SMOOTHNESS_PENALTY` (`mean |Δq_cmd| <= 0.25°/step`) to prevent servo dithering.
+3. **Asymmetric Actor–Critic During Training:** Keep the deployed **actor** strictly on hardware-observable encoder history while giving MuJoCo's training-only **critic** full privileged truth (true cube pose, mass, desk tilt, contacts) for faster, cleaner value learning.
+4. **Right-Sized Authority Across `LIFT` / `CARRY` / `LOWER` + Compliant Contact Penalty:** Size the residual cap to cover real Rung C sag, and penalize excessive `||q_cmd - q||` / table force during `LOWER` so the policy backs off gently when it feels early touchdown on a tilted desk.
+5. **Optional "Look–Hover–Look" (3rd Photo, Only If Needed):** If Rung A/B shows residual XY hand-eye bias still causes missed grasps after calibrating `base_from_anchor`, place a small tag on the wrist, snap one extra frame at `+6 cm` hover to measure wrist-to-cube XY offset directly, apply one corrective nudge, and finish on `30 Hz` encoders.
+
+---
+
+## 4. Technical Implementation Details
+
+### 4.1 Verified Configuration & Calibration Contracts
 
 - **Camera Intrinsics:** `data/calibration/camera_calibration.json` (schema 1, loaded by `CalibrationRepository.load()`):
   - `width = 1920`, `height = 1080`, `focus = 50`, `fourcc = "MJPG"`
@@ -88,18 +126,19 @@ We follow a strict **"measure reality first, then let RL solve a real gap"** seq
   - **Empty-Close Verification & Derivation:** Selects the gentlest (highest `%`) firm step as `grasp_cmd_pct`, closes once on empty air at `grasp_cmd_pct` to measure `empty_at_grasp_cmd_pct`, requires `>= 2.0%` separation from `held_cube_measured_pct`, and outputs `open_cmd_pct`, `grasp_cmd_pct`, `[jaw_cube_min_pct, jaw_cube_max_pct]`, and piecewise-linear `gap_mm_from_pct()` / `pct_from_gap_mm()`.
 - **Global Physical Environment Config:** `PhysicalEnvironmentConfig` (`src/rbe_501_so101/config.py`) + `PhysicalEnvironmentRepository` (`src/rbe_501_so101/hardware/environment_config.py`) provide the single source of truth for `table_z_base_m = 0.00491`, `table_z_world_m = 0.48241`, `cube_side_m = 0.0254`, `cube_rest_z_world_m = 0.49511`, reach/manipulation clearance thresholds, and camera capture defaults.
 
-### 3.2 Frame & Height Alignment (Sim vs. Physical Robot)
+### 4.2 Frame & Height Alignment (Sim vs. Physical Robot)
 
 - In `models/so101/so101.xml`:
   - `robot_mount` sits at MuJoCo world `[-0.200, 0.000, +0.4775] m`.
   - `shoulder_pan` axis sits at `robot_mount` `[+0.0388353, 0.000, ...] m` (MuJoCo world `[-0.1611647, 0.000]`).
   - Simulated table plane sits at `z_world = 0.475 m` → `z_base = -0.0025 m`.
 - On the **physical desk**:
-  - Measured tabletop plane sits at `z_base = +0.00491 m` (`+7.41 mm` higher than `so101.xml`).
+  - Measured tabletop plane sits at `z_base = +0.00491 m` (`+7.41 mm` higher than `so101.xml`), managed globally via `PhysicalEnvironmentConfig` / `PhysicalEnvironmentRepository`.
+  - **Desk Tilt & Hand-Eye Bias Gate (Point 3):** Two touch-off points (`ID 0` at `+5.43 mm`, `ID 7` at `+4.39 mm`) cannot detect tilt orthogonal to the line between them. Before Rung B, verify a third non-collinear touch-off at the `+Y` drop zone: fit `z(x, y) = ax + by + c` if workspace Z spread exceeds `1.5 mm`, otherwise keep flat `table_z_base_m` and record the residual for the paper. Use Rung A's 3–4 point hover check to remove any constant XY registration offset so the asymmetric fixed finger never clips the cube edge during descent.
   - Therefore, any Cartesian command computed in `robot_mount` and passed to `JawIKSolver` (which solves in MuJoCo world coordinates) **must** use the physical `z_world_table = 0.4775 + table_z_base_m = 0.48241 m` (with physical resting cube center `z_world_rest = 0.48241 + 0.0127 = 0.49511 m`) rather than the hardcoded `0.475 / 0.4875 m` values!
   - Workspace validation bounds around `shoulder_pan`: `r ∈ [0.140, 0.220] m`, `|azimuth| ≤ 40°` (must be enforced on both live pickup and live destination before any arm motion).
 
-### 3.3 Physical Hardware Safety & Bus Architecture
+### 4.3 Physical Hardware Safety & Bus Architecture
 
 - **Reuse existing hardware stack in `src/rbe_501_so101/hardware/`:**
   - `JointBus` (`hardware/bus.py`) wrapping `SO101Follower` at `/dev/so101_follower` (`/dev/ttyACM0`).
@@ -110,7 +149,7 @@ We follow a strict **"measure reality first, then let RL solve a real gap"** seq
 - **Gripper Extension Needed on `LeRobotSo101Backend`:**
   - `LeRobotSo101Backend` currently exposes `apply_delta(delta_arm_rad)` for the 5 arm joints (reaching task). For Rungs B/C, add a clean `apply_gripper_delta(delta_rad)` / `set_gripper_rad(target_rad)` method (bounded by rate limit `open_rate_rad` and jaw range) behind a `GraspHardwareBackend` protocol, keeping `LeRobotSo101Backend` backwards-compatible with all existing reach tests.
 
-### 3.4 Replacing Privileged Simulation Guards on Physical Hardware
+### 4.4 Replacing Privileged Simulation Guards on Physical Hardware
 
 | Guard in MuJoCo (`CarryPlace` / `SO101PickPlaceEnv`) | Real-Hardware Replacement (Rungs A–C) |
 |---|---|
@@ -119,25 +158,40 @@ We follow a strict **"measure reality first, then let RL solve a real gap"** seq
 | `contacts()[1]` (robot-table `data.contact`) | Pre-execution FK clearance check (`checker.predict(q)`) using a MuJoCo collision model whose table plane is shifted to `z_world_table = 0.48241 m` (`>= 4 mm` clearance required for every arm/finger geom). |
 | `cube_vel < 0.01 m/s` & `true_final_xy_error <= 10 mm` | Open jaw slowly, retreat vertically `>= 50 mm`, return arm to unobstructed `ObservationConfig().joint_deg`, capture a fresh C920s frame (`12` warmup frames), and verify `||p_cube_final - p_dest||_xy <= 10 mm` via `PlanarLocalizer`. |
 
-### 3.5 Wide-Sweep Carry Handoff Update (TDD)
+### 4.5 Wide-Sweep Carry Handoff Update (TDD)
 
 - Update `TransferConfig` (`src/rbe_501_so101/control/carry_place.py`) — either via configurable `carry_tolerance_m = 0.005` or by enabling bounded XY integral tracking during the final phase of `CARRY` — backed by a new regression test in `tests/test_carry_place.py` covering a `55°` / `185 mm` transfer under calibrated servo stiction.
 
-### 3.6 Future Hardware-Deployable Residual RL (`SO101PickPlaceReal-v0`, Post-Rung C)
+### 4.6 Future Hardware-Deployable Residual RL (`SO101PickPlaceReal-v0`, Post-Rung C)
+
+#### How to Think About Calibration vs. RL Robustness
+
+Whether an RL policy \(\pi(a_t \mid o_{0:t})\) can *cancel* a physical mismatch or only *hedge* against it depends on **observability in the sensor history**:
+
+- **Observable dynamics & contact errors (RL can actively cancel):** Unknown cube weight, servo stiffness drift, direction-dependent stiction, and early touchdown on a slightly tilted desk all show up immediately in `q_cmd - q` and `q_dot` once the arm lifts or contacts the surface.
+- **Unobservable open-loop geometry errors (RL can only hedge, not cancel):** A constant open-loop camera XY bias after frame 0 cannot be inferred without closed-loop vision or tactile feedback.
+- **Design rule for this project:** Measure and remove cheap, fixed geometric bugs first (`7.4 mm` table offset, constant hand-eye offset, crooked mount) so we don't burn safety margins on avoidable setup error and so paper claims stay scientifically clean. Leave *residual* imperfections (e.g., `1–3 mm` unmodeled desk tilt/warp, unknown cube masses `5–60 g`, servo stiction/stiffness drift, `±4–5 mm` vision jitter) for RL to handle — and optionally test controlled `2–3 mm` drop-zone shims and weighted cubes in the paper evaluation to map where rigid scripted thresholds break while RL remains robust.
 
 When Rung C hardware trials establish a concrete scripted failure/accuracy gap:
 
-- **Observation Space (Hardware-Observable Only — ~38 floats, zero privileged cube/contact truth):**
-  - `q` (6), `q_dot` (6), `q_cmd - q` (6) — rounded to STS3215 encoder ticks (`4096 counts/rev`)
-  - `p_pinch` (3) — FK from measured encoders
-  - `p_cube_init` (3), `yaw_cube_init` (1), `p_dest` (3) — frozen from initial AprilTag snapshot
-  - `p_target_phase - p_pinch` (3) — active waypoint error
-  - `phase_onehot` (6), `progress` (1), `prev_action` (3)
-- **Action Space:** Same bounded 3D Cartesian residual (`<= 1–2 mm/step` during transfer/lowering, or 5D joint residual on IK during approach/lowering), gated by the table-height-corrected FK clearance checker.
-- **Measured Domain Randomization Ranges (Grounded in Real Data):**
+- **Observation Space (Hardware-Observable Only — Zero Privileged Truth, With Short-Term Memory):**
+  - Core per-step signals (~38 floats):
+    - `q` (6), `q_dot` (6), `q_cmd - q` (6) — rounded to STS3215 encoder ticks (`4096 counts/rev`)
+    - `p_pinch` (3) — FK from measured encoders
+    - `p_cube_init` (3), `yaw_cube_init` (1), `p_dest` (3) — frozen from initial AprilTag snapshot
+    - `p_target_phase - p_pinch` (3) — active waypoint error
+    - `phase_onehot` (6), `progress` (1), `prev_action` (3)
+  - **Temporal History (Required for System ID & Touchdown Sensing):** Stack the last **4–8 steps** of `(q, q_dot, q_cmd - q, prev_action)` (or use `RecurrentPPO`) so the actor can distinguish soft stiffness (`0.7× kp`) from heavy cube mass (`60 g`), identify which side of the stiction hysteresis band each joint sits on, and feel early table touchdown from sudden Z-tracking stalls.
+  - **Asymmetric Actor–Critic:** During MuJoCo training, give the **critic** privileged simulator state (exact cube pose, mass, desk tilt, contacts) for fast, low-variance value learning while restricting the deployed **actor** strictly to hardware-observable history.
+- **Action Space, Authority & Compliant Contact Shaping:**
+  - Match residual authority to the measured Rung C failure magnitude (covering `LIFT`, `CARRY`, and `LOWER` — and `APPROACH`/`DESCEND` if sag/bias breaks grasps — so heavy-cube sag of `10–20 mm` does not saturate a `1–2 mm` cap), gated by the table-height-corrected FK geom-clearance checker.
+  - Penalize excessive `||q_cmd - q||` / downward contact force during `LOWER` so the policy backs off compliantly on early touchdown instead of driving into a high spot.
+  - Carry over the reach **smoothness penalty** (`mean |Δq_cmd| <= 0.25°/step`) so RL cannot exploit servo dithering to break stiction.
+  - Account for **asymmetric-jaw centering** along the closing axis in `InitialPoseFeedback` (and include `Present_Load` if Rung 0 shows clean signal) to reduce unobservable error where cheap.
+- **Measured Domain Randomization Ranges (Anchored ~1.5–2× Real Residuals):**
   - Camera XY bias: `Uniform(-5 mm, +5 mm)` per episode (covers our measured `4.34 mm` registration residual)
   - Camera yaw noise: `Uniform(-2°, +2°)`
-  - Table Z offset error: `Uniform(-3 mm, +3 mm)`
-  - Cube mass: `Uniform(5 g, 60 g)` (to systematically map the heavy-payload breakdown curve vs. classical IK/gravity feedforward)
-  - Servo stiffness (`0.7–1.4×`), friction band (`0.5–1.5×`), command delay (`0–1 step`), transfer sweep (`12°–60°`)
-- **Acceptance Gate Before Real Deployment:** Must pass the paired simulation stress suite (zero table contacts, zero warnings, smooth actions without dithering, statistically meaningful improvement over the calibrated scripted baseline under the measured noise/payload perturbations) before running paired trials on `/dev/so101_follower`.
+  - Table Z offset error: `Uniform(-3 mm, +3 mm)` **plus table roll/pitch tilt: `Uniform(-1.5°, +1.5°)`**
+  - Cube mass: `Uniform(5 g, 60 g)` (validated against a heavy-payload MuJoCo `CalibratedSimGate` before training)
+  - Servo stiffness (`0.7–1.4×`), friction/stiction band (`0.5–1.5×`), finger/table contact friction (`0.5–1.5×`), command delay (`0–1 step`), transfer sweep (`12°–60°`)
+- **Acceptance Gate Before Real Deployment:** Must pass the paired simulation stress suite (zero table contacts, zero warnings, `mean |Δq_cmd| <= 0.25°/step` without dithering, statistically meaningful improvement over the calibrated scripted baseline under the measured noise/tilt/payload perturbations) before running paired trials on `/dev/so101_follower`.
