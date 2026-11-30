@@ -144,7 +144,8 @@ Letting RL freely control the gripper and phase timing from scratch is far harde
   - `planar_shape_residual_m = 0.003`
   - `destination_tag_from_cube_center_4x4`: translation `[-0.08509, 0.0, 0.0127] m` (`3.35"` robot-left of `ID 7`).
 - **USB Camera Capture Rules:**
-  - Always open `/dev/video0` with `cv2.CAP_V4L2`, `fourcc="MJPG"`, `focus=50`, and discard **`12` warmup frames** before calling `capture()` so manual focus settles cleanly.
+  - Always open `/dev/video0` with `cv2.CAP_V4L2`, `fourcc="MJPG"`, `focus=50` (`CAP_PROP_AUTOFOCUS=0`), and optional manual exposure lock (`CAP_PROP_AUTO_EXPOSURE=1`, `CAP_PROP_EXPOSURE=<tuned desk value>`) so brightness/shutter never shift when the arm moves out of view; discard **`12` warmup frames** before calling `capture()` so focus and exposure settle cleanly.
+  - For stationary **Photo 1** (pre-pick) and **Photo 2** (post-retreat), capture and localize **`3–5` consecutive frames**, aggregate `(x, y)` via median/mean and `yaw` via circular mean, and flag/reject if frame-to-frame pose spread exceeds `1.5 mm` (camera bump, glare, or motion).
   - Require all four essential tags `{0, 1, 6, 7}` in `joint` anchor mode; abort immediately on `LocalizationError` (never fall back silently to single-anchor or 3D PnP).
 - **Physical Gripper Calibration (Rung 0):** `data/calibration/gripper_calibration.json` (schema 1, loaded/saved by `GripperCalibrationRepository` in `src/rbe_501_so101/hardware/gripper_calibration.py`):
   - Run via `python3 -m scripts.sim2real.collect.calibrate_gripper` (or `--sim` for a MuJoCo dry run); parameters live in `GripperCalibrationConfig` (`src/rbe_501_so101/config.py`).
