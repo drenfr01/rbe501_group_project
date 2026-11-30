@@ -80,6 +80,33 @@ The clean real-robot execution loop is therefore:
 
 *(Note: Observation history lives **inside `obs_t`** at both training and inference time; it is separate from SAC's **replay buffer**, which is only a training-time database of past transitions and does not exist on the real robot.)*
 
+### Phase State Machine: Legal Actions, Verification & Failure Recovery
+
+The phases (`ACQUIRE`, `CARRY`, `LOWER`, `RELEASE`, `RETREAT`, `SETTLE`) are **not** just conceptual labels — they are explicit states in `PickPlaceStepper` (`TransferPhase`). One single RL neural network runs across the whole episode and receives the current phase as a 6-element one-hot vector, while the state machine acts as a **safety and choreography scaffold** that strictly gates which actions are legal in each state:
+
+| Phase | Scripted Motion | Legal RL Action (Today / Planned) | Transition Condition (Hardware) |
+|---|---|---|---|
+| **`ACQUIRE`** *(internal: `APPROACH → DESCEND → CLOSE → LIFT`)* | Move above cube, descend, close jaw to `grasp_cmd_pct`, lift `5 cm` | **Today:** Ignored (zeroed). **Planned:** Bounded arm residual during `LIFT` (and optionally `DESCEND` if sag matters); **jaw command locked to script** | `GripperCalibration.is_cube_grasped(measured_pct)` holds true after lift |
+| **`CARRY`** | Sweep cube horizontally to above destination | **Today:** `<= 1 mm` 3D XYZ nudge (jaw locked). **Planned:** Bounded `5D Δq` arm residual (jaw locked, arm clearance enforced) | Horizontal FK error within tolerance & settled, while cube still held |
+| **`LOWER`** | Descend gently to calibrated placement height | **Today:** `<= 1 mm` XYZ nudge (`Δz` forced to `0` on table contact; jaw locked). **Planned:** Bounded `5D Δq` arm residual with compliant contact penalty (jaw locked) | Reached calibrated desk Z (or early-touchdown Z stall) & `|q_dot| < tol` |
+| **`RELEASE`** | Open jaw smoothly at `open_rate_rad` to `open_cmd_pct` | **Blocked** (script only — RL can never open the jaw mid-air) | Jaw reaches `open_cmd_pct` & settles |
+| **`RETREAT`** | Lift straight up `>= 50 mm` clear of cube | **Blocked** (script only) | Vertical pinch clearance `>= 50 mm` |
+| **`SETTLE`** | Park arm at unobstructed Photo 2 pose | **Blocked** (script only) | Photo 2 verifies cube upright & measures final XY error |
+
+**Why keep a state machine (instead of pure end-to-end RL)?**
+Letting RL freely control the gripper and phase timing from scratch is far harder to train and unsafe on hardware (exploration can drop cubes mid-air or drive closed fingers into the desk). Keeping the FSM guarantees discrete safety invariants (*never open the jaw before support; never descend before aligning*) so RL can focus 100% on the continuous dynamics gap (sag, stiction, stiffness drift, tilted-desk contact).
+
+**How do we know the state transitions are right — and can we backtrack if something goes wrong?**
+- **Today in simulation (`PickPlaceStepper`):** Transitions are strictly **forward-only** (any missed grasp or mid-air drop immediately ends the episode as a failure — which is intentional for clean RL reward grading).
+- **On the physical robot, transitions are verified by physical sensors (not blind timers):**
+  - *Did we actually grasp the cube?* Checked directly by the gripper encoder (`GripperCalibration.is_cube_grasped(measured_pct)`): if the jaws closed on empty air, `measured_pct` drops past `jaw_cube_min_pct` toward `empty_at_grasp_cmd_pct`.
+  - *Did we drop it mid-carry?* The same gripper encoder snaps below `jaw_cube_min_pct` if the cube slips out under grip tension.
+  - *Is it down on the desk?* Checked by calibrated Z height + encoder velocity settling (and Z-tracking stall on early touchdown).
+- **Supporting recovery / backtracking on hardware:** On the real arm, the runner can cleanly branch backwards whenever a physical check fails:
+  - **Missed grasp after `ACQUIRE` (or slip during `CARRY`):** Do *not* carry empty air → open jaw → retreat vertically `+50 mm` → park at Photo 1 pose → re-photograph the desk (in case the fingers nudged the cube to a new spot!) → re-enter `ACQUIRE` (capped at `max_retries`).
+  - **Benchmarking vs. demo mode:** Use `max_retries = 0` (fail fast, single-attempt) for fair head-to-head academic paper metrics, and `max_retries = 1–2` for autonomous recovery demos.
+  - **First-class debugging logs:** Every phase transition, retry, abort, and runtime anomaly (encoder jumps, command spikes, large tracking error, stiction stalls, voltage sag, dithering, or loop jitter) is printed live at transition time and saved to the per-trial JSON log (see Section 4.4).
+
 ### Gaps in How Pick-and-Place RL Works Today (`SO101PickPlace-v1`)
 
 1. **Reads simulator-only "cheats":** `SO101PickPlace-v1` feeds the policy `70` floats including exact cube quaternion, linear/angular velocity, true cube mass, and MuJoCo fingertip/table contact booleans — none of which exist on the physical arm.
@@ -149,7 +176,30 @@ The clean real-robot execution loop is therefore:
 - **Gripper Extension Needed on `LeRobotSo101Backend`:**
   - `LeRobotSo101Backend` currently exposes `apply_delta(delta_arm_rad)` for the 5 arm joints (reaching task). For Rungs B/C, add a clean `apply_gripper_delta(delta_rad)` / `set_gripper_rad(target_rad)` method (bounded by rate limit `open_rate_rad` and jaw range) behind a `GraspHardwareBackend` protocol, keeping `LeRobotSo101Backend` backwards-compatible with all existing reach tests.
 
-### 4.4 Replacing Privileged Simulation Guards on Physical Hardware
+### 4.4 Phase Logging & Runtime Anomaly Detection
+
+To debug state-machine transitions and diagnose sim2real failure modes cleanly across Rungs A–C and RL trials, every physical pick-and-place run records three structured outputs alongside `SafetyMonitor`:
+
+- **Live Transition Log (Console):** Print one concise line on every phase transition, retry, anomaly, or abort (not every `30 Hz` tick) with the deciding sensor metrics (e.g., `[t=4.12s step=124] ACQUIRE -> CARRY (jaw=39.4% in [35.0,44.0], load=31%, lift=+51.2mm)`).
+- **Per-Episode JSON Artifact (`transitions[]`, `anomalies[]`, `steps[]` + Photo 1 / Photo 2 paths):**
+  - `transitions[]`: `{step, t_s, from_phase, to_phase, reason, metrics}` for every FSM transition, backtrack, or timeout.
+  - `steps[]` (`30 Hz` trace): `t_s`, `phase`, `phase_step`, `qpos`, `q_cmd`, `qvel`, `pinch_fk_m`, `goal_m`, `rl_action`, `rl_applied`, `jaw_pct`, `is_cube_grasped`, `clearance_m`, `loop_dt_ms`, plus periodic motor status (`temperature_c`, `load_fraction`, `voltage_v`).
+  - `anomalies[]`: Structured warning/fault records `{step, t_s, phase, kind, severity, value, threshold, detail}` covering common-sense hardware and control anomalies:
+
+| Anomaly Category | Condition (Configurable in `config.py`) | Action | Why It Matters |
+|---|---|---|---|
+| **Encoder jump** | `\|q_t - q_{t-1}\| > 10°` in one `33 ms` step | **SOFT abort** + log | Catches corrupt USB reads, wraparound glitches, or dropped packets before IK/RL kicks violently |
+| **Command discontinuity** | `\|q_cmd_t - q_cmd_{t-1}\| > max_cmd_step_deg` | **Reject / SOFT abort** + log | Catches IK branch flips (e.g., `wrist_roll` `±180°` jump) or wild RL outputs before bus write |
+| **Large tracking error** | `\|q_cmd - q\| > 8°` (arm) or `> 15%` (jaw) | **Warn** (abort if extreme/sustained) | Flags heavy-cube sag, unintended desk/obstacle collision, or servo brownout |
+| **Sustained stall / stiction** | `\|q_cmd - q\| > 3°` with `\|q_dot\| < 0.02 rad/s` for `> 0.5 s` | **Warn** + log | Pinpoints exact stiction deadband stalls (e.g., `shoulder_pan`) or early desk touchdown |
+| **Dithering / chatter** | High-rate `Δq_cmd` sign flips or `mean \|Δq_cmd\| > 0.25°/step` | **Warn** + log | Catches RL trying to vibrate past stiction or unstable integral windup |
+| **RL saturation / rejections** | Policy pinned at `±1.0` for `> 10` steps or repeated safety rejections | **Warn** + log | Reveals under-sized residual caps or policy fighting the table-clearance shield |
+| **Grasp slip / jaw jam** | `CARRY`/`LOWER` `jaw_pct < jaw_cube_min_pct`, or `load > 50%` on empty jaw | **Halt / Recover** + log | Prevents carrying empty air or jamming fingers into the desk |
+| **Pre-abort load / thermal / brownout** | `load > 55%`, `temp > 50°C`, or `voltage < 10.5 V` (or `> 1 V` sudden drop) | **Warn** + log | Gives early warning before `SafetyMonitor`'s `80%` / `65°C` HARD abort; catches power-supply sag masquerading as servo weakness |
+| **Loop jitter & phase near-timeout** | Any single `loop_dt_ms > 40 ms` or phase exceeding `80%` of step budget | **Warn** + log | Catches single-tick cadence glitches (which distort `q_dot`) and phases nearly timing out |
+| **Vision sanity (Photo 1 / 2)** | Planar residual `> 2.5 mm`, frame-average jitter `> 1.5 mm`, or Photo 2 mismatch | **Warn / Reject** + log | Catches bumped camera, poor lighting/blur, or tipped cube after release |
+
+### 4.5 Replacing Privileged Simulation Guards on Physical Hardware
 
 | Guard in MuJoCo (`CarryPlace` / `SO101PickPlaceEnv`) | Real-Hardware Replacement (Rungs A–C) |
 |---|---|
@@ -158,11 +208,11 @@ The clean real-robot execution loop is therefore:
 | `contacts()[1]` (robot-table `data.contact`) | Pre-execution FK clearance check (`checker.predict(q)`) using a MuJoCo collision model whose table plane is shifted to `z_world_table = 0.48241 m` (`>= 4 mm` clearance required for every arm/finger geom). |
 | `cube_vel < 0.01 m/s` & `true_final_xy_error <= 10 mm` | Open jaw slowly, retreat vertically `>= 50 mm`, return arm to unobstructed `ObservationConfig().joint_deg`, capture a fresh C920s frame (`12` warmup frames), and verify `||p_cube_final - p_dest||_xy <= 10 mm` via `PlanarLocalizer`. |
 
-### 4.5 Wide-Sweep Carry Handoff Update (TDD)
+### 4.6 Wide-Sweep Carry Handoff Update (TDD)
 
 - Update `TransferConfig` (`src/rbe_501_so101/control/carry_place.py`) — either via configurable `carry_tolerance_m = 0.005` or by enabling bounded XY integral tracking during the final phase of `CARRY` — backed by a new regression test in `tests/test_carry_place.py` covering a `55°` / `185 mm` transfer under calibrated servo stiction.
 
-### 4.6 Future Hardware-Deployable Residual RL (`SO101PickPlaceReal-v0`, Post-Rung C)
+### 4.7 Future Hardware-Deployable Residual RL (`SO101PickPlaceReal-v0`, Post-Rung C)
 
 #### How to Think About Calibration vs. RL Robustness
 
@@ -194,4 +244,19 @@ When Rung C hardware trials establish a concrete scripted failure/accuracy gap:
   - Table Z offset error: `Uniform(-3 mm, +3 mm)` **plus table roll/pitch tilt: `Uniform(-1.5°, +1.5°)`**
   - Cube mass: `Uniform(5 g, 60 g)` (validated against a heavy-payload MuJoCo `CalibratedSimGate` before training)
   - Servo stiffness (`0.7–1.4×`), friction/stiction band (`0.5–1.5×`), finger/table contact friction (`0.5–1.5×`), command delay (`0–1 step`), transfer sweep (`12°–60°`)
+- **Ordered SAC / Residual-RL Ablation Ladder (Highest Impact & Easiest First — Test One by One):**
+  *(Already in our codebase and retained: proper `terminated` vs. `truncated` bootstrapping, matching potential-shaping & SAC `gamma`, `use_sde` / `target_entropy` / `gradient_steps` hooks in `SacTuning`.)*
+
+| Priority | Trick | Impact / Effort | What It Fixes |
+|---|---|---|---|
+| **1** | **Exclude inactive scripted phases from the replay buffer** (macro-step through `RELEASE`/`RETREAT`/`SETTLE` & unassisted parts of `ACQUIRE`) | **Very High / Easy** | Today ~55–65% of stored transitions come from phases where RL's action is ignored, injecting pure noise into `Q(s, a)` and wasting half the buffer |
+| **2** | **Fixed physical obs scaling** (replace drifting `VecNormalize`, keep `norm_reward=False`) | **High / Easy** | Eliminates off-policy replay-buffer non-stationarity from drifting mean/std, keeps SAC entropy temperature `α` calibrated, and removes `vecnormalize.pkl` deployment coupling |
+| **3** | **Action EMA low-pass filter (`α ≈ 0.4–0.6`) + `use_sde=True`** | **High / Easy** | Guarantees physically smooth `30 Hz` servo motion in sim and real instead of relying solely on smoothness penalties |
+| **4** | **Tighter `target_entropy`** (e.g., `-1.5 × dim(A)` vs. default `-dim(A)`) | **Med-High / Trivial** | Lets SAC settle cleanly onto fine millimeter-scale corrections late in training instead of wandering |
+| **5** | **Zero-init actor output layer + seed replay buffer with scripted rollouts** | **Very High / Low-Med** | Starts training *at* the working scripted baseline instead of trashing early episodes with random `[-1, 1]` actions |
+| **6** | **`LayerNorm` in critic MLP (or drop-in `sb3-contrib` `TQC`)** | **High / Low-Med** | Prevents Q-value overestimation and critic instability under heavy domain randomization or higher `gradient_steps` |
+| **7** | **DR curriculum (`0% → 100%` over first `20–30%`, retaining `~20%` nominal mix)** | **Med-High / Medium** | Prevents early replay-buffer starvation when full `60 g` / `±1.5°` tilt / `1.5×` stiction breaks initial placements |
+| **8** | **Critic warmup** (train `Q` on seeded scripted buffer before unfreezing actor) | **Med-High / Medium** | Prevents an untrained critic's step-1 garbage gradients from kicking the zero-initialized actor away from the baseline |
+| **9** | **Asymmetric Actor–Critic** (`Dict({"actor", "critic"})` obs + custom SB3 extractor) | **High / Med-High** | Gives the training-only critic privileged cube/mass/tilt truth for low-variance learning while keeping the deployed actor strictly hardware-observable |
+
 - **Acceptance Gate Before Real Deployment:** Must pass the paired simulation stress suite (zero table contacts, zero warnings, `mean |Δq_cmd| <= 0.25°/step` without dithering, statistically meaningful improvement over the calibrated scripted baseline under the measured noise/tilt/payload perturbations) before running paired trials on `/dev/so101_follower`.
