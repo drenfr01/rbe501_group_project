@@ -12,7 +12,7 @@ from rbe_501_so101.envs.types import JointLimits, RobotState
 from rbe_501_so101.hardware.bus import JointBus
 from rbe_501_so101.hardware.clock import Clock, SystemClock
 from rbe_501_so101.hardware.joint_mapping import JointMap
-from rbe_501_so101.hardware.safety import SafetyAbort, SafetyMonitor
+from rbe_501_so101.hardware.safety import SafetyAbort, SafetyAbortSeverity, SafetyMonitor
 from rbe_501_so101.hardware.types import MotorStatus
 
 log = logging.getLogger(__name__)
@@ -82,8 +82,8 @@ class LeRobotSo101Backend:
         try:
             return self._step_unguarded()
         except SafetyAbort as exc:
-            log.error("safety abort: %s", exc)
-            self._shutdown()
+            log.error("safety abort (%s): %s", exc.severity, exc)
+            self._shutdown(exc.severity)
             raise
 
     def joint_limits(self) -> JointLimits:
@@ -141,8 +141,8 @@ class LeRobotSo101Backend:
         try:
             self._ramp(goal, duration_s)
         except SafetyAbort as exc:
-            log.error("safety abort during ramp: %s", exc)
-            self._shutdown()
+            log.error("safety abort during ramp (%s): %s", exc.severity, exc)
+            self._shutdown(exc.severity)
             raise
 
     def _ramp(self, goal: np.ndarray, duration_s: float) -> None:
@@ -154,13 +154,56 @@ class LeRobotSo101Backend:
             self._send(self._q_cmd)
             self._clock.sleep(self._dt)
 
-    def _shutdown(self) -> None:
-        """Ramp from the last sent command to rest; cut torque only if the ramp completed."""
+    def _should_retreat(self, q: np.ndarray) -> bool:
+        """True when the arm is low enough that folding straight to rest risks table contact."""
+        return (
+            self._hw.abort_retreat_z_m > 0.0
+            and self._safety.clearance_margin(q) < self._hw.abort_low_clearance_margin_m
+        )
+
+    def _retreat_pose(self, q_start: np.ndarray) -> np.ndarray | None:
+        """Compute a vertically lifted posture preserving jaw angle, or None if unavailable."""
+        candidate = self._ik_retreat_pose(q_start)
+        if candidate is None:
+            candidate = self._shoulder_retreat_pose(q_start)
+        if self._safety.clearance_margin(candidate) <= self._safety.clearance_margin(q_start):
+            return None
+        return candidate
+
+    def _ik_retreat_pose(self, q_start: np.ndarray) -> np.ndarray | None:
+        """Solve a pure vertical +Z TCP retreat when the kinematics backend supports IK."""
+        solver = getattr(self._fk, "solve", None)
+        if not callable(solver):
+            return None
+        target = self._fk.forward(q_start) + np.array([0.0, 0.0, self._hw.abort_retreat_z_m])
+        result = solver(target, q_start)
+        if not result.converged():
+            return None
+        q = q_start.copy()
+        q[: self._n_arm] = np.clip(result.q[: self._n_arm], self._limits.lower, self._limits.upper)
+        return q
+
+    def _shoulder_retreat_pose(self, q_start: np.ndarray) -> np.ndarray:
+        """Fallback joint-space shoulder lift when IK retreat does not converge."""
+        q = q_start.copy()
+        lifted = q[1] + math.radians(self._hw.abort_retreat_shoulder_deg)
+        q[1] = float(np.clip(lifted, self._limits.lower[1], self._limits.upper[1]))
+        return q
+
+    def _shutdown(self, severity: SafetyAbortSeverity = SafetyAbortSeverity.SOFT) -> None:
+        """Two-tier shutdown: hold on HARD faults; lift-then-rest on SOFT aborts near table."""
         self._q_cmd = self._last_sent.copy()
+        if severity is SafetyAbortSeverity.HARD:
+            log.error("hard safety abort; holding pose with torque ON — support arm before cutting power")
+            return
         try:
+            if self._should_retreat(self._q_cmd):
+                retreat = self._retreat_pose(self._q_cmd)
+                if retreat is not None:
+                    self._ramp(retreat, self._hw.abort_retreat_ramp_s)
             self._ramp(self._rest, self._hw.rest_ramp_s)
         except SafetyAbort as exc:
-            log.error("rest ramp stopped (%s); torque left ON, support the arm before cutting power", exc)
+            log.error("shutdown ramp stopped (%s); torque left ON, support the arm before cutting power", exc)
             return
         self._bus.set_torque(False)
         self._torque_on = False

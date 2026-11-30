@@ -360,6 +360,7 @@ PRESETS: dict[str, ExperimentPreset] = {
 
 CALIBRATION_DIR = DATA_DIR / "calibration"
 DEFAULT_CALIBRATION_FILE = "data/calibration/actuator_calibration.json"
+DEFAULT_GRIPPER_CALIBRATION_FILE = "data/calibration/gripper_calibration.json"
 CALIBRATED_RANDOMIZATION = DynamicsRandomizationConfig(enabled=True)
 CALIBRATED_PERTURBATION = PerturbationConfig(
     delay_steps=1, quantization_rad=ENCODER_QUANTIZATION_RAD, randomize_delay=True
@@ -438,6 +439,10 @@ class HardwareConfig:
     mapping_tolerance_deg: float = 0.5
     rest_deg: tuple[float, ...] = (-0.92, -99.99, 89.87, 2.75, 2.24, -9.7)
     rest_ramp_s: float = 3.0
+    abort_retreat_z_m: float = 0.050
+    abort_low_clearance_margin_m: float = 0.060
+    abort_retreat_ramp_s: float = 1.0
+    abort_retreat_shoulder_deg: float = -25.0
     lerobot_degrees_per_count: float = 360.0 / 4095
     real_half_range_deg: tuple[float, ...] = (118.7, 87.8, 97.0, 104.9, 180.0)
 
@@ -514,6 +519,36 @@ class SafetyConfig:
     def for_manipulation(cls, table_clearance_m: float = 0.004) -> Self:
         """Safety thresholds for close-to-table grasping using collision-geom clearance."""
         return cls(table_clearance_m=table_clearance_m, use_geom_clearance=True)
+
+
+@dataclass(frozen=True)
+class GripperCalibrationConfig:
+    """Parameters for Stage 1 (passive) and Stage 2 (powered) physical gripper calibration."""
+
+    schema_version: int = 1
+    passive_samples: int = 10
+    passive_read_interval_s: float = 0.02
+    powered_settle_s: float = 0.5
+    hold_duration_s: float = 3.0
+    hold_poll_s: float = 0.1
+    step_pct: float = 2.0
+    max_safe_load_fraction: float = 0.60
+    min_detection_separation_pct: float = 2.0
+    detection_margin_pct: float = 2.0
+    open_clearance_pct: float = 15.0
+    min_cmd_pct: float = 0.0
+    max_cmd_pct: float = 100.0
+
+    def __post_init__(self) -> None:
+        """Validate positive step/timing settings and bounded load thresholds."""
+        if self.passive_samples < 1 or self.step_pct <= 0.0:
+            raise ValueError("passive_samples >= 1 and step_pct > 0 required")
+        if self.hold_duration_s <= 0.0 or self.hold_poll_s <= 0.0:
+            raise ValueError("hold_duration_s and hold_poll_s must be positive")
+        if not 0.0 < self.max_safe_load_fraction < 1.0:
+            raise ValueError("max_safe_load_fraction must be in (0, 1)")
+        if self.min_detection_separation_pct <= 0.0 or self.detection_margin_pct <= 0.0:
+            raise ValueError("detection separation and margin must be positive")
 
 
 @dataclass(frozen=True)

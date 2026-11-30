@@ -42,8 +42,11 @@ We follow a strict **"measure reality first, then let RL solve a real gap"** seq
      - Replaces MuJoCo's simulator-only contact flags (`grasped`, `supported`, `cube_vel`) with real hardware checks (gripper stall angle + motor load + encoder velocity + post-retreat camera verification),
      - Respects existing hardware safety guards (`SafetyMonitor`, slow joint ramp, torque-off rest).
 2. **Climb the Physical Hardware Safety Ladder (Scripted Baseline Only — Zero RL Yet)**
+   - **Rung 0 — Physical Gripper Calibration (`scripts/sim2real/collect/calibrate_gripper.py`):** Before commanding any grasp, calibrate the real jaw in two short stages and save `data/calibration/gripper_calibration.json`:
+     - *Stage 1 (Torque OFF, by hand):* Move the unpowered jaw to empty-closed (`0 mm`), light flush touch on the `25.4 mm` cube, mid-open (`~40 mm`), and full open to map physical width (mm) to LeRobot `gripper.pos` (`%`) with zero finger flex.
+     - *Stage 2 (Torque ON, arm held fixed):* Hold all 5 arm joints stationary, place the cube between the open jaws, and step `gripper.pos` inward by `2%` while monitoring `Present_Load` (auto-stopping above `60%`) until the cube passes a gentle tug test; then verify an empty close at that same command so `[jaw_cube_min_pct, jaw_cube_max_pct]` has clean separation from empty air.
    - **Rung A — High Hover Reach (`+6 cm` above cube):** Localize `[0, 1, 6, 7]` live, slowly move the real open gripper to `6 cm` directly above the blue cube, stop, and visually inspect alignment. Zero table-contact risk.
-   - **Rung B — Pick & Lift Only:** Descend to calibrated grasp height, close jaws around the 1" cube, verify jaw closing angle confirms a held cube (not empty air), lift `5 cm`, hold 2 s, set back down, open, retreat.
+   - **Rung B — Pick & Lift Only:** Descend to calibrated grasp height, close jaws to `grasp_cmd_pct`, verify `GripperCalibration.is_cube_grasped(measured_pct)` confirms a held cube (not empty air), lift `5 cm`, hold 2 s, set back down, open to `open_cmd_pct`, retreat.
    - **Rung C — Full Physical Pick-and-Place + Vision Verification:** Run 5–10 trials from live cube pose → live drop target (`3.35"` left of `ID 7`) → return to observation pose → capture a second camera frame to measure **true physical placement error (mm)** and record every failure mode (light cube vs. weighted cubes).
 3. **Decide & Trigger Sim2Real RL Retraining (Only After Rung C Data Exists)**
    - **Why wait?** The current `SO101PickPlace-v1` RL policy reads privileged simulator state (exact cube quaternion/velocity/mass and MuJoCo contacts) that does not exist on hardware, and the scripted baseline already gets 100% on nominal sim.
@@ -78,6 +81,12 @@ We follow a strict **"measure reality first, then let RL solve a real gap"** seq
 - **USB Camera Capture Rules:**
   - Always open `/dev/video0` with `cv2.CAP_V4L2`, `fourcc="MJPG"`, `focus=50`, and discard **`12` warmup frames** before calling `capture()` so manual focus settles cleanly.
   - Require all four essential tags `{0, 1, 6, 7}` in `joint` anchor mode; abort immediately on `LocalizationError` (never fall back silently to single-anchor or 3D PnP).
+- **Physical Gripper Calibration (Rung 0):** `data/calibration/gripper_calibration.json` (schema 1, loaded/saved by `GripperCalibrationRepository` in `src/rbe_501_so101/hardware/gripper_calibration.py`):
+  - Run via `python3 -m scripts.sim2real.collect.calibrate_gripper` (or `--sim` for a MuJoCo dry run); parameters live in `GripperCalibrationConfig` (`src/rbe_501_so101/config.py`).
+  - **Stage 1 (Passive, Torque OFF):** Uses raw bus passive read (`bus.connect()` → `bus.disable_torque()` → averaged `Present_Position` → `bus.disconnect(disable_torque=True)`) across `empty_closed` (`0 mm`), `cube_touch` (`25.4 mm`), `open_mid` (`~40 mm`), and `full_open`.
+  - **Stage 2 (Powered, Arm Held Fixed):** Uses `PoweredSweepRunner` to freeze all 5 arm joints and step only `gripper.pos` inward by `step_pct = 2.0%` from `cube_contact_pct`, polling `Present_Load` for `3.0 s` per step and stopping immediately if load exceeds `max_safe_load_fraction = 0.60` (comfortably below `SafetyConfig.max_load_fraction = 0.80`).
+  - **Empty-Close Verification & Derivation:** Selects the gentlest (highest `%`) firm step as `grasp_cmd_pct`, closes once on empty air at `grasp_cmd_pct` to measure `empty_at_grasp_cmd_pct`, requires `>= 2.0%` separation from `held_cube_measured_pct`, and outputs `open_cmd_pct`, `grasp_cmd_pct`, `[jaw_cube_min_pct, jaw_cube_max_pct]`, and piecewise-linear `gap_mm_from_pct()` / `pct_from_gap_mm()`.
+- **Global Physical Environment Config:** `PhysicalEnvironmentConfig` (`src/rbe_501_so101/config.py`) + `PhysicalEnvironmentRepository` (`src/rbe_501_so101/hardware/environment_config.py`) provide the single source of truth for `table_z_base_m = 0.00491`, `table_z_world_m = 0.48241`, `cube_side_m = 0.0254`, `cube_rest_z_world_m = 0.49511`, reach/manipulation clearance thresholds, and camera capture defaults.
 
 ### 3.2 Frame & Height Alignment (Sim vs. Physical Robot)
 
@@ -95,7 +104,7 @@ We follow a strict **"measure reality first, then let RL solve a real gap"** seq
 - **Reuse existing hardware stack in `src/rbe_501_so101/hardware/`:**
   - `JointBus` (`hardware/bus.py`) wrapping `SO101Follower` at `/dev/so101_follower` (`/dev/ttyACM0`).
   - `JointMap` (`hardware/joint_mapping.py`) converting between sim radians and LeRobot degrees / gripper `0–100%`.
-  - `SafetyMonitor` (`hardware/safety.py`) + `LeRobotSo101Backend` (`hardware/real_backend.py`) enforcing `max_relative_target_deg`, joint limit margins, voltage/temperature/load aborts, and ramp-to-rest shutdown on any exception.
+  - `SafetyMonitor` (`hardware/safety.py`) + `LeRobotSo101Backend` (`hardware/real_backend.py`) enforcing `max_relative_target_deg`, joint limit margins, voltage/temperature/load aborts, geom-based manipulation table clearance (`SafetyConfig.for_manipulation(table_clearance_m=0.004)` against the shifted `0.48241 m` desk), and **two-tier safe abort** (`HARD` thermal/load faults hold position with torque ON; `SOFT` aborts/shutdowns near the table retreat vertically `+50 mm` before folding to `rest_deg` and cutting torque).
 - **Passive Read Safety Rule:**
   - Never call `SO101Follower.connect()` for passive/torque-off reads because its internal `configure()` uses `with self.bus.torque_disabled():` which re-enables torque on context exit. For passive reads, use `bus.connect()` → `bus.disable_torque()` → `sync_read("Present_Position")` → `bus.disconnect(disable_torque=True)`.
 - **Gripper Extension Needed on `LeRobotSo101Backend`:**
@@ -105,7 +114,7 @@ We follow a strict **"measure reality first, then let RL solve a real gap"** seq
 
 | Guard in MuJoCo (`CarryPlace` / `SO101PickPlaceEnv`) | Real-Hardware Replacement (Rungs A–C) |
 |---|---|
-| `sensed.grasped` (two-pad `data.contact`) | Close jaw to target grasp command, wait `N` settling steps, verify measured jaw angle sits within `[jaw_cube_min_deg, jaw_cube_max_deg]` (i.e., stopped on the `25.4 mm` cube rather than closing all the way to empty-jaw angle) and motor load stays below stall-abort threshold. |
+| `sensed.grasped` (two-pad `data.contact`) | Close jaw to calibrated `grasp_cmd_pct` (from `GripperCalibrationRepository`), wait `N` settling steps, verify `GripperCalibration.is_cube_grasped(measured_pct)` (`measured_pct ∈ [jaw_cube_min_pct, jaw_cube_max_pct]`, cleanly separated from `empty_at_grasp_cmd_pct`) and motor load stays below `max_safe_load_fraction` (`60%`) / `SafetyConfig.max_load_fraction` (`80%`). |
 | `contacts()[0]` (cube-table `data.contact` during `LOWER`) | Descend slowly (`1–2 mm/step`) to calibrated `z_world_rest + safety_margin_m` (starting with `+2 mm` soft drop margin on first trials, tuning down toward `0 mm`), then settle until encoder velocity `|q_dot| < tol`. |
 | `contacts()[1]` (robot-table `data.contact`) | Pre-execution FK clearance check (`checker.predict(q)`) using a MuJoCo collision model whose table plane is shifted to `z_world_table = 0.48241 m` (`>= 4 mm` clearance required for every arm/finger geom). |
 | `cube_vel < 0.01 m/s` & `true_final_xy_error <= 10 mm` | Open jaw slowly, retreat vertically `>= 50 mm`, return arm to unobstructed `ObservationConfig().joint_deg`, capture a fresh C920s frame (`12` warmup frames), and verify `||p_cube_final - p_dest||_xy <= 10 mm` via `PlanarLocalizer`. |

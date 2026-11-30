@@ -1,5 +1,6 @@
 """Abort checks run on every hardware control step: table clearance, motor status, loop timing."""
 
+from enum import StrEnum
 from typing import Self
 
 import mujoco
@@ -10,8 +11,19 @@ from rbe_501_so101.envs.model_indices import ModelIndices, descendant_body_ids, 
 from rbe_501_so101.hardware.types import MotorStatus
 
 
+class SafetyAbortSeverity(StrEnum):
+    """Distinguish recoverable soft aborts from hard faults that must hold in place."""
+
+    SOFT = "soft"
+    HARD = "hard"
+
+
 class SafetyAbort(RuntimeError):
-    """Raised when a hardware run must stop; the message names the violated rule."""
+    """Raised when a hardware run must stop; carries the violated rule and abort severity."""
+
+    def __init__(self, message: str, *, severity: SafetyAbortSeverity = SafetyAbortSeverity.SOFT) -> None:
+        super().__init__(message)
+        self.severity = severity
 
 
 class SafetyMonitor:
@@ -90,12 +102,18 @@ class SafetyMonitor:
             raise SafetyAbort(f"command reaches z={z:.3f} m, below table clearance {self._z_min:.3f} m")
 
     def check_status(self, status: tuple[MotorStatus, ...]) -> None:
-        """Abort on an overheating or overloaded motor (NaN readings are ignored)."""
+        """Abort (HARD) on an overheating or overloaded motor (NaN readings are ignored)."""
         for motor in status:
             if motor.temperature_c > self._cfg.max_temperature_c:
-                raise SafetyAbort(f"{motor.name} temperature {motor.temperature_c:.0f} C over limit")
+                raise SafetyAbort(
+                    f"{motor.name} temperature {motor.temperature_c:.0f} C over limit",
+                    severity=SafetyAbortSeverity.HARD,
+                )
             if motor.load_fraction > self._cfg.max_load_fraction:
-                raise SafetyAbort(f"{motor.name} load {motor.load_fraction:.0%} over limit")
+                raise SafetyAbort(
+                    f"{motor.name} load {motor.load_fraction:.0%} over limit",
+                    severity=SafetyAbortSeverity.HARD,
+                )
 
     def record_timing(self, overran: bool) -> None:
         """Count consecutive control-loop overruns; abort at the configured limit."""
