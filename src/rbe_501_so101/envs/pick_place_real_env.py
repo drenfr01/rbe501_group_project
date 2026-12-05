@@ -184,7 +184,7 @@ class SO101PickPlaceRealEnv(gym.Env[np.ndarray, np.ndarray]):
         """Plan full pick-and-place plus continuous `lower_full` down to the calibrated floor."""
         q_obs = np.deg2rad(self._pp_cfg.observation_deg)
         plan = self._planner.plan_full(cube_base, dest_base, q_obs, open_rad=self._open_rad, grasp_rad=self._grasp_rad)
-        lower_full = self._build_lower_full(plan)
+        lower_full = self._planner.plan_lower_full(plan, self._grasp_rad)
         return _CachedTaskPlan(
             cube_world_xy=plan.cube_world_m[:2].copy(),
             cube_yaw_rad=plan.cube_yaw_rad,
@@ -192,16 +192,6 @@ class SO101PickPlaceRealEnv(gym.Env[np.ndarray, np.ndarray]):
             plan=plan,
             lower_full=lower_full,
         )
-
-    def _build_lower_full(self, plan: PlannedPickPlace) -> PlannedSegment:
-        """Pre-plan a smooth descent from carry end down to `dest_world_z + lower_floor_margin_m`."""
-        q_seed = plan.carry.waypoints_q[-1]
-        _, rot = self._planner._solver.tcp_pose(q_seed)
-        jaw_axis = np.array([rot[0, 0], rot[1, 0], 0.0], dtype=float)
-        jaw_axis /= max(float(np.linalg.norm(jaw_axis)), 1e-9)
-        start_xyz = plan.carry.waypoints_xyz[-1]
-        floor_xyz = plan.dest_world_m + np.array([0.0, 0.0, self._pp_cfg.lower_floor_margin_m])
-        return self._planner._solve_linear("lower", start_xyz, floor_xyz, q_seed, jaw_axis, self._grasp_rad)
 
     def _current_waypoint(self) -> np.ndarray:
         """Current phase's reference joint waypoint."""
