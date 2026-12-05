@@ -801,6 +801,110 @@ def _validate_range(name: str, bounds: tuple[float, float], *, min_val: float) -
 
 
 @dataclass(frozen=True)
+class RealPickPlaceRLConfig:
+    """Configuration for `SO101PickPlaceReal-v0` hardware-observable 5D residual RL."""
+
+    history_len: int = 6
+    max_residual_rad: float = radians(8.0)
+    pickup_radial_range_m: tuple[float, float] = (0.140, 0.270)
+    pickup_azimuth_max_deg: float = 55.0
+    dest_radial_range_m: tuple[float, float] = (0.160, 0.230)
+    dest_azimuth_max_deg: float = 45.0
+    min_transfer_dist_m: float = 0.080
+    end_settle_steps: int = 6
+    close_steps: int = 40
+    release_steps: int = 25
+    post_retreat_settle_steps: int = 12
+    plan_pool_size: int = 0
+    w_joint_track: float = 1.0
+    joint_track_scale_rad: float = 0.05
+    w_cart_track: float = 1.0
+    cart_track_scale_m: float = 0.012
+    w_action_delta: float = 0.50
+    w_action_norm: float = 0.05
+    w_table_violation: float = 2.0
+    grasp_bonus: float = 10.0
+    drop_penalty: float = 15.0
+    place_exp_scale_m: float = 0.010
+    place_exp_bonus: float = 15.0
+    place_success_bonus: float = 15.0
+    place_tight_bonus: float = 10.0
+    success_tol_m: float = 0.010
+    tight_tol_m: float = 0.005
+    dynamics: RealPickPlaceDynamicsConfig = field(default_factory=RealPickPlaceDynamicsConfig)
+
+    def __post_init__(self) -> None:
+        """Validate history length, residual cap, workspace bounds, and positive counts."""
+        if self.history_len < 1 or self.max_residual_rad <= 0.0:
+            raise ValueError("history_len >= 1 and max_residual_rad > 0 required")
+        _validate_range("pickup_radial_range_m", self.pickup_radial_range_m, min_val=0.05)
+        _validate_range("dest_radial_range_m", self.dest_radial_range_m, min_val=0.05)
+        if self.end_settle_steps < 0 or self.plan_pool_size < 0:
+            raise ValueError("end_settle_steps and plan_pool_size must be >= 0")
+
+
+@dataclass(frozen=True)
+class RealPickPlaceTrainConfig:
+    """SAC hyperparameters and vectorization settings for `SO101PickPlaceReal-v0`."""
+
+    total_timesteps: int = 100_000
+    n_envs: int = 4
+    use_subproc: bool = True
+    plan_pool_size: int = 64
+    seed: int = 0
+    learning_rate: float = 3e-4
+    buffer_size: int = 100_000
+    learning_starts: int = 2_000
+    batch_size: int = 256
+    gamma: float = 0.99
+    tau: float = 0.005
+    train_freq: int = 1
+    gradient_steps: int = 2
+    net_arch: tuple[int, ...] = (256, 256)
+    eval_freq: int = 10_000
+    eval_episodes: int = 20
+    eval_seed_offset: int = 10_000
+    norm_obs: bool = False
+    obs_clip: float = 10.0
+    device: str = "cpu"
+
+    def __post_init__(self) -> None:
+        """Validate positive budgets, worker counts, and discount factor."""
+        if self.total_timesteps < 1 or self.n_envs < 1 or self.batch_size < 1:
+            raise ValueError("total_timesteps, n_envs, and batch_size must be >= 1")
+        if self.eval_freq < 1 or self.eval_episodes < 1 or self.plan_pool_size < 0:
+            raise ValueError("eval_freq >= 1, eval_episodes >= 1, plan_pool_size >= 0 required")
+        if not (0.0 < self.gamma <= 1.0):
+            raise ValueError(f"gamma must be in (0, 1], got {self.gamma}")
+
+
+@dataclass(frozen=True)
+class SimAcceptanceGateConfig:
+    """Sim-to-real deployment readiness thresholds checked before real hardware transfer."""
+
+    n_eval_episodes: int = 30
+    seed_offset: int = 20_000
+    nominal_min_success_rate: float = 0.90
+    dr_min_success_rate: float = 0.80
+    max_mean_xy_error_mm: float = 5.0
+    max_mean_action_delta_deg: float = 2.0
+    max_descend_z_err_mm: float = 5.0
+
+    def __post_init__(self) -> None:
+        """Validate rates in [0, 1] and positive geometric tolerances."""
+        if self.n_eval_episodes < 1:
+            raise ValueError("n_eval_episodes must be >= 1")
+        for name, rate in (
+            ("nominal_min_success_rate", self.nominal_min_success_rate),
+            ("dr_min_success_rate", self.dr_min_success_rate),
+        ):
+            if not (0.0 <= rate <= 1.0):
+                raise ValueError(f"{name} must be in [0, 1], got {rate}")
+        if self.max_mean_xy_error_mm <= 0.0 or self.max_mean_action_delta_deg <= 0.0 or self.max_descend_z_err_mm <= 0.0:
+            raise ValueError("Acceptance tolerances must be strictly positive")
+
+
+@dataclass(frozen=True)
 class PathCheckConfig:
     """Pre-flight table check of a joint-space path before torque is enabled.
 
