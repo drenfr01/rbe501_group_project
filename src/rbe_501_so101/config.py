@@ -750,6 +750,57 @@ class PhysicalPickPlaceConfig:
 
 
 @dataclass(frozen=True)
+class RealPickPlaceDynamicsConfig:
+    """Hardware-identified dynamics and domain randomization for `SO101PickPlaceReal-v0`.
+
+    Nominal defaults (`kp_scale=1.15`, `stiction_scale=1.15`, `delay=2`) were fit by replaying
+    all 10 Phase 1 physical Rung C trials (`0.474 deg` RMSE vs. `1.85 deg` vanilla MuJoCo).
+    """
+
+    kp_scale_range: tuple[float, float] = (0.85, 1.35)
+    stiction_scale_range: tuple[float, float] = (0.75, 1.55)
+    stiction_transition_ratio: float = 0.15
+    delay_steps_range: tuple[int, int] = (1, 2)
+    relative_clip_rad: float | None = radians(10.0)
+    quantization_rad: float = 2.0 * pi / 4096.0
+    cube_mass_range_kg: tuple[float, float] = (0.005, 0.025)
+    table_z_jitter_m: float = 0.003
+    enable_stiction: bool = True
+    use_actuator_calibration: bool = True
+    calibration_path: str = DEFAULT_CALIBRATION_FILE
+    nominal_kp_scale: float = 1.15
+    nominal_stiction_scale: float = 1.15
+    nominal_delay_steps: int = 2
+
+    def __post_init__(self) -> None:
+        """Validate all randomization ranges and non-negative physical parameters."""
+        _validate_range("kp_scale_range", self.kp_scale_range, min_val=1e-3)
+        _validate_range("stiction_scale_range", self.stiction_scale_range, min_val=0.0)
+        _validate_range("cube_mass_range_kg", self.cube_mass_range_kg, min_val=1e-4)
+        if self.delay_steps_range[0] < 0 or self.delay_steps_range[0] > self.delay_steps_range[1]:
+            raise ValueError("delay_steps_range must satisfy 0 <= low <= high")
+        if self.table_z_jitter_m < 0.0 or self.quantization_rad < 0.0 or self.stiction_transition_ratio < 0.0:
+            raise ValueError("table_z_jitter_m, quantization_rad, and stiction_transition_ratio must be >= 0")
+
+    def for_nominal(self) -> Self:
+        """Return deterministic hardware-matched dynamics (zero jitter) for replay and evaluation."""
+        return replace(
+            self,
+            kp_scale_range=(self.nominal_kp_scale, self.nominal_kp_scale),
+            stiction_scale_range=(self.nominal_stiction_scale, self.nominal_stiction_scale),
+            delay_steps_range=(self.nominal_delay_steps, self.nominal_delay_steps),
+            table_z_jitter_m=0.0,
+        )
+
+
+def _validate_range(name: str, bounds: tuple[float, float], *, min_val: float) -> None:
+    """Ensure a 2-tuple randomization range satisfies `min_val <= low <= high`."""
+    low, high = bounds
+    if low < min_val or low > high:
+        raise ValueError(f"{name} must satisfy {min_val} <= low <= high, got {bounds}")
+
+
+@dataclass(frozen=True)
 class PathCheckConfig:
     """Pre-flight table check of a joint-space path before torque is enabled.
 
