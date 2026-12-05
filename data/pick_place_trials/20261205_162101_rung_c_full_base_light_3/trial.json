@@ -1,0 +1,44 @@
+{
+  "rung": "rung_c_full",
+  "success": false,
+  "failure_reason": "pickup azimuth -41.9 deg exceeds +/-40 deg",
+  "retries_used": 0,
+  "final_xy_error_mm": null,
+  "photo1": {
+    "cube_base_m": [
+      0.17294784199495825,
+      -0.1202714443375638,
+      0.017610000000000004
+    ],
+    "dest_base_m": [
+      0.20183251856660114,
+      0.0784992813931526,
+      0.01761000000000001
+    ],
+    "cube_yaw_rad": 2.523804497086426,
+    "num_frames": 5,
+    "cube_xy_spread_m": 2.7277503203040898e-05,
+    "dest_xy_spread_m": 1.8844815337483504e-05
+  },
+  "photo2": null,
+  "transitions": [
+    {
+      "step": 0,
+      "t_s": 0.0,
+      "from_phase": "init",
+      "to_phase": "observation",
+      "reason": "photo1_park",
+      "metrics": {}
+    },
+    {
+      "step": 0,
+      "t_s": 0.0,
+      "from_phase": "observation",
+      "to_phase": "abort",
+      "reason": "pickup azimuth -41.9 deg exceeds +/-40 deg",
+      "metrics": {}
+    }
+  ],
+  "anomalies": [],
+  "steps": []
+}

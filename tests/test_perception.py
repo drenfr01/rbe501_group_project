@@ -44,3 +44,27 @@ def test_missing_anchor_does_not_fallback():
     """Missing images never become perfect cube measurements."""
     with pytest.raises(LocalizationError, match="anchor"):
         Localizer().estimate([], 0.)
+
+
+def test_tag_detector_recovers_small_foreshortened_tag_via_upscaled_fallback():
+    """Small obliquely viewed 15 mm cube tags missed at 1x APRILTAG are recovered by 2x SUBPIX fallback."""
+    import cv2
+    from rbe_501_so101.perception.camera import CameraFrame
+
+    tag = tag_image(1, 256)
+    h_tag, w_tag = tag.shape
+    src = np.array([[0, 0], [w_tag - 1, 0], [w_tag - 1, h_tag - 1], [0, h_tag - 1]], dtype=np.float32)
+    # Foreshortened ~32x19 px quad (matching the physical 15 mm cube tag in 1080p C920s frames).
+    dst = np.array([[300, 220], [330, 224], [336, 241], [306, 237]], dtype=np.float32)
+    canvas = np.full((480, 640), 180, dtype=np.uint8)
+    warped = cv2.warpPerspective(tag, cv2.getPerspectiveTransform(src, dst), (640, 480), dst=canvas, borderMode=cv2.BORDER_TRANSPARENT)
+    rgb = cv2.cvtColor(warped, cv2.COLOR_GRAY2RGB)
+    frame = CameraFrame(image=rgb, timestamp_s=0.0, intrinsic=intrinsics(640, 480, 45.0), distortion=np.zeros(5))
+
+    detector = TagDetector()
+    # Primary 1x APRILTAG misses this small oblique quad, while detect() recovers it cleanly.
+    _, ids_1x, _ = detector.detector.detectMarkers(warped)
+    assert ids_1x is None or 1 not in ids_1x
+    detections = detector.detect(frame, {1: 0.015})
+    assert [d.tag_id for d in detections] == [1]
+    assert detections[0].reprojection_px < 1.0

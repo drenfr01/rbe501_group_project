@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from rbe_501_so101.config import SIM_TABLE_Z_BASE_M
 from rbe_501_so101.perception.anchors import anchor_camera, validate_measurements
 from rbe_501_so101.perception.camera import CameraFrame
 from rbe_501_so101.perception.detection import Detection, square_corners
@@ -16,7 +17,7 @@ from rbe_501_so101.perception.localization import LocalizationConfig, Localizati
 class PlaneConfig:
     """Surveyed geometry in the level robot-base frame; not inferred from simulator state."""
 
-    table_z_base_m: float = -.0025
+    table_z_base_m: float = SIM_TABLE_Z_BASE_M
     tag_black_m: float = .020
     maximum_shape_residual_m: float = .0015
     maximum_size_fraction_error: float = .15

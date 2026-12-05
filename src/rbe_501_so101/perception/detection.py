@@ -10,6 +10,8 @@ from rbe_501_so101.perception.geometry import Pose
 
 DICTIONARY_ID = cv2.aruco.DICT_APRILTAG_36h11
 WHITE_BORDER_RATIO = 1.25  # 6 payload + 2 black border modules, plus 2 white modules.
+FALLBACK_UPSCALE_FACTOR = 2.0
+FALLBACK_MIN_PERIMETER_RATE = 0.01
 
 
 def tag_image(tag_id: int, black_pixels: int = 256) -> np.ndarray:
@@ -48,25 +50,54 @@ class TagDetector:
 
     dictionary_id = DICTIONARY_ID
 
-    def __init__(self, max_reprojection_px: float = 2.) -> None:
-        """Configure subpixel refinement without any simulation dependencies."""
+    def __init__(self, max_reprojection_px: float = 2., fallback_upscale: float = FALLBACK_UPSCALE_FACTOR) -> None:
+        """Configure primary 1x AprilTag detector plus optional upscaled subpixel fallback for small tags."""
+        dictionary = cv2.aruco.getPredefinedDictionary(DICTIONARY_ID)
         params = cv2.aruco.DetectorParameters()
         params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_APRILTAG
-        self.detector = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(DICTIONARY_ID), params)
+        self.detector = cv2.aruco.ArucoDetector(dictionary, params)
+
+        fb_params = cv2.aruco.DetectorParameters()
+        fb_params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+        fb_params.minMarkerPerimeterRate = FALLBACK_MIN_PERIMETER_RATE
+        self._fallback_detector = cv2.aruco.ArucoDetector(dictionary, fb_params)
+        self._fallback_upscale = float(fallback_upscale)
         self.max_reprojection_px = max_reprojection_px
 
     def detect(self, frame: CameraFrame, sizes: dict[int, float]) -> list[Detection]:
-        """Ignore unknown IDs and invalid poses explicitly; missing tags stay missing."""
+        """Detect expected tags at 1x, falling back to 2x subpixel detection only for missing IDs."""
         gray = cv2.cvtColor(frame.image, cv2.COLOR_RGB2GRAY)
-        corners, ids, _ = self.detector.detectMarkers(gray)
+        result = self._collect_detections(self.detector, gray, frame, sizes, scale=1.0)
+        found_ids = {d.tag_id for d in result}
+        missing = {tid: sz for tid, sz in sizes.items() if tid not in found_ids}
+        if missing and self._fallback_upscale > 1.0:
+            upscaled = cv2.resize(
+                gray, (0, 0), fx=self._fallback_upscale, fy=self._fallback_upscale, interpolation=cv2.INTER_CUBIC
+            )
+            result.extend(self._collect_detections(self._fallback_detector, upscaled, frame, missing, self._fallback_upscale))
+        return result
+
+    def _collect_detections(
+        self,
+        detector: cv2.aruco.ArucoDetector,
+        gray: np.ndarray,
+        frame: CameraFrame,
+        sizes: dict[int, float],
+        scale: float,
+    ) -> list[Detection]:
+        """Run `detector`, map corners back to native pixels, and filter by IPPE reprojection."""
+        corners, ids, _ = detector.detectMarkers(gray)
         if ids is None:
             return []
-        result = []
+        result: list[Detection] = []
         for tag_id, points in zip(ids.ravel(), corners):
-            if int(tag_id) in sizes:
-                measured = self.estimate(int(tag_id), points.reshape(4, 2), frame, sizes[int(tag_id)])
-                if measured is not None:
-                    result.append(measured)
+            tid = int(tag_id)
+            if tid not in sizes:
+                continue
+            native_pts = (points.reshape(4, 2) + 0.5) / scale - 0.5 if scale != 1.0 else points.reshape(4, 2)
+            measured = self.estimate(tid, native_pts, frame, sizes[tid])
+            if measured is not None:
+                result.append(measured)
         return result
 
     def estimate(self, tag_id: int, corners: np.ndarray, frame: CameraFrame, size: float) -> Detection | None:

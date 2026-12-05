@@ -5,19 +5,21 @@ from typing import Literal
 
 import numpy as np
 
+from rbe_501_so101.config import SIM_CUBE_SIDE_M, SIM_PAN_AXIS_XY, SIM_TABLE_Z_WORLD_M
+
 
 @dataclass(frozen=True)
 class WorkspaceConfig:
     """World XY around the model's surveyed pan axis; negative bearing faces this camera."""
 
-    axis_xy: tuple[float, float] = (-.1611647, 0.)
+    axis_xy: tuple[float, float] = SIM_PAN_AXIS_XY
     radius_m: tuple[float, float] = (.175, .205)
     bearing_deg: tuple[float, float] = (-32., -12.)
     transfer_deg: tuple[float, float] = (10., 12.)
     fixed_radius_m: float = .190
     fixed_pickup_deg: float = -28.
     fixed_destination_deg: float = -16.
-    center_z_m: float = .4875
+    center_z_m: float = SIM_TABLE_Z_WORLD_M + SIM_CUBE_SIDE_M / 2
     pickup_radius_m: tuple[float, float] = (.185, .195)
     pickup_bearing_deg: tuple[float, float] = (-30., -26.)
     expanded_transfer_deg: tuple[float, float] = (11., 12.)

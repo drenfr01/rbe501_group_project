@@ -22,8 +22,14 @@ import mujoco
 import mujoco.viewer
 import numpy as np
 
-from rbe_501_so101.config import HardwareConfig, MirrorConfig, SimConfig, resolve_project_path
-from rbe_501_so101.envs.model_indices import ModelIndices, table_clearance_z
+from rbe_501_so101.config import (
+    HardwareConfig,
+    MirrorConfig,
+    PhysicalEnvironmentConfig,
+    SimConfig,
+    resolve_project_path,
+)
+from rbe_501_so101.envs.model_indices import ModelIndices, load_sim_model, table_clearance_z
 from rbe_501_so101.hardware.bus import LeRobotJointBus
 from rbe_501_so101.hardware.joint_mapping import JointMap, pos_key
 from rbe_501_so101.hardware.operator import ABORT_KEY, TerminalKeys, redraw
@@ -38,7 +44,7 @@ class Mirror:
     """Model, viewer state, and mapping for one mirror session."""
 
     def __init__(self, sim_cfg: SimConfig, hw: HardwareConfig) -> None:
-        self.model = mujoco.MjModel.from_xml_path(str(sim_cfg.model_path))
+        self.model = load_sim_model(sim_cfg)
         self.data = mujoco.MjData(self.model)
         self.ids = ModelIndices.from_model(self.model, sim_cfg)
         self.joint_map = JointMap.from_model(self.model, sim_cfg, hw)
@@ -106,7 +112,8 @@ def main(argv: list[str] | None = None) -> None:
     bus = LeRobotJointBus.connect(hw, calibrate=False)
     bus.set_torque(False)
     try:
-        loop(Mirror(SimConfig(), hw), bus, ReferenceRepository(out / cfg.references_filename), 1.0 / cfg.loop_hz)
+        sim_cfg = PhysicalEnvironmentConfig().sim_config()
+        loop(Mirror(sim_cfg, hw), bus, ReferenceRepository(out / cfg.references_filename), 1.0 / cfg.loop_hz)
     finally:
         bus.close()
     manifest.finalize(out)

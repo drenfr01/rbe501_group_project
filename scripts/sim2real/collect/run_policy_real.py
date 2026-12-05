@@ -27,6 +27,7 @@ from rbe_501_so101.config import (
     PRESETS,
     ExperimentPreset,
     HardwareConfig,
+    PhysicalEnvironmentConfig,
     RealTrialConfig,
     SimConfig,
     TrainConfig,
@@ -142,9 +143,13 @@ def key_source(sim: bool) -> contextlib.AbstractContextManager[KeySource]:
 def session(args: argparse.Namespace, hw: HardwareConfig, out: Path) -> tuple[list[EpisodeRecord], str | None]:
     """Build the real stack, run the schedule under the operator abort, and always close (ramp to rest)."""
     preset = load_preset(args)
-    sim_cfg = SimConfig(calibration_path=resolve_project_path(args.calibration) if args.calibration else None)
+    table_z = None if args.sim else PhysicalEnvironmentConfig().table_z_world_m
+    sim_cfg = SimConfig(
+        calibration_path=resolve_project_path(args.calibration) if args.calibration else None,
+        table_z_world_m=table_z,
+    )
     bus, clock = open_bus(args.sim, hw, sim_cfg)
-    backend = build_real_backend(bus, clock, hw, home_deg=task_home_deg(SimConfig(), preset.task))
+    backend = build_real_backend(bus, clock, hw, sim_cfg=sim_cfg, home_deg=task_home_deg(sim_cfg, preset.task))
     schedule = trial_schedule(load_targets(resolve_project_path(args.targets)), args.repeats)
     sampler = SequenceTargetSampler(tuple(t.target for t in schedule))
     env = SO101ReachEnv(backend=backend, sampler=sampler, task_cfg=preset.task, reward_cfg=preset.reward)

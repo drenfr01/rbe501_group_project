@@ -25,7 +25,15 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
-from rbe_501_so101.config import CheckPose, HardwareConfig, PoseCheckConfig, SimConfig, resolve_project_path
+from rbe_501_so101.config import (
+    CheckPose,
+    HardwareConfig,
+    PhysicalEnvironmentConfig,
+    PoseCheckConfig,
+    SimConfig,
+    resolve_project_path,
+)
+from rbe_501_so101.envs.model_indices import load_sim_model
 from rbe_501_so101.hardware.bus import JointBus
 from rbe_501_so101.hardware.joint_mapping import JointMap
 from rbe_501_so101.hardware.operator import TerminalKeys
@@ -57,11 +65,18 @@ def selected(names: list[str], cfg: PoseCheckConfig) -> tuple[CheckPose, ...]:
     return tuple(by_name[n] for n in names)
 
 
-def check_path(joint_map: JointMap, model: mujoco.MjModel, start: dict[str, float], poses: tuple[CheckPose, ...], cfg: PoseCheckConfig) -> None:
+def check_path(
+    joint_map: JointMap,
+    model: mujoco.MjModel,
+    start: dict[str, float],
+    poses: tuple[CheckPose, ...],
+    cfg: PoseCheckConfig,
+    sim_cfg: SimConfig = SimConfig(),
+) -> None:
     """Refuse the run (before torque on) if the planned path comes near the table."""
     q_start = joint_map.to_sim(start)
     q_poses = tuple(np.append(np.deg2rad(p.sim_deg), q_start[-1]) for p in poses)
-    margin = preflight(SafetyMonitor.from_model(model, SimConfig()), plan_path(q_start, q_poses), cfg.path_check)
+    margin = preflight(SafetyMonitor.from_model(model, sim_cfg), plan_path(q_start, q_poses), cfg.path_check)
     print(f"path check passed: lowest point stays {MM_PER_M * margin:.0f} mm above the table clearance (with sag allowance)")
 
 
@@ -108,14 +123,15 @@ def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     require_clean_tree(args.allow_dirty)
     hw = replace(HardwareConfig(), port=args.port, robot_id=args.robot_id, position_p_gain=args.p_gain)
-    cfg, sim_cfg = PoseCheckConfig(), SimConfig()
+    cfg = PoseCheckConfig()
+    sim_cfg = SimConfig() if args.sim else PhysicalEnvironmentConfig().sim_config()
     poses, robot_id = selected(args.poses, cfg), robot_id_for(args.sim, hw)
     out = output_dir(args, hw, robot_id, cfg)
-    model = mujoco.MjModel.from_xml_path(str(sim_cfg.model_path))
+    model = load_sim_model(sim_cfg)
     joint_map = JointMap.from_model(model, sim_cfg, hw)
-    bus, clock = open_bus(args.sim, hw)
+    bus, clock = open_bus(args.sim, hw, sim_cfg)
     try:
-        check_path(joint_map, model, bus.read_positions(), poses, cfg)
+        check_path(joint_map, model, bus.read_positions(), poses, cfg, sim_cfg)
     except SafetyAbort as exc:
         bus.close()
         sys.exit(f"refusing to move: {exc}")

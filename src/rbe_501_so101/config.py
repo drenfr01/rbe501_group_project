@@ -8,6 +8,7 @@ from typing import Any, Literal, Self
 import numpy as np
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+CONFIGS_DIR = PROJECT_ROOT / "configs"
 MODELS_DIR = PROJECT_ROOT / "models"
 CHECKPOINTS_DIR = PROJECT_ROOT / "checkpoints"
 DATA_DIR = PROJECT_ROOT / "data"
@@ -15,6 +16,15 @@ EXPERIMENTS_DIR = PROJECT_ROOT / "experiments"
 REPORTS_DIR = PROJECT_ROOT / "reports"
 ENCODER_COUNTS_PER_REV = 4096
 PICK_LIFT_CHECKPOINTS_DIR = CHECKPOINTS_DIR / "pick-lift checkpoint"
+DEFAULT_PHYSICAL_SETUP_FILE = "configs/vision/physical_setup.json"
+MEASURED_SETUP_STATUS = "MEASURED_FOR_LOCALIZATION_VALIDATION"
+
+# Nominal MuJoCo model geometry (models/so101/so101.xml) shared across sim configs.
+SIM_ROBOT_MOUNT_POS_M: tuple[float, float, float] = (-0.20, 0.0, 0.4775)
+SIM_TABLE_Z_WORLD_M: float = 0.475
+SIM_TABLE_Z_BASE_M: float = SIM_TABLE_Z_WORLD_M - SIM_ROBOT_MOUNT_POS_M[2]
+SIM_CUBE_SIDE_M: float = 0.025
+SIM_PAN_AXIS_XY: tuple[float, float] = (-0.1611647, 0.0)
 
 
 @dataclass(frozen=True)
@@ -45,6 +55,7 @@ class SimConfig:
     table_top_geom: str = "table_top"
     parked_bodies: tuple[str, ...] = ("cube",)
     calibration_path: Path | None = None
+    table_z_world_m: float | None = None
 
     @property
     def control_dt(self) -> float:
@@ -349,6 +360,7 @@ PRESETS: dict[str, ExperimentPreset] = {
 
 CALIBRATION_DIR = DATA_DIR / "calibration"
 DEFAULT_CALIBRATION_FILE = "data/calibration/actuator_calibration.json"
+DEFAULT_GRIPPER_CALIBRATION_FILE = "data/calibration/gripper_calibration.json"
 CALIBRATED_RANDOMIZATION = DynamicsRandomizationConfig(enabled=True)
 CALIBRATED_PERTURBATION = PerturbationConfig(
     delay_steps=1, quantization_rad=ENCODER_QUANTIZATION_RAD, randomize_delay=True
@@ -427,8 +439,18 @@ class HardwareConfig:
     mapping_tolerance_deg: float = 0.5
     rest_deg: tuple[float, ...] = (-0.92, -99.99, 89.87, 2.75, 2.24, -9.7)
     rest_ramp_s: float = 3.0
+    abort_retreat_z_m: float = 0.050
+    abort_low_clearance_margin_m: float = 0.060
+    abort_retreat_ramp_s: float = 1.0
+    abort_retreat_shoulder_deg: float = -25.0
+    max_gripper_step_rad: float = 0.028
     lerobot_degrees_per_count: float = 360.0 / 4095
     real_half_range_deg: tuple[float, ...] = (118.7, 87.8, 97.0, 104.9, 180.0)
+
+    @classmethod
+    def for_manipulation(cls, limit_margin_rad: float = radians(2.0)) -> Self:
+        """Hardware config with tighter joint-limit margin required for top-down wrist_flex (~93 deg)."""
+        return cls(limit_margin_rad=limit_margin_rad)
 
     @property
     def max_command_step_rad(self) -> float:
@@ -496,6 +518,235 @@ class SafetyConfig:
     table_clearance_m: float = 0.02
     status_check_every_steps: int = 10
     clearance_root_body: str = "upper_arm_link"
+    use_geom_clearance: bool = False
+    distance_search_m: float = 0.05
+
+    @classmethod
+    def for_manipulation(cls, table_clearance_m: float = 0.004) -> Self:
+        """Safety thresholds for close-to-table grasping using collision-geom clearance."""
+        return cls(table_clearance_m=table_clearance_m, use_geom_clearance=True)
+
+
+@dataclass(frozen=True)
+class GripperCalibrationConfig:
+    """Parameters for Stage 1 (passive) and Stage 2 (powered) physical gripper calibration."""
+
+    schema_version: int = 1
+    passive_samples: int = 10
+    passive_read_interval_s: float = 0.02
+    powered_settle_s: float = 0.5
+    ramp_step_pct: float = 2.0
+    ramp_dt_s: float = 0.06
+    ramp_max_extra_steps: int = 20
+    hold_duration_s: float = 3.0
+    hold_poll_s: float = 0.1
+    step_pct: float = 2.0
+    max_safe_load_fraction: float = 0.60
+    min_detection_separation_pct: float = 2.0
+    detection_margin_pct: float = 2.0
+    min_squeeze_pct: float = 4.0
+    open_clearance_pct: float = 15.0
+    min_cmd_pct: float = 0.0
+    max_cmd_pct: float = 100.0
+
+    def __post_init__(self) -> None:
+        """Validate positive step/timing settings and bounded load thresholds."""
+        if self.passive_samples < 1 or self.step_pct <= 0.0:
+            raise ValueError("passive_samples >= 1 and step_pct > 0 required")
+        if self.ramp_step_pct <= 0.0 or self.ramp_dt_s < 0.0 or self.ramp_max_extra_steps < 0:
+            raise ValueError("ramp_step_pct > 0, ramp_dt_s >= 0, and ramp_max_extra_steps >= 0 required")
+        if self.hold_duration_s <= 0.0 or self.hold_poll_s <= 0.0:
+            raise ValueError("hold_duration_s and hold_poll_s must be positive")
+        if not 0.0 < self.max_safe_load_fraction < 1.0:
+            raise ValueError("max_safe_load_fraction must be in (0, 1)")
+        if self.min_detection_separation_pct <= 0.0 or self.detection_margin_pct <= 0.0 or self.min_squeeze_pct < 0.0:
+            raise ValueError("detection separation and margin must be positive and min_squeeze_pct >= 0")
+
+
+@dataclass(frozen=True)
+class PhysicalEnvironmentConfig:
+    """Single source of truth for measured physical desk, cube, clearance, and camera settings.
+
+    Defaults match `configs/vision/physical_setup.json` (2026-11-29 passive touch-off survey).
+    Load live overrides via `PhysicalEnvironmentRepository` rather than duplicating constants.
+    """
+
+    robot_mount_pos_m: tuple[float, float, float] = SIM_ROBOT_MOUNT_POS_M
+    table_z_base_m: float = 0.00491
+    cube_side_m: float = 0.0254
+    manipulation_table_clearance_m: float = 0.004
+    reach_table_clearance_m: float = 0.020
+    abort_retreat_z_m: float = 0.050
+    camera_device: int = 0
+    camera_focus: int = 50
+    camera_fourcc: str = "MJPG"
+    camera_warmup_frames: int = 12
+    camera_exposure: int | None = None
+    setup_path: Path = field(default_factory=lambda: resolve_project_path(DEFAULT_PHYSICAL_SETUP_FILE))
+
+    def __post_init__(self) -> None:
+        """Reject non-finite geometry, non-positive cube/retreat sizes, or invalid camera warmup."""
+        if len(self.robot_mount_pos_m) != 3 or not np.all(np.isfinite(self.robot_mount_pos_m)):
+            raise ValueError("robot_mount_pos_m must contain three finite coordinates")
+        if not np.isfinite(self.table_z_base_m):
+            raise ValueError("table_z_base_m must be finite")
+        if not np.isfinite(self.cube_side_m) or self.cube_side_m <= 0.0:
+            raise ValueError("cube_side_m must be finite and positive")
+        if not np.isfinite(self.manipulation_table_clearance_m) or self.manipulation_table_clearance_m < 0.0:
+            raise ValueError("manipulation_table_clearance_m must be finite and non-negative")
+        if not np.isfinite(self.reach_table_clearance_m) or self.reach_table_clearance_m < 0.0:
+            raise ValueError("reach_table_clearance_m must be finite and non-negative")
+        if not np.isfinite(self.abort_retreat_z_m) or self.abort_retreat_z_m <= 0.0:
+            raise ValueError("abort_retreat_z_m must be finite and positive")
+        if self.camera_warmup_frames < 1:
+            raise ValueError("camera_warmup_frames must be at least 1")
+
+    @property
+    def table_z_world_m(self) -> float:
+        """Physical tabletop height expressed in MuJoCo world coordinates (m)."""
+        return float(self.robot_mount_pos_m[2] + self.table_z_base_m)
+
+    @property
+    def table_z_offset_m(self) -> float:
+        """Vertical difference between the physical tabletop and nominal `so101.xml` (m)."""
+        return float(self.table_z_world_m - SIM_TABLE_Z_WORLD_M)
+
+    @property
+    def cube_rest_z_world_m(self) -> float:
+        """World Z of the physical cube center when resting flat on the desk (m)."""
+        return float(self.table_z_world_m + self.cube_side_m / 2.0)
+
+    @property
+    def cube_rest_z_base_m(self) -> float:
+        """`robot_mount`-frame Z of the physical cube center when resting flat on the desk (m)."""
+        return float(self.table_z_base_m + self.cube_side_m / 2.0)
+
+    def sim_config(self, parked_bodies: tuple[str, ...] = ("cube",)) -> SimConfig:
+        """`SimConfig` shifted to the measured physical table height."""
+        return SimConfig(parked_bodies=parked_bodies, table_z_world_m=self.table_z_world_m)
+
+    def object_config(self) -> "ObjectConfig":
+        """`ObjectConfig` sized to the measured physical cube."""
+        return ObjectConfig(side_m=self.cube_side_m)
+
+    def safety_config(self, *, manipulation: bool = False) -> SafetyConfig:
+        """`SafetyConfig` tuned for either reaching or close-to-table manipulation."""
+        if manipulation:
+            return SafetyConfig.for_manipulation(table_clearance_m=self.manipulation_table_clearance_m)
+        return SafetyConfig(table_clearance_m=self.reach_table_clearance_m, use_geom_clearance=False)
+
+    def hardware_config(self, *, manipulation: bool = False) -> HardwareConfig:
+        """`HardwareConfig` with manipulation-grade joint-limit margin when requested."""
+        return HardwareConfig.for_manipulation() if manipulation else HardwareConfig()
+
+
+@dataclass(frozen=True)
+class AnomalyThresholdsConfig:
+    """Configurable hardware and control anomaly thresholds (Section 4.4 of transfer spec)."""
+
+    encoder_jump_deg: float = 10.0
+    max_cmd_step_deg: float = 8.0
+    arm_tracking_error_deg: float = 8.0
+    jaw_tracking_error_pct: float = 15.0
+    stall_error_deg: float = 3.0
+    stall_speed_rad_s: float = 0.02
+    stall_duration_s: float = 0.5
+    dither_step_deg: float = 0.25
+    dither_window_steps: int = 8
+    dither_min_sign_flips: int = 4
+    empty_jaw_jam_load_fraction: float = 0.50
+    warn_load_fraction: float = 0.55
+    warn_temperature_c: float = 50.0
+    warn_voltage_min_v: float = 4.8
+    warn_voltage_drop_v: float = 0.6
+    warn_loop_dt_ms: float = 40.0
+    phase_timeout_warn_fraction: float = 0.80
+
+    def __post_init__(self) -> None:
+        """Reject non-positive thresholds or invalid window/fraction settings."""
+        positive = (
+            self.encoder_jump_deg,
+            self.max_cmd_step_deg,
+            self.arm_tracking_error_deg,
+            self.jaw_tracking_error_pct,
+            self.stall_error_deg,
+            self.stall_speed_rad_s,
+            self.stall_duration_s,
+            self.dither_step_deg,
+            self.warn_loop_dt_ms,
+        )
+        if any(v <= 0.0 for v in positive):
+            raise ValueError("All anomaly thresholds must be positive")
+        if self.dither_window_steps < 2 or self.dither_min_sign_flips < 1:
+            raise ValueError("dither_window_steps >= 2 and dither_min_sign_flips >= 1 required")
+        if not 0.0 < self.phase_timeout_warn_fraction <= 1.0:
+            raise ValueError("phase_timeout_warn_fraction must be in (0, 1]")
+
+
+@dataclass(frozen=True)
+class PhysicalPickPlaceConfig:
+    """Centralized settings for Step 4/5 physical vision-guided pick-and-place execution."""
+
+    radial_min_m: float = 0.120
+    radial_max_m: float = 0.300
+    azimuth_max_deg: float = 60.0
+    hover_height_m: float = 0.040
+    lift_height_m: float = 0.040
+    retreat_height_m: float = 0.040
+    grasp_z_offset_m: float = 0.0
+    cartesian_step_m: float = 0.004
+    carry_arc_step_m: float = 0.005
+    time_scaling: Literal["minimum_jerk", "trapezoidal", "linear"] = "minimum_jerk"
+    arm_rate_rad: float = 0.020
+    gripper_rate_rad: float = 0.030
+    lag_gate_rad: float = radians(9.0)
+    gravity_correction_limit_rad: float = radians(12.0)
+    hold_duration_s: float = 2.0
+    ramp_duration_s: float = 2.5
+    grasp_settle_steps: int = 12
+    grasp_confirm_steps: int = 4
+    slip_confirm_steps: int = 3
+    guard_window_m: float = 0.008
+    lower_step_m: float = 0.0015
+    lower_floor_margin_m: float = 0.002
+    touchdown_stall_z_m: float = 0.0025
+    touchdown_stall_steps: int = 4
+    touchdown_speed_rad_s: float = 0.03
+    relax_steps: int = 3
+    lower_max_steps: int = 150
+    release_settle_steps: int = 10
+    stationary_frames: int = 5
+    stationary_max_xy_spread_m: float = 0.0015
+    stationary_max_yaw_spread_rad: float = radians(2.0)
+    final_xy_tolerance_m: float = 0.010
+    observation_deg: tuple[float, ...] = (-60.0, -45.0, 60.0, 20.0, 0.0, 45.0)
+    trials_dir: Path = field(default_factory=lambda: DATA_DIR / "pick_place_trials")
+    debug_capture_filename: str = "latest_park_photo.jpg"
+    anomalies: AnomalyThresholdsConfig = field(default_factory=AnomalyThresholdsConfig)
+
+    def __post_init__(self) -> None:
+        """Validate workspace bounds, positive heights/rates, and non-empty phase counts."""
+        if not 0.0 < self.radial_min_m < self.radial_max_m:
+            raise ValueError("Require 0 < radial_min_m < radial_max_m")
+        if self.azimuth_max_deg <= 0.0 or self.azimuth_max_deg > 180.0:
+            raise ValueError("azimuth_max_deg must be in (0, 180]")
+        positives = (
+            self.hover_height_m,
+            self.lift_height_m,
+            self.retreat_height_m,
+            self.cartesian_step_m,
+            self.carry_arc_step_m,
+            self.arm_rate_rad,
+            self.gripper_rate_rad,
+            self.guard_window_m,
+            self.lower_step_m,
+            self.touchdown_stall_z_m,
+            self.final_xy_tolerance_m,
+        )
+        if any(v <= 0.0 for v in positives):
+            raise ValueError("All heights, step sizes, rates, and tolerances must be positive")
+        if self.relax_steps < 1 or self.stationary_frames < 1 or self.grasp_confirm_steps < 1:
+            raise ValueError("relax_steps, stationary_frames, and grasp_confirm_steps must be >= 1")
 
 
 @dataclass(frozen=True)

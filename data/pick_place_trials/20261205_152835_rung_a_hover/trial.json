@@ -1,0 +1,21 @@
+{
+  "rung": "rung_a_hover",
+  "success": false,
+  "failure_reason": "Missing required anchor(s): [0]",
+  "retries_used": 0,
+  "final_xy_error_mm": null,
+  "photo1": null,
+  "photo2": null,
+  "transitions": [
+    {
+      "step": 0,
+      "t_s": 0.0,
+      "from_phase": "init",
+      "to_phase": "observation",
+      "reason": "photo1_park",
+      "metrics": {}
+    }
+  ],
+  "anomalies": [],
+  "steps": []
+}
