@@ -1,0 +1,290 @@
+[
+  {
+    "seed": 329000,
+    "stage": "random_both",
+    "pickup": [
+      0.004257320471447834,
+      -0.07283875184547953,
+      0.4875
+    ],
+    "destination": [
+      0.01447944066662571,
+      -0.04265049210438321,
+      0.4875
+    ],
+    "mode": "reach",
+    "feedback": "initial vision poses + hand-relative propagation + simulated contact/velocity guards",
+    "initial_cube_estimate": [
+      0.004581946841104995,
+      -0.07300828096721303,
+      0.48749999999999993
+    ],
+    "initial_destination_estimate": [
+      0.01471150103127411,
+      -0.04277403562988279,
+      0.48749999999999993
+    ],
+    "success": true,
+    "failure": "",
+    "above_cube_error_mm": 3.073251491606422,
+    "controller_stage": "traverse",
+    "true_final_cube": [
+      0.004257320436588029,
+      -0.07283875177680782,
+      0.48739224457978325
+    ],
+    "true_final_xy_error_mm": 31.871974586571877
+  },
+  {
+    "seed": 329001,
+    "stage": "random_both",
+    "pickup": [
+      0.014485805004874452,
+      -0.0802281039372046,
+      0.4875
+    ],
+    "destination": [
+      0.02636240746654417,
+      -0.046078547449518406,
+      0.4875
+    ],
+    "mode": "reach",
+    "feedback": "initial vision poses + hand-relative propagation + simulated contact/velocity guards",
+    "initial_cube_estimate": [
+      0.014799105272690127,
+      -0.08025804381218615,
+      0.48749999999999993
+    ],
+    "initial_destination_estimate": [
+      0.02664560647221964,
+      -0.04622582588122438,
+      0.48749999999999993
+    ],
+    "success": true,
+    "failure": "",
+    "above_cube_error_mm": 3.5040221895305783,
+    "controller_stage": "traverse",
+    "true_final_cube": [
+      0.01448580498815216,
+      -0.08022810401255161,
+      0.48739224457978314
+    ],
+    "true_final_xy_error_mm": 36.15585567901209
+  },
+  {
+    "seed": 329002,
+    "stage": "random_both",
+    "pickup": [
+      0.009905693789848263,
+      -0.07847677984473814,
+      0.4875
+    ],
+    "destination": [
+      0.02225117885122918,
+      -0.042217294932817215,
+      0.4875
+    ],
+    "mode": "reach",
+    "feedback": "initial vision poses + hand-relative propagation + simulated contact/velocity guards",
+    "initial_cube_estimate": [
+      0.010207634554525558,
+      -0.07850744103702223,
+      0.48749999999999993
+    ],
+    "initial_destination_estimate": [
+      0.022541824679941175,
+      -0.04235598190636411,
+      0.48749999999999993
+    ],
+    "success": true,
+    "failure": "",
+    "above_cube_error_mm": 3.914174859051634,
+    "controller_stage": "traverse",
+    "true_final_cube": [
+      0.009905693763036839,
+      -0.07847677977290839,
+      0.4873922445797833
+    ],
+    "true_final_xy_error_mm": 38.303540866760365
+  },
+  {
+    "seed": 329003,
+    "stage": "random_both",
+    "pickup": [
+      0.008523158041924689,
+      -0.0851887773376153,
+      0.4875
+    ],
+    "destination": [
+      0.022134586704230602,
+      -0.04952240346403286,
+      0.4875
+    ],
+    "mode": "reach",
+    "feedback": "initial vision poses + hand-relative propagation + simulated contact/velocity guards",
+    "initial_cube_estimate": [
+      0.008871743850271063,
+      -0.0852451226219922,
+      0.48749999999999993
+    ],
+    "initial_destination_estimate": [
+      0.022328355499946773,
+      -0.04966754146245711,
+      0.48749999999999993
+    ],
+    "success": true,
+    "failure": "",
+    "above_cube_error_mm": 3.4736063932070875,
+    "controller_stage": "traverse",
+    "true_final_cube": [
+      0.008523158119154458,
+      -0.08518877734024811,
+      0.4873922445797832
+    ],
+    "true_final_xy_error_mm": 38.17540063450019
+  },
+  {
+    "seed": 329004,
+    "stage": "random_both",
+    "pickup": [
+      -0.0005650947184979715,
+      -0.07834802441285142,
+      0.4875
+    ],
+    "destination": [
+      0.011712369660427074,
+      -0.045212442221083955,
+      0.4875
+    ],
+    "mode": "reach",
+    "feedback": "initial vision poses + hand-relative propagation + simulated contact/velocity guards",
+    "initial_cube_estimate": [
+      -0.00025982673389440825,
+      -0.07838095813769094,
+      0.48749999999999993
+    ],
+    "initial_destination_estimate": [
+      0.011974794422017293,
+      -0.045348765809656896,
+      0.48749999999999993
+    ],
+    "success": true,
+    "failure": "",
+    "above_cube_error_mm": 3.078540561825438,
+    "controller_stage": "traverse",
+    "true_final_cube": [
+      -0.0005650947905373976,
+      -0.07834802438492548,
+      0.4873922445797834
+    ],
+    "true_final_xy_error_mm": 35.336991081321415
+  },
+  {
+    "seed": 329005,
+    "stage": "random_both",
+    "pickup": [
+      0.0015593980517618622,
+      -0.08515275038540675,
+      0.4875
+    ],
+    "destination": [
+      0.01410891184583457,
+      -0.054856940996327104,
+      0.4875
+    ],
+    "mode": "reach",
+    "feedback": "initial vision poses + hand-relative propagation + simulated contact/velocity guards",
+    "initial_cube_estimate": [
+      0.0018557606067008958,
+      -0.08517189921587878,
+      0.48749999999999993
+    ],
+    "initial_destination_estimate": [
+      0.014351870288314639,
+      -0.055004736087861605,
+      0.48749999999999993
+    ],
+    "success": true,
+    "failure": "",
+    "above_cube_error_mm": 3.592758091506926,
+    "controller_stage": "traverse",
+    "true_final_cube": [
+      0.0015593979912549207,
+      -0.08515275033833505,
+      0.48739224457978325
+    ],
+    "true_final_xy_error_mm": 32.79216921268831
+  },
+  {
+    "seed": 329006,
+    "stage": "random_both",
+    "pickup": [
+      0.012060327157584677,
+      -0.10215725001031782,
+      0.4875
+    ],
+    "destination": [
+      0.029362181043428054,
+      -0.06436242198115248,
+      0.4875
+    ],
+    "mode": "reach",
+    "feedback": "initial vision poses + hand-relative propagation + simulated contact/velocity guards",
+    "initial_cube_estimate": [
+      0.012395028811427733,
+      -0.10223440228841449,
+      0.48749999999999993
+    ],
+    "initial_destination_estimate": [
+      0.029694454641015694,
+      -0.06453908559487839,
+      0.48749999999999993
+    ],
+    "success": true,
+    "failure": "",
+    "above_cube_error_mm": 3.5733616840456452,
+    "controller_stage": "traverse",
+    "true_final_cube": [
+      0.012060327230196883,
+      -0.10215725003658413,
+      0.48739224457978325
+    ],
+    "true_final_xy_error_mm": 41.56685185474196
+  },
+  {
+    "seed": 329007,
+    "stage": "random_both",
+    "pickup": [
+      0.006422215296711942,
+      -0.07927118413448436,
+      0.4875
+    ],
+    "destination": [
+      0.017853607376923653,
+      -0.04818444185265533,
+      0.4875
+    ],
+    "mode": "reach",
+    "feedback": "initial vision poses + hand-relative propagation + simulated contact/velocity guards",
+    "initial_cube_estimate": [
+      0.006740678495442964,
+      -0.07932536650342008,
+      0.48749999999999993
+    ],
+    "initial_destination_estimate": [
+      0.018111698515449887,
+      -0.04832926766427391,
+      0.48749999999999993
+    ],
+    "success": true,
+    "failure": "",
+    "above_cube_error_mm": 3.174230293251914,
+    "controller_stage": "traverse",
+    "true_final_cube": [
+      0.006422215374010769,
+      -0.07927118413520214,
+      0.48739224457978325
+    ],
+    "true_final_xy_error_mm": 33.12193033121324
+  }
+]

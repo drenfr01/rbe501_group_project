@@ -1,0 +1,12 @@
+{
+  "passed": true,
+  "checks": {
+    "localization_rate": true,
+    "mean_xy_le_2mm": true,
+    "p95_xy_le_3mm": true,
+    "mean_yaw_le_2deg": true
+  },
+  "attempted": 40,
+  "localized": 40,
+  "essential_tag_rejection_passed": true
+}

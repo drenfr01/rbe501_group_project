@@ -1,0 +1,45 @@
+{
+  "camera": {
+    "name": "workspace_camera",
+    "width": 1920,
+    "height": 1080,
+    "fovy_deg": 45.0,
+    "fps": 30.0,
+    "height_m": 0.55,
+    "horizontal_distance_m": 0.4,
+    "offset_x_m": 0.12
+  },
+  "look_at_m": [
+    0.02,
+    0.0,
+    0.475
+  ],
+  "camera_position_m": null,
+  "anchor_a_xy": [
+    -0.08,
+    -0.15
+  ],
+  "anchor_b_xy": [
+    0.14,
+    0.13
+  ],
+  "second_anchor": true,
+  "destination_xy": [
+    0.04,
+    -0.02
+  ],
+  "destination_offset_m": [
+    0.0,
+    0.1,
+    0.0125
+  ],
+  "table_z": 0.475,
+  "cube_side_m": 0.025,
+  "gripper_tag": false,
+  "top_tag_only": false,
+  "base_position_m": [
+    -0.2,
+    0.0,
+    0.4775
+  ]
+}

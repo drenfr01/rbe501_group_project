@@ -2,6 +2,11 @@
 MUJOCO_LOG.TXT
 
 # Experiments
+experiments/
+
+# Local physical-camera calibration captures and generated board preview.
+/data/camera_calibration/
+/data/board_preview.png
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

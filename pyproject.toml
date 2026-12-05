@@ -13,6 +13,11 @@ dependencies = [
     "torch>=2.0.0",
 ]
 
+[project.optional-dependencies]
+vision = [
+    "opencv-python==4.11.0.86",
+]
+
 [dependency-groups]
 dev = [
     "matplotlib>=3.8",

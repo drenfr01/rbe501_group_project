@@ -1,0 +1,38 @@
+[
+  {
+    "seed": 329000,
+    "stage": "fixed",
+    "pickup": [
+      0.006595342643196139,
+      -0.08919959692931925,
+      0.4875
+    ],
+    "destination": [
+      0.0214750222282806,
+      -0.052371097605229844,
+      0.4875
+    ],
+    "mode": "reach",
+    "feedback": "initial vision poses + hand-relative propagation + simulated contact/velocity guards",
+    "initial_cube_estimate": [
+      0.006942612166005141,
+      -0.08923161158108352,
+      0.48749999999999993
+    ],
+    "initial_destination_estimate": [
+      0.021759674646336852,
+      -0.05251902216136026,
+      0.48749999999999993
+    ],
+    "success": true,
+    "failure": "",
+    "above_cube_error_mm": 3.2773760901486297,
+    "controller_stage": "traverse",
+    "true_final_cube": [
+      0.006595342602175133,
+      -0.08919959686423308,
+      0.48739224457978314
+    ],
+    "true_final_xy_error_mm": 39.72081599672821
+  }
+]

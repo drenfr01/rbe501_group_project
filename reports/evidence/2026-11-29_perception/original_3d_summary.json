@@ -1,0 +1,277 @@
+{
+  "all": {
+    "trials": 108,
+    "localized": 43,
+    "success_rate": 0.39814814814814814,
+    "position_error_mm": {
+      "mean": 5.385015246168992,
+      "max": 9.526224067746297,
+      "p95": 8.313911283315802
+    },
+    "yaw_error_deg": {
+      "mean": 0.11197289225739131,
+      "max": 0.7627585204881233,
+      "p95": 0.36462968972788107
+    },
+    "destination_error_mm": {
+      "mean": 0.6812990916909513,
+      "max": 0.7128044186948845,
+      "p95": 0.7128044186948845
+    },
+    "abs_xyz_mm": {
+      "mean": [
+        0.7363408917728976,
+        3.0967900980126535,
+        4.178311705876043
+      ],
+      "max": [
+        2.0204926574525115,
+        6.93906629439648,
+        7.809255785560243
+      ]
+    },
+    "failures": {
+      "Ambiguous cube pose": 5,
+      "Cube tilt outside upright-task assumption": 2,
+      "Inconsistent cube poses": 36,
+      "Missing cube tag": 22
+    },
+    "capture_and_detection_ms": {
+      "mean": 38.96890555558827,
+      "max": 162.07099999883212
+    },
+    "reprojection_px": {
+      "mean": 0.050247016520608236,
+      "max": 0.4138155793095339
+    }
+  },
+  "anchor_a_only": {
+    "trials": 108,
+    "localized": 43,
+    "success_rate": 0.39814814814814814,
+    "position_error_mm": {
+      "mean": 5.385015246168992,
+      "max": 9.526224067746297,
+      "p95": 8.313911283315802
+    },
+    "yaw_error_deg": {
+      "mean": 0.11197289225739131,
+      "max": 0.7627585204881233,
+      "p95": 0.36462968972788107
+    },
+    "destination_error_mm": {
+      "mean": 0.6812990916909513,
+      "max": 0.7128044186948845,
+      "p95": 0.7128044186948845
+    },
+    "abs_xyz_mm": {
+      "mean": [
+        0.7363408917728976,
+        3.0967900980126535,
+        4.178311705876043
+      ],
+      "max": [
+        2.0204926574525115,
+        6.93906629439648,
+        7.809255785560243
+      ]
+    },
+    "failures": {
+      "Ambiguous cube pose": 5,
+      "Cube tilt outside upright-task assumption": 2,
+      "Inconsistent cube poses": 36,
+      "Missing cube tag": 22
+    },
+    "capture_and_detection_ms": {
+      "mean": 38.96890555558827,
+      "max": 162.07099999883212
+    },
+    "reprojection_px": {
+      "mean": 0.05311066773588837,
+      "max": 0.4138155793095339
+    }
+  },
+  "anchor_b_only": {
+    "trials": 108,
+    "localized": 28,
+    "success_rate": 0.25925925925925924,
+    "position_error_mm": {
+      "mean": 4.6495729624477935,
+      "max": 9.57731613906901,
+      "p95": 7.071927354480561
+    },
+    "yaw_error_deg": {
+      "mean": 0.12069096703530677,
+      "max": 0.8012620367083376,
+      "p95": 0.3974396485130039
+    },
+    "destination_error_mm": {
+      "mean": 2.587386817928708,
+      "max": 3.816516129212089,
+      "p95": 3.816516129212089
+    },
+    "abs_xyz_mm": {
+      "mean": [
+        1.3880076250911195,
+        1.5829649644920707,
+        3.7107385078495443
+      ],
+      "max": [
+        2.3804071111176057,
+        5.309873976900491,
+        8.275091910019627
+      ]
+    },
+    "failures": {
+      "Ambiguous cube pose": 4,
+      "Cube tilt outside upright-task assumption": 1,
+      "Inconsistent cube poses": 23,
+      "Missing cube tag": 16,
+      "Missing table anchor": 36
+    },
+    "capture_and_detection_ms": {
+      "mean": 38.96890555558827,
+      "max": 162.07099999883212
+    },
+    "reprojection_px": {
+      "mean": 0.05451364763933258,
+      "max": 0.4138155793095339
+    }
+  },
+  "complete_image_occlusion": {
+    "trials": 108,
+    "localized": 0,
+    "success_rate": 0.0,
+    "failures": {
+      "Missing cube tag": 108
+    }
+  },
+  "no_anchor": {
+    "trials": 108,
+    "localized": 0,
+    "success_rate": 0.0,
+    "failures": {
+      "Missing table anchor": 108
+    },
+    "capture_and_detection_ms": {
+      "mean": 38.96890555558827,
+      "max": 162.07099999883212
+    },
+    "reprojection_px": {
+      "mean": 0.05976672432669956,
+      "max": 0.4138155793095339
+    }
+  },
+  "no_cube": {
+    "trials": 108,
+    "localized": 0,
+    "success_rate": 0.0,
+    "failures": {
+      "Missing cube tag": 108
+    },
+    "capture_and_detection_ms": {
+      "mean": 38.96890555558827,
+      "max": 162.07099999883212
+    },
+    "reprojection_px": {
+      "mean": 0.03262684042230292,
+      "max": 0.05051906999801322
+    }
+  },
+  "partial_image_occlusion": {
+    "trials": 108,
+    "localized": 0,
+    "success_rate": 0.0,
+    "failures": {
+      "Missing cube tag": 108
+    }
+  },
+  "side_only": {
+    "trials": 108,
+    "localized": 62,
+    "success_rate": 0.5740740740740741,
+    "position_error_mm": {
+      "mean": 3.323153731417506,
+      "max": 12.68015866344384,
+      "p95": 7.4199833377253155
+    },
+    "yaw_error_deg": {
+      "mean": 0.22462699285612545,
+      "max": 0.8346954042141898,
+      "p95": 0.6943050888371693
+    },
+    "destination_error_mm": {
+      "mean": 0.6795017682974975,
+      "max": 0.7128044186948845,
+      "p95": 0.7128044186948845
+    },
+    "abs_xyz_mm": {
+      "mean": [
+        1.0786396299191796,
+        1.5493357917346506,
+        2.6102954444221047
+      ],
+      "max": [
+        2.637089801003207,
+        8.099380140499553,
+        9.393200862924001
+      ]
+    },
+    "failures": {
+      "Ambiguous cube pose": 5,
+      "Cube tilt outside upright-task assumption": 2,
+      "Missing cube tag": 39
+    },
+    "capture_and_detection_ms": {
+      "mean": 38.96890555558827,
+      "max": 162.07099999883212
+    },
+    "reprojection_px": {
+      "mean": 0.04930977634402116,
+      "max": 0.4138155793095339
+    }
+  },
+  "top_only": {
+    "trials": 108,
+    "localized": 77,
+    "success_rate": 0.7129629629629629,
+    "position_error_mm": {
+      "mean": 7.080880948751207,
+      "max": 13.847796125479498,
+      "p95": 11.088877187904139
+    },
+    "yaw_error_deg": {
+      "mean": 0.09005959422749649,
+      "max": 0.41081042378053745,
+      "p95": 0.2373324323235671
+    },
+    "destination_error_mm": {
+      "mean": 0.6805996212181443,
+      "max": 0.7128044186948845,
+      "p95": 0.7128044186948845
+    },
+    "abs_xyz_mm": {
+      "mean": [
+        0.8503527064194529,
+        4.909822899594065,
+        4.829840123909569
+      ],
+      "max": [
+        2.9482227601984774,
+        11.575631772274983,
+        7.005312866655233
+      ]
+    },
+    "failures": {
+      "Missing cube tag": 31
+    },
+    "capture_and_detection_ms": {
+      "mean": 38.96890555558827,
+      "max": 162.07099999883212
+    },
+    "reprojection_px": {
+      "mean": 0.0372709425135836,
+      "max": 0.21288459226715328
+    }
+  }
+}
