@@ -6,12 +6,13 @@ from pathlib import Path
 
 import numpy as np
 
+from rbe_501_so101.config import MEASURED_SETUP_STATUS
 from rbe_501_so101.perception.calibration import Calibration, CalibrationRepository
 from rbe_501_so101.perception.geometry import Pose
 from rbe_501_so101.perception.localization import LocalizationConfig
 from rbe_501_so101.perception.planar import PlaneConfig
 
-MEASURED_STATUS = "MEASURED_FOR_LOCALIZATION_VALIDATION"
+MEASURED_STATUS = MEASURED_SETUP_STATUS
 
 
 @dataclass(frozen=True)

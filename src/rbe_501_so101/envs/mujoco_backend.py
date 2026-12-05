@@ -9,7 +9,7 @@ import numpy as np
 
 from rbe_501_so101.config import DynamicsRandomizationConfig, RenderConfig, SimConfig
 from rbe_501_so101.envs.calibration import ActuatorCalibration
-from rbe_501_so101.envs.model_indices import ModelIndices, disable_body_collisions, park_body
+from rbe_501_so101.envs.model_indices import ModelIndices, disable_body_collisions, load_sim_model, park_body
 from rbe_501_so101.envs.types import JointLimits, RobotState
 
 RenderMode = Literal["human", "rgb_array"]
@@ -60,7 +60,7 @@ class MujocoSo101Backend:
         self._randomization = randomization
         self._render_mode = render_mode
         self._render_cfg = render_cfg
-        self.model = model if model is not None else mujoco.MjModel.from_xml_path(str(sim_cfg.model_path))
+        self.model = model if model is not None else load_sim_model(sim_cfg)
         self.data = mujoco.MjData(self.model)
         self._ids = ModelIndices.from_model(self.model, sim_cfg)
         self._disable_parked_bodies()

@@ -1,5 +1,6 @@
 """Abort checks run on every hardware control step: table clearance, motor status, loop timing."""
 
+from enum import StrEnum
 from typing import Self
 
 import mujoco
@@ -10,8 +11,19 @@ from rbe_501_so101.envs.model_indices import ModelIndices, descendant_body_ids, 
 from rbe_501_so101.hardware.types import MotorStatus
 
 
+class SafetyAbortSeverity(StrEnum):
+    """Distinguish recoverable soft aborts from hard faults that must hold in place."""
+
+    SOFT = "soft"
+    HARD = "hard"
+
+
 class SafetyAbort(RuntimeError):
-    """Raised when a hardware run must stop; the message names the violated rule."""
+    """Raised when a hardware run must stop; carries the violated rule and abort severity."""
+
+    def __init__(self, message: str, *, severity: SafetyAbortSeverity = SafetyAbortSeverity.SOFT) -> None:
+        super().__init__(message)
+        self.severity = severity
 
 
 class SafetyMonitor:
@@ -27,7 +39,12 @@ class SafetyMonitor:
         self._ids = ids
         self._cfg = cfg
         self._data = mujoco.MjData(model)
-        self._bodies = np.array(sorted(descendant_body_ids(model, cfg.clearance_root_body)))
+        body_ids = descendant_body_ids(model, cfg.clearance_root_body)
+        self._bodies = np.array(sorted(body_ids))
+        self._table_geom = model.geom(sim_cfg.table_top_geom).id
+        self._geoms = tuple(
+            g for g in range(model.ngeom) if int(model.geom_bodyid[g]) in body_ids and self._collides_with_table(g)
+        )
         self._z_min = table_clearance_z(model, sim_cfg.table_top_geom, cfg.table_clearance_m)
         self._consecutive_overruns = 0
 
@@ -41,6 +58,11 @@ class SafetyMonitor:
         """Control steps between motor status reads."""
         return self._cfg.status_check_every_steps
 
+    def _collides_with_table(self, geom: int) -> bool:
+        """True when `geom` has active collision masks against `table_top_geom`."""
+        m, t = self._model, self._table_geom
+        return bool((m.geom_contype[geom] & m.geom_conaffinity[t]) or (m.geom_contype[t] & m.geom_conaffinity[geom]))
+
     def lowest_point_z(self, q: np.ndarray) -> float:
         """Lowest monitored world Z (m) for a full joint vector."""
         self._data.qpos[self._ids.qpos_adr] = q
@@ -48,23 +70,50 @@ class SafetyMonitor:
         body_z = self._data.xpos[self._bodies, 2]
         return float(min(body_z.min(), self._data.site_xpos[self._ids.tcp_site, 2]))
 
+    def geom_clearance_m(self, q: np.ndarray) -> float:
+        """Minimum distance (m) from collidable monitored arm/finger geoms to the table."""
+        self._data.qpos[self._ids.qpos_adr] = q
+        mujoco.mj_kinematics(self._model, self._data)
+        search = self._cfg.distance_search_m
+        return float(
+            min(
+                (mujoco.mj_geomDistance(self._model, self._data, g, self._table_geom, search, None) for g in self._geoms),
+                default=search,
+            )
+        )
+
     def clearance_margin(self, q: np.ndarray) -> float:
-        """Metres the lowest monitored point sits above the table clearance (negative: inside it)."""
+        """Metres above the configured table clearance (negative: violation)."""
+        if self._cfg.use_geom_clearance:
+            return self.geom_clearance_m(q) - self._cfg.table_clearance_m
         return self.lowest_point_z(q) - self._z_min
 
     def check_command(self, q: np.ndarray) -> None:
         """Reject a commanded pose that brings the arm within the table clearance."""
+        if self._cfg.use_geom_clearance:
+            dist = self.geom_clearance_m(q)
+            if dist < self._cfg.table_clearance_m:
+                raise SafetyAbort(
+                    f"command geom clearance {dist:.4f} m below table clearance {self._cfg.table_clearance_m:.4f} m"
+                )
+            return
         z = self.lowest_point_z(q)
         if z < self._z_min:
             raise SafetyAbort(f"command reaches z={z:.3f} m, below table clearance {self._z_min:.3f} m")
 
     def check_status(self, status: tuple[MotorStatus, ...]) -> None:
-        """Abort on an overheating or overloaded motor (NaN readings are ignored)."""
+        """Abort (HARD) on an overheating or overloaded motor (NaN readings are ignored)."""
         for motor in status:
             if motor.temperature_c > self._cfg.max_temperature_c:
-                raise SafetyAbort(f"{motor.name} temperature {motor.temperature_c:.0f} C over limit")
+                raise SafetyAbort(
+                    f"{motor.name} temperature {motor.temperature_c:.0f} C over limit",
+                    severity=SafetyAbortSeverity.HARD,
+                )
             if motor.load_fraction > self._cfg.max_load_fraction:
-                raise SafetyAbort(f"{motor.name} load {motor.load_fraction:.0%} over limit")
+                raise SafetyAbort(
+                    f"{motor.name} load {motor.load_fraction:.0%} over limit",
+                    severity=SafetyAbortSeverity.HARD,
+                )
 
     def record_timing(self, overran: bool) -> None:
         """Count consecutive control-loop overruns; abort at the configured limit."""

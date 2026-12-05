@@ -8,7 +8,7 @@ import cv2
 import mujoco
 import numpy as np
 
-from rbe_501_so101.config import SimConfig
+from rbe_501_so101.config import SIM_CUBE_SIDE_M, SIM_ROBOT_MOUNT_POS_M, SIM_TABLE_Z_WORLD_M, SimConfig
 from rbe_501_so101.perception.camera import CameraConfig, look_at
 from rbe_501_so101.perception.detection import WHITE_BORDER_RATIO, tag_image
 from rbe_501_so101.perception.geometry import Pose, TagSpec, cube_tags
@@ -33,12 +33,12 @@ class SceneConfig:
     anchor_b_xy: tuple[float, float] = (.14, .13)
     second_anchor: bool = False
     destination_xy: tuple[float, float] = (.04, -.02)
-    destination_offset_m: tuple[float, float, float] = (0., .100, .0125)
-    table_z: float = .475
-    cube_side_m: float = .025
+    destination_offset_m: tuple[float, float, float] = (0., .100, SIM_CUBE_SIDE_M / 2)
+    table_z: float = SIM_TABLE_Z_WORLD_M
+    cube_side_m: float = SIM_CUBE_SIDE_M
     gripper_tag: bool = False
     top_tag_only: bool = False
-    base_position_m: tuple[float, float, float] = (-.2, 0., .4775)
+    base_position_m: tuple[float, float, float] = SIM_ROBOT_MOUNT_POS_M
 
     @property
     def surveyed_world_from_base(self) -> Pose:

@@ -1,0 +1,67 @@
+{
+  "schema": 1,
+  "robot_id": "rbe501_follower",
+  "cube_width_mm": 25.4,
+  "empty_closed_pct": 0.20013342228152103,
+  "cube_contact_pct": 14.209472981987991,
+  "full_open_pct": 60.9072715143429,
+  "open_cmd_pct": 29.209472981987993,
+  "grasp_cmd_pct": 8.209472981987991,
+  "held_cube_measured_pct": 13.08183950590716,
+  "empty_at_grasp_cmd_pct": 8.872581721147432,
+  "jaw_cube_min_pct": 11.08183950590716,
+  "jaw_cube_max_pct": 16.209472981987993,
+  "max_hold_load_fraction": 0.454,
+  "passive_samples": [
+    {
+      "label": "empty_closed",
+      "gap_mm": 0.0,
+      "position_pct": 0.20013342228152103
+    },
+    {
+      "label": "cube_touch",
+      "gap_mm": 25.4,
+      "position_pct": 14.209472981987991
+    },
+    {
+      "label": "open_mid",
+      "gap_mm": 57.0,
+      "position_pct": 26.884589726484318
+    },
+    {
+      "label": "full_open",
+      "gap_mm": 100.0,
+      "position_pct": 60.9072715143429
+    }
+  ],
+  "powered_steps": [
+    {
+      "cmd_pct": 14.209472981987991,
+      "measured_pct": 14.809873248832556,
+      "mean_load_fraction": 0.06400000000000002,
+      "max_load_fraction": 0.064,
+      "held_firmly": false
+    },
+    {
+      "cmd_pct": 12.209472981987991,
+      "measured_pct": 14.009339559706468,
+      "mean_load_fraction": 0.17199999999999996,
+      "max_load_fraction": 0.172,
+      "held_firmly": true
+    },
+    {
+      "cmd_pct": 10.209472981987991,
+      "measured_pct": 13.542361574382925,
+      "mean_load_fraction": 0.25133333333333335,
+      "max_load_fraction": 0.31,
+      "held_firmly": true
+    },
+    {
+      "cmd_pct": 8.209472981987991,
+      "measured_pct": 13.08183950590716,
+      "mean_load_fraction": 0.30786666666666657,
+      "max_load_fraction": 0.454,
+      "held_firmly": true
+    }
+  ]
+}

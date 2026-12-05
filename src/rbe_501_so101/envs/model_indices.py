@@ -99,6 +99,26 @@ def park_body(model: mujoco.MjModel, data: mujoco.MjData, body_name: str) -> Non
     data.qpos[adr : adr + 7] = PARKED_POSITION
 
 
+def apply_table_z_to_spec(spec: mujoco.MjSpec, geom_name: str, table_z_world_m: float) -> None:
+    """Shift a box `table_top` geom in an `MjSpec` so its top surface sits at `table_z_world_m`."""
+    geom = spec.geom(geom_name)
+    geom.pos[2] = float(table_z_world_m) - float(geom.size[2])
+
+
+def apply_table_z_to_model(model: mujoco.MjModel, geom_name: str, table_z_world_m: float) -> None:
+    """Shift a compiled `MjModel` box `table_top` geom so its top surface sits at `table_z_world_m`."""
+    geom_id = model.geom(geom_name).id
+    model.geom_pos[geom_id, 2] = float(table_z_world_m) - float(model.geom_size[geom_id, 2])
+
+
+def load_sim_model(sim_cfg: SimConfig) -> mujoco.MjModel:
+    """Load the MuJoCo XML model and apply optional `sim_cfg.table_z_world_m` override."""
+    model = mujoco.MjModel.from_xml_path(str(sim_cfg.model_path))
+    if sim_cfg.table_z_world_m is not None:
+        apply_table_z_to_model(model, sim_cfg.table_top_geom, sim_cfg.table_z_world_m)
+    return model
+
+
 def table_clearance_z(model: mujoco.MjModel, geom_name: str, clearance_m: float) -> float:
     """World-Z of the table-top surface plus a vertical clearance."""
     data = mujoco.MjData(model)

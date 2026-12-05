@@ -19,6 +19,7 @@ class JawIKConfig:
     axis_tolerance_rad: float = np.deg2rad(5.)
     solve_axis_tolerance_rad: float = np.deg2rad(1.)
     maximum_tilt_rad: float = np.deg2rad(25.)
+    planar_axis: bool = False
 
 
 def nearest_face_axis(cube_yaw: float, bearing: float) -> np.ndarray:
@@ -60,11 +61,32 @@ class JawIKSolver(PinchIKSolver):
         """d(axis)/dq = -[axis] J_omega using MuJoCo's site angular Jacobian."""
         return -skew(axis) @ self._jacobian()[:3]
 
+    def _axis_error_rad(self, axis: np.ndarray) -> float:
+        """Compute jaw-axis alignment error (3D or XY-projected horizontal heading)."""
+        assert self.desired_axis is not None
+        if not self.jaw_cfg.planar_axis:
+            return float(np.arccos(np.clip(axis @ self.desired_axis, -1.0, 1.0)))
+        xy_norm = float(np.linalg.norm(axis[:2]))
+        axis_hat = axis[:2] / max(xy_norm, 1e-9)
+        return float(np.arccos(np.clip(axis_hat @ self.desired_axis[:2], -1.0, 1.0)))
+
+    def _axis_residual_and_jac(self, axis: np.ndarray, jac_w: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Return `(axis_error_vec, axis_jacobian)` in 3D or normalized horizontal XY."""
+        assert self.desired_axis is not None
+        j_axis = -skew(axis) @ jac_w
+        if not self.jaw_cfg.planar_axis:
+            return self.desired_axis - axis, j_axis
+        xy = axis[:2]
+        norm = max(float(np.linalg.norm(xy)), 1e-9)
+        hat = xy / norm
+        proj = (np.eye(2) - np.outer(hat, hat)) / norm
+        return self.desired_axis[:2] - hat, proj @ j_axis[:2]
+
     def _oriented_result(self, q: np.ndarray, goal: np.ndarray) -> JawIKResult:
         """Measure true angles with acos, including inverted approach configurations."""
         position = self.forward(q)
         rotation = self._data.site_xmat[self._ids.tcp_site].reshape(3, 3)
-        axis_error = float(np.arccos(np.clip(rotation[:, 0] @ self.desired_axis, -1, 1)))
+        axis_error = self._axis_error_rad(rotation[:, 0])
         tilt = float(np.arccos(np.clip(-rotation[2, 2], -1, 1)))
         return JawIKResult(q.copy(), float(np.linalg.norm(goal - position)), tilt,
                            True, self._cfg, axis_error, self.jaw_cfg)
@@ -76,11 +98,12 @@ class JawIKSolver(PinchIKSolver):
         jac = self._jacobian()
         axis, approach = rotation[:, 0], rotation[:, 2]
         cfg = self.jaw_cfg
-        error = np.concatenate([goal - position, cfg.axis_weight_m * (self.desired_axis - axis),
+        axis_err, j_axis = self._axis_residual_and_jac(axis, jac[:3])
+        error = np.concatenate([goal - position, cfg.axis_weight_m * axis_err,
                                 cfg.approach_weight_m * (np.array([0., 0., -1.]) - approach)])
-        matrix = np.vstack([jac[3:], -cfg.axis_weight_m * skew(axis) @ jac[:3],
+        matrix = np.vstack([jac[3:], cfg.axis_weight_m * j_axis,
                             -cfg.approach_weight_m * skew(approach) @ jac[:3]])
-        delta = matrix.T @ np.linalg.solve(matrix @ matrix.T + cfg.damping**2 * np.eye(9), error)
+        delta = matrix.T @ np.linalg.solve(matrix @ matrix.T + cfg.damping**2 * np.eye(matrix.shape[0]), error)
         delta = np.clip(self._cfg.step_gain * delta, -self._cfg.max_step_rad, self._cfg.max_step_rad)
         q[:self._ids.n_arm] = np.clip(q[:self._ids.n_arm] + delta, self._arm_range[:, 0], self._arm_range[:, 1])
         return q
@@ -99,6 +122,11 @@ class JawIKSolver(PinchIKSolver):
         """Preserve free-position raising/lifting; apply the oracle objective to acquisition."""
         if not top_down:
             return super().solve(goal, q_init, False)
+        if self.desired_axis is not None:
+            seeded = self._oriented_from(goal, q_init)
+            if seeded.converged() and seeded.tilt_rad <= self._cfg.tilt_tolerance_rad:
+                self.last_result = seeded
+                return seeded
         nominal = super().solve(goal, q_init, True)
         if self.desired_axis is None:
             _, rotation = self.tcp_pose(nominal.q)
