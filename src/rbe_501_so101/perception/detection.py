@@ -12,6 +12,9 @@ DICTIONARY_ID = cv2.aruco.DICT_APRILTAG_36h11
 WHITE_BORDER_RATIO = 1.25  # 6 payload + 2 black border modules, plus 2 white modules.
 FALLBACK_UPSCALE_FACTOR = 2.0
 FALLBACK_MIN_PERIMETER_RATE = 0.01
+FALLBACK_ADAPTIVE_THRESH_WIN_MAX = 35
+FALLBACK_ADAPTIVE_THRESH_WIN_STEP = 4
+FALLBACK_ADAPTIVE_THRESH_CONST = 5
 
 
 def tag_image(tag_id: int, black_pixels: int = 256) -> np.ndarray:
@@ -60,6 +63,9 @@ class TagDetector:
         fb_params = cv2.aruco.DetectorParameters()
         fb_params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
         fb_params.minMarkerPerimeterRate = FALLBACK_MIN_PERIMETER_RATE
+        fb_params.adaptiveThreshWinSizeMax = FALLBACK_ADAPTIVE_THRESH_WIN_MAX
+        fb_params.adaptiveThreshWinSizeStep = FALLBACK_ADAPTIVE_THRESH_WIN_STEP
+        fb_params.adaptiveThreshConstant = FALLBACK_ADAPTIVE_THRESH_CONST
         self._fallback_detector = cv2.aruco.ArucoDetector(dictionary, fb_params)
         self._fallback_upscale = float(fallback_upscale)
         self.max_reprojection_px = max_reprojection_px

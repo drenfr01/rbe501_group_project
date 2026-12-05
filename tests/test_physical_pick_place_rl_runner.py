@@ -221,6 +221,48 @@ def test_runner_clamps_saturated_residual_and_aborts_on_nan_policy() -> None:
     assert "non-finite" in res_nan.failure_reason.lower()
 
 
+def test_runner_settles_at_hover_before_starting_rl_descend() -> None:
+    """When `ramp_to(hover)` finishes with lag, RL mode waits at hover until settled before `descend`."""
+    pickup = (0.22618, -0.10467)
+    dest = (0.20212, 0.07857)
+    estimates = [_make_estimate(pickup, dest, math.radians(-91.5))] * 4
+    parts = _make_runner_parts(estimates)
+    backend = parts["backend"]
+    orig_ramp = backend.ramp_to
+
+    def _lagging_ramp(goal_q: np.ndarray, duration_s: float):
+        state = orig_ramp(goal_q, duration_s)
+        # Simulate real SO-101 shoulder_lift lagging 40 deg behind q_cmd right after hover ramp.
+        if goal_q[1] > -0.5:
+            bus = backend._bus
+            key = pos_key("shoulder_lift")
+            bus.positions[key] -= 40.0
+            orig_step = bus._step
+
+            def _slewed_step() -> None:
+                prev = bus.positions[key]
+                orig_step()
+                bus.positions[key] = prev + float(np.clip(bus.positions[key] - prev, -5.0, 5.0))
+
+            bus._step = _slewed_step  # type: ignore[method-assign]
+            state = backend.step()
+        return state
+
+    backend.ramp_to = _lagging_ramp  # type: ignore[method-assign]
+    runner = PhysicalPickPlaceRunner(
+        **parts,
+        residual_policy=_SmallBiasPolicy(),
+        residual_rl_cfg=RealPickPlaceRLConfig(max_residual_rad=math.radians(8.0)),
+    )
+    result = runner.run(RungMode.PICK_LIFT)
+    assert result.success is True, result.failure_reason
+    desc_steps = [s for s in result.steps if s.phase == "descend"]
+    assert len(desc_steps) > 0
+    first = desc_steps[0]
+    first_err_deg = float(np.max(np.abs(np.rad2deg(np.array(first.q_cmd[:5]) - np.array(first.qpos[:5])))))
+    assert first_err_deg <= math.degrees(parts["cfg"].lag_gate_rad) + 1.0
+
+
 def test_cli_accepts_policy_flags_and_runs_sim_with_trained_checkpoint(tmp_path: Path) -> None:
     """CLI `--policy` + `--policy-tag` loads a trained SAC checkpoint and runs Rung B in `--sim`."""
     parser = build_parser()

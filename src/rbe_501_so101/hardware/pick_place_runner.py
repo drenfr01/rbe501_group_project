@@ -282,13 +282,33 @@ class PhysicalPickPlaceRunner:
     def _run_acquire_and_lift(self, plan: PlannedPickPlace, state: RobotState, ctx: _TrialContext) -> RobotState:
         """Move to hover, descend, close jaw, verify cube held via encoder, and lift +5 cm."""
         self._transition(ctx, "hover", "planned_full", {"clearance_mm": plan.min_clearance_m * 1000.0})
-        state = self._ramp_and_sync(self._planner.apply_gravity_ff(plan.hover_cube.waypoints_q[-1]))
-        self._reset_residual_state(state)
+        hover_q_ff = self._planner.apply_gravity_ff(plan.hover_cube.waypoints_q[-1])
+        state = self._ramp_and_sync(hover_q_ff)
+        if self._policy is not None:
+            state = self._settle_at_hover(hover_q_ff, state, ctx)
+            self._reset_residual_state(state)
         self._transition(ctx, "descend", "hover_reached", {})
         state = self._follow_segment(plan.descend, state, ctx, "descend", check_grasp=False)
         state = self._close_and_verify_grasp(state, ctx)
         self._transition(ctx, "lift", "grasp_confirmed", {"jaw_pct": self._backend.gripper_pct_from_rad(state.qpos[-1])})
         return self._follow_segment(plan.lift, state, ctx, "lift", check_grasp=True)
+
+    def _settle_at_hover(self, hover_q_ff: np.ndarray, state: RobotState, ctx: _TrialContext) -> RobotState:
+        """Hold hover command until the real arm finishes catching up after `ramp_to` before RL starts."""
+        tol_rad = min(self._cfg.lag_gate_rad, math.radians(4.0))
+        settled = 0
+        budget = 90
+        for k in range(budget):
+            if float(np.max(np.abs(hover_q_ff[:ARM_DOF] - state.qpos[:ARM_DOF]))) <= tol_rad:
+                settled += 1
+                if settled >= 3:
+                    return state
+            else:
+                settled = 0
+            delta = np.clip(hover_q_ff[:ARM_DOF] - state.q_cmd[:ARM_DOF], -self._cfg.arm_rate_rad, self._cfg.arm_rate_rad)
+            self._backend.apply_delta(delta)
+            state = self._step_and_record(ctx, "hover_settle", k, budget, expect_empty_jaw=True)
+        return state
 
     def _run_pick_lift_setdown(self, plan: PlannedPickPlace, state: RobotState, ctx: _TrialContext) -> None:
         """Rung B: hold lifted cube, gently lower back to start, relax, release, retreat, and park."""
