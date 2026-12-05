@@ -1,0 +1,179 @@
+"""Run staged physical vision-guided pick-and-place trials (Rungs A / B / C).
+
+Defaults to safe `--sim` dry-run mode (never opens `/dev/so101_follower` unless `--live` is passed).
+Example (safe sim dry-run):
+    python3 -m scripts.sim2real.collect.run_physical_pick_place --rung a --sim
+Example (physical hardware, after Rung 0 gripper calibration & explicit supervision):
+    python3 -m scripts.sim2real.collect.run_physical_pick_place --rung a --live
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+from pathlib import Path
+import sys
+
+import numpy as np
+
+from rbe_501_so101.config import (
+    DEFAULT_GRIPPER_CALIBRATION_FILE,
+    DEFAULT_PHYSICAL_SETUP_FILE,
+    PhysicalEnvironmentConfig,
+    PhysicalPickPlaceConfig,
+    resolve_project_path,
+)
+from rbe_501_so101.planning import PhysicalTrajectoryPlanner
+from rbe_501_so101.hardware.bus import LeRobotJointBus
+from rbe_501_so101.hardware.clock import SystemClock
+from rbe_501_so101.hardware.environment_config import PhysicalEnvironmentRepository
+from rbe_501_so101.hardware.gripper_calibration import (
+    GripperCalibration,
+    GripperCalibrationRepository,
+    PassiveJawSample,
+    PoweredGraspStep,
+    derive_gripper_calibration,
+)
+from rbe_501_so101.hardware.pick_place_runner import (
+    PhaseTransitionRecord,
+    PhysicalPickPlaceRunner,
+    RungMode,
+    TrialArtifactRepository,
+)
+from rbe_501_so101.hardware.session import build_real_backend, open_bus
+from rbe_501_so101.perception.geometry import Pose
+from rbe_501_so101.perception.localization import SceneEstimate
+from rbe_501_so101.perception.stationary_capture import (
+    StationaryCaptureConfig,
+    StationarySceneCapturer,
+    UsbEstimateSource,
+)
+
+RUNG_CHOICES: dict[str, RungMode] = {
+    "a": RungMode.HOVER,
+    "b": RungMode.PICK_LIFT,
+    "c": RungMode.FULL,
+}
+
+
+class _SyntheticEstimateSource:
+    """Deterministic estimate source for `--sim` dry runs without a live USB camera."""
+
+    def __init__(self, pickup_xy: tuple[float, float], dest_xy: tuple[float, float], yaw_deg: float) -> None:
+        self._estimate = SceneEstimate(
+            base_from_cube=Pose.euler_z(math.radians(yaw_deg), [pickup_xy[0], pickup_xy[1], 0.01761]),
+            base_from_destination=Pose.euler_z(0.0, [dest_xy[0], dest_xy[1], 0.01761]),
+            base_from_camera=Pose.euler_z(0.0, [0.34, -0.41, 0.35]),
+            cube_tag_ids=(1,),
+            anchor_ids=(0, 6),
+            timestamp_s=0.0,
+        )
+
+    def capture_estimate(self) -> SceneEstimate:
+        """Return the configured synthetic desk estimate."""
+        return self._estimate
+
+
+def format_transition(rec: PhaseTransitionRecord) -> str:
+    """Format one concise live console line for a phase transition."""
+    extras = ", ".join(f"{k}={v:.2f}" for k, v in rec.metrics.items())
+    suffix = f" ({extras})" if extras else ""
+    return f"[t={rec.t_s:5.2f}s step={rec.step:4d}] {rec.from_phase} -> {rec.to_phase} [{rec.reason}]{suffix}"
+
+
+def _default_sim_gripper_cal() -> GripperCalibration:
+    """Fallback synthetic gripper calibration for `--sim` dry runs before Rung 0 file exists."""
+    passive = (
+        PassiveJawSample("empty_closed", 0.0, 4.0),
+        PassiveJawSample("cube_touch", 25.4, 38.0),
+        PassiveJawSample("open_mid", 40.0, 62.0),
+        PassiveJawSample("full_open", 55.0, 95.0),
+    )
+    powered = (PoweredGraspStep(30.0, 35.0, 0.25, 0.35, held_firmly=True),)
+    return derive_gripper_calibration("sim", 25.4, passive, powered, empty_at_grasp_cmd_pct=27.0)
+
+
+def _load_gripper_cal(path: Path, live: bool) -> GripperCalibration:
+    """Require a real Rung 0 calibration file for `--live`, allowing fallback only in `--sim`."""
+    resolved = resolve_project_path(path)
+    if resolved.exists():
+        return GripperCalibrationRepository(resolved).load()
+    if live:
+        raise FileNotFoundError(
+            f"Rung 0 gripper calibration missing at {resolved}. Run scripts.sim2real.collect.calibrate_gripper first."
+        )
+    return _default_sim_gripper_cal()
+
+
+def _confirm_live_motion(rung: RungMode) -> None:
+    """Require explicit operator confirmation before enabling torque on physical hardware."""
+    prompt = f"READY FOR LIVE PHYSICAL MOTION ({rung}) on /dev/so101_follower? Type 'YES' to proceed: "
+    if input(prompt).strip() != "YES":
+        raise SystemExit("Aborted by operator before opening physical motor bus.")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Define CLI arguments for safe sim dry runs or supervised live hardware trials."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rung", choices=("a", "b", "c"), required=True, help="Hardware ladder rung (a=hover, b=pick-lift, c=full)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--sim", action="store_true", help="Run against simulated MuJoCo bus (default safe mode)")
+    mode.add_argument("--live", action="store_true", help="Energize physical /dev/so101_follower + live USB camera")
+    parser.add_argument("--setup", type=Path, default=Path(DEFAULT_PHYSICAL_SETUP_FILE))
+    parser.add_argument("--gripper-cal", type=Path, default=Path(DEFAULT_GRIPPER_CALIBRATION_FILE))
+    parser.add_argument("--max-retries", type=int, default=0, help="0 for paper benchmarks; 1-2 for recovery demos")
+    parser.add_argument("--tag", default="", help="Optional suffix tag for the saved trial directory")
+    parser.add_argument("--out-dir", type=Path, default=PhysicalPickPlaceConfig().trials_dir)
+    parser.add_argument("--no-save", action="store_true", help="Skip writing trial JSON artifact")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Execute one physical or simulated pick-and-place trial and print structured summary."""
+    args = build_parser().parse_args(argv)
+    rung = RUNG_CHOICES[args.rung]
+    live = bool(args.live)
+    env_cfg = PhysicalEnvironmentRepository(args.setup).load() if resolve_project_path(args.setup).exists() else PhysicalEnvironmentConfig()
+    pp_cfg = PhysicalPickPlaceConfig(trials_dir=args.out_dir)
+    gripper_cal = _load_gripper_cal(args.gripper_cal, live=live)
+
+    if live:
+        _confirm_live_motion(rung)
+        hw_cfg = env_cfg.hardware_config(manipulation=True)
+        bus = LeRobotJointBus.connect(hw_cfg, stagger_status_reads=True)
+        clock = SystemClock()
+        source = UsbEstimateSource(resolve_project_path(args.setup), env_cfg)
+    else:
+        hw_cfg = env_cfg.hardware_config(manipulation=True)
+        bus, clock = open_bus(sim=True, hw=hw_cfg, sim_cfg=env_cfg.sim_config())
+        source = _SyntheticEstimateSource((0.22618, -0.10467), (0.20212, 0.07857), -91.5)
+
+    backend = build_real_backend(
+        bus, clock, hw=hw_cfg, sim_cfg=env_cfg.sim_config(),
+        safety_cfg=env_cfg.safety_config(manipulation=True), home_deg=pp_cfg.observation_deg,
+    )
+    planner = PhysicalTrajectoryPlanner.from_environment(env_cfg, pp_cfg, joint_limits=backend.joint_limits())
+    capturer = StationarySceneCapturer(source, StationaryCaptureConfig.from_pick_place(pp_cfg))
+    runner = PhysicalPickPlaceRunner(
+        backend, capturer, planner, gripper_cal, env_cfg, pp_cfg,
+        on_transition=lambda rec: print(format_transition(rec), flush=True),
+    )
+    try:
+        result = runner.run(rung, max_retries=args.max_retries)
+    finally:
+        if hasattr(source, "close"):
+            source.close()
+        backend.close()
+
+    saved = None if args.no_save else str(TrialArtifactRepository(args.out_dir).save(result, tag=args.tag))
+    print(json.dumps({
+        "rung": str(result.rung), "success": result.success, "failure_reason": result.failure_reason,
+        "retries_used": result.retries_used, "final_xy_error_mm": result.final_xy_error_mm,
+        "anomalies": len(result.anomalies), "steps": len(result.steps), "artifact": saved,
+    }, indent=2))
+    return 0 if result.success else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -443,8 +443,14 @@ class HardwareConfig:
     abort_low_clearance_margin_m: float = 0.060
     abort_retreat_ramp_s: float = 1.0
     abort_retreat_shoulder_deg: float = -25.0
+    max_gripper_step_rad: float = 0.05
     lerobot_degrees_per_count: float = 360.0 / 4095
     real_half_range_deg: tuple[float, ...] = (118.7, 87.8, 97.0, 104.9, 180.0)
+
+    @classmethod
+    def for_manipulation(cls, limit_margin_rad: float = radians(2.0)) -> Self:
+        """Hardware config with tighter joint-limit margin required for top-down wrist_flex (~93 deg)."""
+        return cls(limit_margin_rad=limit_margin_rad)
 
     @property
     def max_command_step_rad(self) -> float:
@@ -622,6 +628,118 @@ class PhysicalEnvironmentConfig:
         if manipulation:
             return SafetyConfig.for_manipulation(table_clearance_m=self.manipulation_table_clearance_m)
         return SafetyConfig(table_clearance_m=self.reach_table_clearance_m, use_geom_clearance=False)
+
+    def hardware_config(self, *, manipulation: bool = False) -> HardwareConfig:
+        """`HardwareConfig` with manipulation-grade joint-limit margin when requested."""
+        return HardwareConfig.for_manipulation() if manipulation else HardwareConfig()
+
+
+@dataclass(frozen=True)
+class AnomalyThresholdsConfig:
+    """Configurable hardware and control anomaly thresholds (Section 4.4 of transfer spec)."""
+
+    encoder_jump_deg: float = 10.0
+    max_cmd_step_deg: float = 8.0
+    arm_tracking_error_deg: float = 8.0
+    jaw_tracking_error_pct: float = 15.0
+    stall_error_deg: float = 3.0
+    stall_speed_rad_s: float = 0.02
+    stall_duration_s: float = 0.5
+    dither_step_deg: float = 0.25
+    dither_window_steps: int = 8
+    dither_min_sign_flips: int = 4
+    empty_jaw_jam_load_fraction: float = 0.50
+    warn_load_fraction: float = 0.55
+    warn_temperature_c: float = 50.0
+    warn_voltage_min_v: float = 10.5
+    warn_voltage_drop_v: float = 1.0
+    warn_loop_dt_ms: float = 40.0
+    phase_timeout_warn_fraction: float = 0.80
+
+    def __post_init__(self) -> None:
+        """Reject non-positive thresholds or invalid window/fraction settings."""
+        positive = (
+            self.encoder_jump_deg,
+            self.max_cmd_step_deg,
+            self.arm_tracking_error_deg,
+            self.jaw_tracking_error_pct,
+            self.stall_error_deg,
+            self.stall_speed_rad_s,
+            self.stall_duration_s,
+            self.dither_step_deg,
+            self.warn_loop_dt_ms,
+        )
+        if any(v <= 0.0 for v in positive):
+            raise ValueError("All anomaly thresholds must be positive")
+        if self.dither_window_steps < 2 or self.dither_min_sign_flips < 1:
+            raise ValueError("dither_window_steps >= 2 and dither_min_sign_flips >= 1 required")
+        if not 0.0 < self.phase_timeout_warn_fraction <= 1.0:
+            raise ValueError("phase_timeout_warn_fraction must be in (0, 1]")
+
+
+@dataclass(frozen=True)
+class PhysicalPickPlaceConfig:
+    """Centralized settings for Step 4/5 physical vision-guided pick-and-place execution."""
+
+    radial_min_m: float = 0.140
+    radial_max_m: float = 0.220
+    azimuth_max_deg: float = 40.0
+    hover_height_m: float = 0.060
+    lift_height_m: float = 0.055
+    retreat_height_m: float = 0.055
+    grasp_z_offset_m: float = 0.0
+    cartesian_step_m: float = 0.004
+    carry_arc_step_m: float = 0.005
+    time_scaling: Literal["minimum_jerk", "trapezoidal", "linear"] = "minimum_jerk"
+    arm_rate_rad: float = 0.020
+    gripper_rate_rad: float = 0.030
+    lag_gate_rad: float = radians(6.0)
+    gravity_correction_limit_rad: float = radians(12.0)
+    hold_duration_s: float = 2.0
+    ramp_duration_s: float = 2.5
+    grasp_settle_steps: int = 12
+    grasp_confirm_steps: int = 4
+    slip_confirm_steps: int = 3
+    guard_window_m: float = 0.008
+    lower_step_m: float = 0.0015
+    lower_floor_margin_m: float = 0.002
+    touchdown_stall_z_m: float = 0.0025
+    touchdown_stall_steps: int = 4
+    touchdown_speed_rad_s: float = 0.03
+    relax_steps: int = 3
+    lower_max_steps: int = 150
+    release_settle_steps: int = 10
+    stationary_frames: int = 5
+    stationary_max_xy_spread_m: float = 0.0015
+    stationary_max_yaw_spread_rad: float = radians(2.0)
+    final_xy_tolerance_m: float = 0.010
+    observation_deg: tuple[float, ...] = (-60.0, -45.0, 60.0, 20.0, 0.0, 45.0)
+    trials_dir: Path = field(default_factory=lambda: DATA_DIR / "pick_place_trials")
+    anomalies: AnomalyThresholdsConfig = field(default_factory=AnomalyThresholdsConfig)
+
+    def __post_init__(self) -> None:
+        """Validate workspace bounds, positive heights/rates, and non-empty phase counts."""
+        if not 0.0 < self.radial_min_m < self.radial_max_m:
+            raise ValueError("Require 0 < radial_min_m < radial_max_m")
+        if self.azimuth_max_deg <= 0.0 or self.azimuth_max_deg > 180.0:
+            raise ValueError("azimuth_max_deg must be in (0, 180]")
+        positives = (
+            self.hover_height_m,
+            self.lift_height_m,
+            self.retreat_height_m,
+            self.cartesian_step_m,
+            self.carry_arc_step_m,
+            self.arm_rate_rad,
+            self.gripper_rate_rad,
+            self.guard_window_m,
+            self.lower_step_m,
+            self.touchdown_stall_z_m,
+            self.final_xy_tolerance_m,
+        )
+        if any(v <= 0.0 for v in positives):
+            raise ValueError("All heights, step sizes, rates, and tolerances must be positive")
+        if self.relax_steps < 1 or self.stationary_frames < 1 or self.grasp_confirm_steps < 1:
+            raise ValueError("relax_steps, stationary_frames, and grasp_confirm_steps must be >= 1")
 
 
 @dataclass(frozen=True)

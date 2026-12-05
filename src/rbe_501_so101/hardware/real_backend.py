@@ -52,14 +52,26 @@ class LeRobotSo101Backend:
         self._home = np.deg2rad(home_deg or sim_cfg.initial_deg)
         self._rest = np.deg2rad(hw_cfg.rest_deg)
         self._limits = self._clipped_limits(model, sim_cfg)
+        self._gripper_limits = self._clipped_gripper_limits(model, sim_cfg)
         self._q_cmd = self._home.copy()
         self._last_sent = self._home.copy()
         self._prev_q: np.ndarray | None = None
         self._deadline = 0.0
+        self._last_loop_dt_s = 0.0
         self._steps = 0
         self._torque_on = False
         self.overrun_count = 0
         self.status_log: list[tuple[int, tuple[MotorStatus, ...]]] = []
+
+    @property
+    def max_gripper_step_rad(self) -> float:
+        """Maximum gripper command change allowed per control step (rad)."""
+        return float(self._hw.max_gripper_step_rad)
+
+    @property
+    def last_loop_dt_s(self) -> float:
+        """Measured elapsed duration of the previous control step (s)."""
+        return float(self._last_loop_dt_s)
 
     def reset(self, rng: np.random.Generator) -> RobotState:
         """Enable torque in place (first time), ramp to home, settle, and report the state."""
@@ -76,6 +88,51 @@ class LeRobotSo101Backend:
         """Integrate a relative arm command and clip it to the safe limits."""
         n = self._n_arm
         self._q_cmd[:n] = np.clip(self._q_cmd[:n] + delta_arm_rad, self._limits.lower, self._limits.upper)
+
+    def apply_gripper_delta(self, delta_rad: float) -> None:
+        """Integrate a rate-limited, range-clipped gripper command change (rad)."""
+        capped = float(np.clip(delta_rad, -self._hw.max_gripper_step_rad, self._hw.max_gripper_step_rad))
+        low, high = self._gripper_limits
+        self._q_cmd[self._n_arm] = float(np.clip(self._q_cmd[self._n_arm] + capped, low, high))
+
+    def set_gripper_rad(self, target_rad: float) -> None:
+        """Advance the gripper command toward `target_rad` within the per-step rate limit."""
+        low, high = self._gripper_limits
+        clamped = float(np.clip(target_rad, low, high))
+        self.apply_gripper_delta(clamped - float(self._q_cmd[self._n_arm]))
+
+    def gripper_limits_rad(self) -> tuple[float, float]:
+        """Safe `(lower, upper)` gripper limits in sim radians."""
+        return self._gripper_limits
+
+    def gripper_pct_from_rad(self, angle_rad: float) -> float:
+        """Convert sim gripper radians to LeRobot gripper percentage (0-100)."""
+        q = self._q_cmd.copy()
+        q[self._n_arm] = float(angle_rad)
+        return float(self._map.to_lerobot(q)[f"{self._map.joints[-1]}.pos"])
+
+    def gripper_rad_from_pct(self, percent: float) -> float:
+        """Convert LeRobot gripper percentage (0-100) to sim gripper radians."""
+        reading = self._map.to_lerobot(self._q_cmd)
+        reading[f"{self._map.joints[-1]}.pos"] = float(percent)
+        return float(self._map.to_sim(reading)[self._n_arm])
+
+    def latest_status(self) -> tuple[MotorStatus, ...]:
+        """Most recently polled motor status snapshot (empty before first poll)."""
+        return self.status_log[-1][1] if self.status_log else ()
+
+    def ramp_to(self, goal_q_rad: np.ndarray, duration_s: float) -> RobotState:
+        """Smoothly ramp all joints to `goal_q_rad` under safety checks and return state."""
+        if not self._torque_on:
+            self._hold_present()
+        goal = np.asarray(goal_q_rad, dtype=float).copy()
+        goal[: self._n_arm] = np.clip(goal[: self._n_arm], self._limits.lower, self._limits.upper)
+        goal[self._n_arm] = float(np.clip(goal[self._n_arm], *self._gripper_limits))
+        self._ramp_guarded(goal, duration_s)
+        q = self._read()
+        self._prev_q = q
+        self._deadline = self._clock.monotonic()
+        return RobotState(qpos=q, qvel=np.zeros_like(q), q_cmd=self._q_cmd.copy(), tcp_pos=self._fk.forward(q))
 
     def step(self) -> RobotState:
         """Check, send, wait out the period, then read; abort safely on any violation."""
@@ -98,6 +155,7 @@ class LeRobotSo101Backend:
 
     def _step_unguarded(self) -> RobotState:
         """One control period; raises `SafetyAbort` without cleaning up."""
+        t0 = self._clock.monotonic()
         self._send(self._q_cmd)
         self._wait_for_deadline()
         q = self._read()
@@ -106,6 +164,7 @@ class LeRobotSo101Backend:
         self._steps += 1
         if self._steps % self._safety.status_check_every_steps == 0:
             self._check_status()
+        self._last_loop_dt_s = max(0.0, self._clock.monotonic() - t0)
         return RobotState(qpos=q, qvel=qvel, q_cmd=self._q_cmd.copy(), tcp_pos=self._fk.forward(q))
 
     def _check_status(self) -> None:
@@ -227,3 +286,11 @@ class LeRobotSo101Backend:
         return JointLimits(
             lower=np.maximum(sim_low, real.lower) + margin, upper=np.minimum(sim_high, real.upper) - margin
         )
+
+    def _clipped_gripper_limits(self, model: mujoco.MjModel, sim_cfg: SimConfig) -> tuple[float, float]:
+        """Tighter of sim gripper range and bus gripper percentage range, in sim radians."""
+        sim_low, sim_high = (float(v) for v in model.joint(sim_cfg.gripper_joint).range)
+        bus_limits = self._bus.limits_deg().get(sim_cfg.gripper_joint, self._hw.gripper_percent_range)
+        low_rad = self._map.to_sim({**{f"{j}.pos": 0.0 for j in sim_cfg.arm_joints}, f"{sim_cfg.gripper_joint}.pos": bus_limits[0]})[-1]
+        high_rad = self._map.to_sim({**{f"{j}.pos": 0.0 for j in sim_cfg.arm_joints}, f"{sim_cfg.gripper_joint}.pos": bus_limits[1]})[-1]
+        return (max(sim_low, min(low_rad, high_rad)), min(sim_high, max(low_rad, high_rad)))

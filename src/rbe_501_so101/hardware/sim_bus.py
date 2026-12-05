@@ -76,13 +76,16 @@ class SimJointBus:
         return ()
 
     def send_positions(self, goal: dict[str, float]) -> dict[str, float]:
-        """Move the arm command to the (clipped) goal; missing joints keep their command."""
+        """Move the arm (and gripper when supported) command to the (clipped) goal."""
         gripper = pos_key(self._map.joints[-1])
         arm_goal = {k: v for k, v in goal.items() if k != gripper}
         sent = {**goal, **clip_relative(arm_goal, self.read_positions(), self._max_relative_deg)}
         current = self._map.to_lerobot(self._backend.command)
         q = self._map.to_sim({**current, **sent})
         self._backend.apply_delta(q[: self._n_arm] - self._backend.command[: self._n_arm])
+        apply_grip = getattr(self._backend, "apply_gripper_delta", None)
+        if gripper in sent and callable(apply_grip):
+            apply_grip(float(q[self._n_arm] - self._backend.command[self._n_arm]))
         return sent
 
     def set_torque(self, enabled: bool) -> None:

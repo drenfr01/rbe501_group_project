@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 GRIPPER_PERCENT_LIMITS = (0.0, 100.0)
 LOAD_FULL_SCALE = 1000.0
 VOLTAGE_LSB_V = 0.1
+STAGGER_STATUS_REGISTERS: tuple[str, ...] = ("Present_Load", "Present_Voltage", "Present_Temperature")
 SETTINGS_REGISTERS: dict[str, str] = {
     "p": "P_Coefficient",
     "i": "I_Coefficient",
@@ -86,18 +87,33 @@ class JointBus(Protocol):
 class LeRobotJointBus:
     """`JointBus` over LeRobot's `SO101Follower` (which keeps `max_relative_target` in force)."""
 
-    def __init__(self, robot: "SO101Follower", degrees_per_count: float) -> None:
+    def __init__(
+        self,
+        robot: "SO101Follower",
+        degrees_per_count: float,
+        *,
+        stagger_status_reads: bool = False,
+    ) -> None:
         self._robot = robot
         self._deg_per_count = degrees_per_count
+        self._stagger_status_reads = stagger_status_reads
+        self._cached_registers: dict[str, dict[str, float]] = {}
+        self._stagger_index = 0
 
     @classmethod
-    def connect(cls, cfg: HardwareConfig = HardwareConfig(), calibrate: bool = False) -> Self:
+    def connect(
+        cls,
+        cfg: HardwareConfig = HardwareConfig(),
+        calibrate: bool = False,
+        *,
+        stagger_status_reads: bool = False,
+    ) -> Self:
         """Connect to the follower with the configured port, id, relative-target cap, and P gain."""
         from lerobot.robots.so_follower import SO101Follower, SO101FollowerConfig
 
         robot = SO101Follower(SO101FollowerConfig(**follower_config_kwargs(cfg)))
         robot.connect(calibrate=calibrate)
-        return cls(robot, cfg.lerobot_degrees_per_count)
+        return cls(robot, cfg.lerobot_degrees_per_count, stagger_status_reads=stagger_status_reads)
 
     @property
     def motors(self) -> list[str]:
@@ -110,12 +126,24 @@ class LeRobotJointBus:
         return {pos_key(m): float(obs[pos_key(m)]) for m in self.motors}
 
     def read_status(self) -> tuple[MotorStatus, ...]:
-        """Temperature (C), voltage (V), and |load| as a fraction of full scale."""
-        temp = self._read_raw("Present_Temperature")
-        volt = self._read_raw("Present_Voltage")
-        load = self._read_raw("Present_Load")
+        """Temperature (C), voltage (V), and |load|; optionally staggered to 1 register/tick."""
+        if not self._stagger_status_reads or not self._cached_registers:
+            for reg in STAGGER_STATUS_REGISTERS:
+                self._cached_registers[reg] = self._read_raw(reg)
+        else:
+            reg = STAGGER_STATUS_REGISTERS[self._stagger_index % len(STAGGER_STATUS_REGISTERS)]
+            self._cached_registers[reg] = self._read_raw(reg)
+            self._stagger_index += 1
+        return self._status_from_cache()
+
+    def _status_from_cache(self) -> tuple[MotorStatus, ...]:
+        """Assemble `MotorStatus` tuples from the latest cached register snapshots."""
+        temp = self._cached_registers["Present_Temperature"]
+        volt = self._cached_registers["Present_Voltage"]
+        load = self._cached_registers["Present_Load"]
         return tuple(
-            MotorStatus(m, float(temp[m]), VOLTAGE_LSB_V * volt[m], abs(load[m]) / LOAD_FULL_SCALE) for m in self.motors
+            MotorStatus(m, float(temp[m]), VOLTAGE_LSB_V * volt[m], abs(load[m]) / LOAD_FULL_SCALE)
+            for m in self.motors
         )
 
     def read_settings(self) -> tuple[MotorSettings, ...]:
