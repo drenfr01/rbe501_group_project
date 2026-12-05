@@ -1,0 +1,92 @@
+{
+  "schema": 1,
+  "obs_dim": 136,
+  "action_dim": 5,
+  "rl_config": {
+    "history_len": 6,
+    "max_residual_rad": 0.13962634015954636,
+    "pickup_radial_range_m": [
+      0.14,
+      0.27
+    ],
+    "pickup_azimuth_max_deg": 55.0,
+    "dest_radial_range_m": [
+      0.16,
+      0.23
+    ],
+    "dest_azimuth_max_deg": 45.0,
+    "min_transfer_dist_m": 0.08,
+    "end_settle_steps": 6,
+    "close_steps": 40,
+    "release_steps": 25,
+    "post_retreat_settle_steps": 12,
+    "plan_pool_size": 0,
+    "w_xy_track": 1.0,
+    "w_z_track": 1.0,
+    "xy_track_scale_m": 0.015,
+    "z_track_scale_m": 0.015,
+    "w_action_delta": 0.1,
+    "w_action_norm": 0.02,
+    "w_table_violation": 2.0,
+    "grasp_bonus": 10.0,
+    "drop_penalty": 15.0,
+    "place_exp_scale_m": 0.01,
+    "place_exp_bonus": 15.0,
+    "place_success_bonus": 15.0,
+    "place_tight_bonus": 10.0,
+    "success_tol_m": 0.01,
+    "tight_tol_m": 0.005,
+    "dynamics": {
+      "kp_scale_range": [
+        0.85,
+        1.35
+      ],
+      "stiction_scale_range": [
+        0.75,
+        1.55
+      ],
+      "stiction_transition_ratio": 0.15,
+      "delay_steps_range": [
+        1,
+        2
+      ],
+      "relative_clip_rad": 0.17453292519943295,
+      "quantization_rad": 0.0015339807878856412,
+      "cube_mass_range_kg": [
+        0.005,
+        0.025
+      ],
+      "table_z_jitter_m": 0.003,
+      "enable_stiction": true,
+      "use_actuator_calibration": true,
+      "calibration_path": "data/calibration/actuator_calibration.json",
+      "nominal_kp_scale": 1.15,
+      "nominal_stiction_scale": 1.15,
+      "nominal_delay_steps": 2
+    }
+  },
+  "train_config": {
+    "total_timesteps": 100000,
+    "n_envs": 8,
+    "use_subproc": true,
+    "plan_pool_size": 64,
+    "seed": 0,
+    "learning_rate": 0.0003,
+    "buffer_size": 100000,
+    "learning_starts": 2000,
+    "batch_size": 256,
+    "gamma": 0.99,
+    "tau": 0.005,
+    "train_freq": 1,
+    "gradient_steps": 4,
+    "net_arch": [
+      256,
+      256
+    ],
+    "eval_freq": 10000,
+    "eval_episodes": 20,
+    "eval_seed_offset": 10000,
+    "obs_clip": 10.0,
+    "device": "cpu"
+  }
+}

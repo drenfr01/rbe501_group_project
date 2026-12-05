@@ -22,9 +22,12 @@ from rbe_501_so101.config import (
     DEFAULT_PHYSICAL_SETUP_FILE,
     PhysicalEnvironmentConfig,
     PhysicalPickPlaceConfig,
+    RealPickPlaceRLConfig,
     resolve_project_path,
 )
+from rbe_501_so101.envs.real_pick_place_obs import ResidualPolicy
 from rbe_501_so101.planning import PhysicalTrajectoryPlanner
+from rbe_501_so101.rl.real_pick_place_train import RealPickPlacePolicyRepository
 from rbe_501_so101.hardware.bus import LeRobotJointBus
 from rbe_501_so101.hardware.clock import SystemClock
 from rbe_501_so101.hardware.environment_config import PhysicalEnvironmentRepository
@@ -106,11 +109,31 @@ def _load_gripper_cal(path: Path, live: bool) -> GripperCalibration:
     return _default_sim_gripper_cal()
 
 
-def _confirm_live_motion(rung: RungMode) -> None:
+def _confirm_live_motion(rung: RungMode, policy_label: str) -> None:
     """Require explicit operator confirmation before enabling torque on physical hardware."""
-    prompt = f"READY FOR LIVE PHYSICAL MOTION ({rung}) on /dev/so101_follower? Type 'YES' to proceed: "
+    prompt = f"READY FOR LIVE PHYSICAL MOTION ({rung} | {policy_label}) on /dev/so101_follower? Type 'YES' to proceed: "
     if input(prompt).strip() != "YES":
         raise SystemExit("Aborted by operator before opening physical motor bus.")
+
+
+def _load_residual_policy(
+    policy_dir: Path | None, tag: str
+) -> tuple[ResidualPolicy | None, RealPickPlaceRLConfig, dict[str, object] | None, str]:
+    """Load an optional trained SAC residual policy and its matching `RealPickPlaceRLConfig`."""
+    if policy_dir is None:
+        return None, RealPickPlaceRLConfig(), None, "CLASSICAL BASELINE"
+    resolved = resolve_project_path(policy_dir)
+    repo = RealPickPlacePolicyRepository(resolved)
+    rl_cfg = repo.load_rl_config()
+    policy = repo.load_policy(tag, device="cpu")
+    info = {
+        "policy_dir": str(policy_dir),
+        "policy_tag": tag,
+        "history_len": rl_cfg.history_len,
+        "max_residual_deg": round(math.degrees(rl_cfg.max_residual_rad), 3),
+    }
+    label = f"RL RESIDUAL ({policy_dir.name}/{tag}, +/-{info['max_residual_deg']:.1f} deg cap)"
+    return policy, rl_cfg, info, label
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -122,6 +145,8 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--live", action="store_true", help="Energize physical /dev/so101_follower + live USB camera")
     parser.add_argument("--setup", type=Path, default=Path(DEFAULT_PHYSICAL_SETUP_FILE))
     parser.add_argument("--gripper-cal", type=Path, default=Path(DEFAULT_GRIPPER_CALIBRATION_FILE))
+    parser.add_argument("--policy", type=Path, default=None, help="Optional trained residual RL run directory (omit for classical baseline)")
+    parser.add_argument("--policy-tag", default="best", help="Checkpoint tag inside --policy directory (default: best)")
     parser.add_argument("--max-retries", type=int, default=0, help="0 for paper benchmarks; 1-2 for recovery demos")
     parser.add_argument("--tag", default="", help="Optional suffix tag for the saved trial directory")
     parser.add_argument("--out-dir", type=Path, default=PhysicalPickPlaceConfig().trials_dir)
@@ -148,6 +173,7 @@ def _print_trial_outcome(result, saved: str | None) -> None:
     print(json.dumps({
         "rung": str(result.rung), "success": result.success, "failure_reason": result.failure_reason,
         "retries_used": result.retries_used, "final_xy_error_mm": result.final_xy_error_mm,
+        "policy": result.policy_info,
         "anomalies": len(result.anomalies), "steps": len(result.steps), "artifact": saved,
     }, indent=2))
 
@@ -160,10 +186,11 @@ def main(argv: list[str] | None = None) -> int:
     env_cfg = PhysicalEnvironmentRepository(args.setup).load() if resolve_project_path(args.setup).exists() else PhysicalEnvironmentConfig()
     pp_cfg = PhysicalPickPlaceConfig(trials_dir=args.out_dir)
     gripper_cal = _load_gripper_cal(args.gripper_cal, live=live)
+    residual_policy, rl_cfg, policy_info, policy_label = _load_residual_policy(args.policy, args.policy_tag)
 
     snapshot_path = args.out_dir / pp_cfg.debug_capture_filename
     if live:
-        _confirm_live_motion(rung)
+        _confirm_live_motion(rung, policy_label)
         hw_cfg = env_cfg.hardware_config(manipulation=True)
         bus = LeRobotJointBus.connect(hw_cfg, stagger_status_reads=True)
         clock = SystemClock()
@@ -182,6 +209,9 @@ def main(argv: list[str] | None = None) -> int:
     runner = PhysicalPickPlaceRunner(
         backend, capturer, planner, gripper_cal, env_cfg, pp_cfg,
         on_transition=lambda rec: print(format_transition(rec), flush=True),
+        residual_policy=residual_policy,
+        residual_rl_cfg=rl_cfg,
+        policy_info=policy_info,
     )
     try:
         result = runner.run(rung, max_retries=args.max_retries)

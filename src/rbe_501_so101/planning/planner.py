@@ -211,6 +211,24 @@ class PhysicalTrajectoryPlanner:
             hover_seg, descend_seg, lift_seg, carry_seg, lower_seg, retreat_seg,
         )
 
+    def is_command_safe(self, q_cmd: np.ndarray) -> bool:
+        """Return True iff `q_cmd` satisfies all joint limits and shifted-table clearance checks."""
+        try:
+            self._safety.check_command(q_cmd)
+            return True
+        except SafetyAbort:
+            return False
+
+    def plan_lower_full(self, plan: PlannedPickPlace, grasp_rad: float) -> PlannedSegment:
+        """Pre-plan a continuous vertical descent from carry end to `dest_world_z + lower_floor_margin_m`."""
+        q_seed = plan.carry.waypoints_q[-1]
+        _, rot = self._solver.tcp_pose(q_seed)
+        jaw_axis = np.array([rot[0, 0], rot[1, 0], 0.0], dtype=float)
+        jaw_axis /= max(float(np.linalg.norm(jaw_axis)), 1e-9)
+        start_xyz = plan.carry.waypoints_xyz[-1]
+        floor_xyz = plan.dest_world_m + np.array([0.0, 0.0, self._cfg.lower_floor_margin_m])
+        return self._solve_linear("lower", start_xyz, floor_xyz, q_seed, jaw_axis, grasp_rad)
+
     def _solve_linear(
         self,
         phase: str,

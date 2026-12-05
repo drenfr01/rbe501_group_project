@@ -9,14 +9,22 @@ from enum import StrEnum
 import json
 import math
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
 from rbe_501_so101.config import (
     PhysicalEnvironmentConfig,
     PhysicalPickPlaceConfig,
+    RealPickPlaceRLConfig,
     SimConfig,
     resolve_project_path,
+)
+from rbe_501_so101.envs.real_pick_place_obs import (
+    ACTIVE_PHASES,
+    ARM_DOF,
+    RealPickPlaceObservationBuilder,
+    ResidualPolicy,
 )
 from rbe_501_so101.planning import (
     PhysicalTrajectoryPlanner,
@@ -75,6 +83,7 @@ class StepTraceRecord:
     jaw_pct: float
     is_cube_grasped: bool
     loop_dt_ms: float
+    residual_deg: tuple[float, ...] = (0.0, 0.0, 0.0, 0.0, 0.0)
 
 
 @dataclass(frozen=True)
@@ -116,6 +125,7 @@ class PhysicalTrialResult:
     transitions: tuple[PhaseTransitionRecord, ...]
     anomalies: tuple[AnomalyRecord, ...]
     steps: tuple[StepTraceRecord, ...]
+    policy_info: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, object]:
         """Serialize trial record to a JSON-compatible dictionary."""
@@ -125,6 +135,7 @@ class PhysicalTrialResult:
             "failure_reason": self.failure_reason,
             "retries_used": self.retries_used,
             "final_xy_error_mm": self.final_xy_error_mm,
+            "policy_info": self.policy_info,
             "photo1": asdict(self.photo1) if self.photo1 else None,
             "photo2": asdict(self.photo2) if self.photo2 else None,
             "transitions": [asdict(t) for t in self.transitions],
@@ -186,6 +197,9 @@ class PhysicalPickPlaceRunner:
         cfg: PhysicalPickPlaceConfig = PhysicalPickPlaceConfig(),
         sim_cfg: SimConfig = SimConfig(),
         on_transition: Callable[[PhaseTransitionRecord], None] | None = None,
+        residual_policy: ResidualPolicy | None = None,
+        residual_rl_cfg: RealPickPlaceRLConfig = RealPickPlaceRLConfig(),
+        policy_info: dict[str, Any] | None = None,
     ) -> None:
         self._backend = backend
         self._capturer = capturer
@@ -195,6 +209,11 @@ class PhysicalPickPlaceRunner:
         self._cfg = cfg
         self._dt = sim_cfg.control_dt
         self.on_transition = on_transition
+        self._policy = residual_policy
+        self._rl_cfg = residual_rl_cfg
+        self._policy_info = policy_info
+        self._obs_builder = RealPickPlaceObservationBuilder(residual_rl_cfg.history_len)
+        self._last_residual = np.zeros(ARM_DOF, dtype=float)
         self._guard = PhysicalGraspGuard(gripper_cal, cfg)
         self._anomalies = RuntimeAnomalyDetector(cfg.anomalies, self._dt)
         self._open_rad = backend.gripper_rad_from_pct(gripper_cal.open_cmd_pct)
@@ -263,12 +282,33 @@ class PhysicalPickPlaceRunner:
     def _run_acquire_and_lift(self, plan: PlannedPickPlace, state: RobotState, ctx: _TrialContext) -> RobotState:
         """Move to hover, descend, close jaw, verify cube held via encoder, and lift +5 cm."""
         self._transition(ctx, "hover", "planned_full", {"clearance_mm": plan.min_clearance_m * 1000.0})
-        state = self._ramp_and_sync(self._planner.apply_gravity_ff(plan.hover_cube.waypoints_q[-1]))
+        hover_q_ff = self._planner.apply_gravity_ff(plan.hover_cube.waypoints_q[-1])
+        state = self._ramp_and_sync(hover_q_ff)
+        if self._policy is not None:
+            state = self._settle_at_hover(hover_q_ff, state, ctx)
+            self._reset_residual_state(state)
         self._transition(ctx, "descend", "hover_reached", {})
         state = self._follow_segment(plan.descend, state, ctx, "descend", check_grasp=False)
         state = self._close_and_verify_grasp(state, ctx)
         self._transition(ctx, "lift", "grasp_confirmed", {"jaw_pct": self._backend.gripper_pct_from_rad(state.qpos[-1])})
         return self._follow_segment(plan.lift, state, ctx, "lift", check_grasp=True)
+
+    def _settle_at_hover(self, hover_q_ff: np.ndarray, state: RobotState, ctx: _TrialContext) -> RobotState:
+        """Hold hover command until the real arm finishes catching up after `ramp_to` before RL starts."""
+        tol_rad = min(self._cfg.lag_gate_rad, math.radians(4.0))
+        settled = 0
+        budget = 90
+        for k in range(budget):
+            if float(np.max(np.abs(hover_q_ff[:ARM_DOF] - state.qpos[:ARM_DOF]))) <= tol_rad:
+                settled += 1
+                if settled >= 3:
+                    return state
+            else:
+                settled = 0
+            delta = np.clip(hover_q_ff[:ARM_DOF] - state.q_cmd[:ARM_DOF], -self._cfg.arm_rate_rad, self._cfg.arm_rate_rad)
+            self._backend.apply_delta(delta)
+            state = self._step_and_record(ctx, "hover_settle", k, budget, expect_empty_jaw=True)
+        return state
 
     def _run_pick_lift_setdown(self, plan: PlannedPickPlace, state: RobotState, ctx: _TrialContext) -> None:
         """Rung B: hold lifted cube, gently lower back to start, relax, release, retreat, and park."""
@@ -283,12 +323,20 @@ class PhysicalPickPlaceRunner:
         self._park_observation(ctx, "pick_lift_complete")
 
     def _run_carry_place_verify(self, plan: PlannedPickPlace, state: RobotState, ctx: _TrialContext) -> None:
-        """Rung C: cylindrical carry, guarded lower + relax, release, retreat, park, and Photo 2 verify."""
+        """Rung C: cylindrical carry, lower + zero-stress relax, release, retreat, park, and Photo 2 verify."""
         self._transition(ctx, "carry", "lifted", {"waypoints": float(len(plan.carry.waypoints_q))})
         state = self._follow_segment(plan.carry, state, ctx, "carry", check_grasp=True)
         self._transition(ctx, "lower", "carry_reached", {})
-        state = self._follow_segment(plan.lower_approach, state, ctx, "lower", check_grasp=True)
-        state = self._run_guarded_lowering(plan, state, ctx)
+        if self._policy is not None:
+            lower_full = self._planner.plan_lower_full(plan, self._grasp_rad)
+            state = self._follow_segment(lower_full, state, ctx, "lower", check_grasp=True)
+            for relax_k in range(self._cfg.relax_steps):
+                state = self._relax_one_tick(state, ctx, relax_k)
+            pinch = self._planner.pinch_forward(state.qpos)
+            self._transition(ctx, "lower_relaxed", "rl_lower_complete", {"z_actual_mm": float(pinch[2] * 1000)})
+        else:
+            state = self._follow_segment(plan.lower_approach, state, ctx, "lower", check_grasp=True)
+            state = self._run_guarded_lowering(plan, state, ctx)
         state = self._relax_and_release(state, ctx)
         self._transition(ctx, "retreat", "released", {})
         self._follow_segment(plan.retreat, state, ctx, "retreat", check_grasp=False, override_gripper=self._open_rad)
@@ -384,7 +432,9 @@ class PhysicalPickPlaceRunner:
         check_grasp: bool,
         override_gripper: float | None = None,
     ) -> RobotState:
-        """Track pre-planned joint waypoints with lag-gated advancement and gravity feedforward."""
+        """Track pre-planned joint waypoints via classical lag-gate or bounded RL residual control."""
+        if self._policy is not None and phase in ACTIVE_PHASES:
+            return self._follow_segment_rl(segment, state, ctx, phase, check_grasp=check_grasp, override_gripper=override_gripper)
         idx = 0
         budget = max(30, len(segment.waypoints_q) * 8)
         for k in range(budget):
@@ -400,6 +450,76 @@ class PhysicalPickPlaceRunner:
                     return state
         raise PlanningError(f"{phase}_timeout")
 
+    def _follow_segment_rl(
+        self,
+        segment: PlannedSegment,
+        state: RobotState,
+        ctx: _TrialContext,
+        phase: str,
+        *,
+        check_grasp: bool,
+        override_gripper: float | None = None,
+    ) -> RobotState:
+        """Step 1 waypoint/tick (+ settle on descend/lower) adding bounded 5D RL residuals to `q_ref + g_ff`."""
+        settle = self._rl_cfg.end_settle_steps if phase in ("descend", "lower") else 0
+        n_wp = len(segment.waypoints_q)
+        total = n_wp + settle
+        for k in range(total):
+            wp_idx = min(k, n_wp - 1)
+            q_ref = segment.waypoints_q[wp_idx]
+            progress = wp_idx / max(n_wp - 1, 1)
+            if override_gripper is not None:
+                self._backend.set_gripper_rad(override_gripper)
+            residual = self._compute_residual_rad(state, q_ref, phase, progress, is_grasped=check_grasp)
+            state = self._command_arm_toward(
+                q_ref, state, ctx, phase, k, total, check_grasp=check_grasp, residual_rad=residual
+            )
+        return state
+
+    def _reset_residual_state(self, state: RobotState) -> None:
+        """Reset policy internals, last residual, and 6-frame encoder buffer at hover before descend."""
+        self._last_residual = np.zeros(ARM_DOF, dtype=float)
+        self._obs_builder.reset(state.qpos, state.q_cmd)
+        if self._policy is not None:
+            self._policy.reset()
+
+    def _compute_residual_rad(
+        self, state: RobotState, q_ref: np.ndarray, phase: str, progress: float, *, is_grasped: bool
+    ) -> np.ndarray:
+        """Build 139D hardware-observable obs, query `ResidualPolicy`, validate finiteness, and clamp."""
+        assert self._policy is not None
+        g_ff = self._planner.apply_gravity_ff(q_ref)[:ARM_DOF] - q_ref[:ARM_DOF]
+        cart_err_m = self._planner.pinch_forward(q_ref) - self._planner.pinch_forward(state.qpos)
+        obs = self._obs_builder.build(
+            qpos=state.qpos, qvel=state.qvel, q_cmd=state.q_cmd, last_residual_rad=self._last_residual,
+            q_ref=q_ref, g_ff=g_ff, cart_err_m=cart_err_m, phase=phase,
+            phase_progress=progress, is_cube_grasped=is_grasped,
+        )
+        raw = np.asarray(self._policy.predict(obs), dtype=float).reshape(ARM_DOF)
+        if not np.all(np.isfinite(raw)):
+            raise SafetyAbort(f"Residual policy returned non-finite action in phase '{phase}': {raw}")
+        return np.clip(raw, -1.0, 1.0) * self._rl_cfg.max_residual_rad
+
+    def _project_safe_residual(self, q_ff: np.ndarray, q_cmd: np.ndarray, residual: np.ndarray) -> np.ndarray:
+        """Scale `residual` by the largest `alpha in [0, 1]` whose rate-limited next command clears the table shield."""
+        if not np.any(residual) or self._is_candidate_safe(q_ff, q_cmd, residual):
+            return residual
+        lo, hi = 0.0, 1.0
+        for _ in range(6):
+            mid = 0.5 * (lo + hi)
+            if self._is_candidate_safe(q_ff, q_cmd, residual * mid):
+                lo = mid
+            else:
+                hi = mid
+        return residual * lo
+
+    def _is_candidate_safe(self, q_ff: np.ndarray, q_cmd: np.ndarray, residual: np.ndarray) -> bool:
+        """Check whether the rate-limited next command passes joint-limit and shifted-table clearance shields."""
+        delta = np.clip(q_ff[:ARM_DOF] + residual - q_cmd[:ARM_DOF], -self._cfg.arm_rate_rad, self._cfg.arm_rate_rad)
+        cand = q_cmd.copy()
+        cand[:ARM_DOF] = q_cmd[:ARM_DOF] + delta
+        return self._planner.is_command_safe(cand)
+
     def _command_arm_toward(
         self,
         q_ref: np.ndarray,
@@ -410,12 +530,17 @@ class PhysicalPickPlaceRunner:
         phase_budget: int,
         *,
         check_grasp: bool,
+        residual_rad: np.ndarray | None = None,
     ) -> RobotState:
-        """Apply rate-limited arm step toward gravity-compensated `q_ref` and check retention."""
+        """Apply rate-limited arm step toward `q_ref + g_ff (+ safe residual)` and check grasp retention."""
         q_ff = self._planner.apply_gravity_ff(q_ref)
-        delta = np.clip(q_ff[:5] - state.q_cmd[:5], -self._cfg.arm_rate_rad, self._cfg.arm_rate_rad)
+        res = np.zeros(ARM_DOF, dtype=float) if residual_rad is None else self._project_safe_residual(q_ff, state.q_cmd, residual_rad)
+        self._last_residual = res
+        delta = np.clip(q_ff[:ARM_DOF] + res - state.q_cmd[:ARM_DOF], -self._cfg.arm_rate_rad, self._cfg.arm_rate_rad)
         self._backend.apply_delta(delta)
-        next_state = self._step_and_record(ctx, phase, phase_step, phase_budget, expect_empty_jaw=not check_grasp)
+        next_state = self._step_and_record(
+            ctx, phase, phase_step, phase_budget, expect_empty_jaw=not check_grasp, residual_rad=res
+        )
         if check_grasp and not self._guard.check_retained(self._backend.gripper_pct_from_rad(next_state.qpos[-1])):
             raise _RecoverableAttemptFailure("grasp_lost_during_transport")
         return next_state
@@ -437,6 +562,7 @@ class PhysicalPickPlaceRunner:
         phase_budget: int,
         *,
         expect_empty_jaw: bool,
+        residual_rad: np.ndarray | None = None,
     ) -> RobotState:
         """Advance hardware one tick, run anomaly checks, and append a `StepTraceRecord`."""
         state = self._backend.step()
@@ -454,6 +580,11 @@ class PhysicalPickPlaceRunner:
             if ev.severity is AnomalySeverity.SOFT_ABORT:
                 raise SafetyAbort(f"Runtime anomaly ({ev.kind}): {ev.detail}")
         pinch = self._planner.pinch_forward(state.qpos)
+        res_deg = (
+            (0.0, 0.0, 0.0, 0.0, 0.0)
+            if residual_rad is None
+            else tuple(float(math.degrees(v)) for v in residual_rad[:ARM_DOF])
+        )
         ctx.steps.append(
             StepTraceRecord(
                 ctx.step, t_s, phase, phase_step,
@@ -463,6 +594,7 @@ class PhysicalPickPlaceRunner:
                 tuple(float(v) for v in pinch),
                 jaw_pct, self._cal.is_cube_grasped(jaw_pct),
                 self._backend.last_loop_dt_s * 1000.0,
+                residual_deg=res_deg,
             )
         )
         ctx.step += 1
@@ -520,4 +652,5 @@ class PhysicalPickPlaceRunner:
             transitions=tuple(ctx.transitions),
             anomalies=tuple(ctx.anomalies),
             steps=tuple(ctx.steps),
+            policy_info=self._policy_info,
         )
