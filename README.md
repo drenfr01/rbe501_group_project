@@ -278,6 +278,11 @@ policy goes on the real arm only if it meets every criterion, which were written
 - acceptable error in the stress cases;
 - no worse than integral control.
 
+## Pick-and-place: fixed vs random cube mass
+
+The pick-and-place mass study (training, torque analysis, videos, and a results page) lives in
+[`pick_place/`](pick_place/README.md). See its README for how to run everything.
+
 ## How the code flows
 
 Three layers hand control to each other on every step:
