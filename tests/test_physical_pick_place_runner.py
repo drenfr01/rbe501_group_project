@@ -195,6 +195,7 @@ def test_rung_c_full_executes_all_phases_verifies_photo2_and_persists_artifact(t
     phases = [t.to_phase for t in result.transitions]
     for expected in ("hover", "descend", "close", "lift", "carry", "lower", "release", "retreat", "verify"):
         assert expected in phases
+    assert not any(a.phase == "lower_relax" and a.kind == "phase_near_timeout" for a in result.anomalies)
 
     repo = TrialArtifactRepository(tmp_path)
     saved = repo.save(result, tag="unit_test")

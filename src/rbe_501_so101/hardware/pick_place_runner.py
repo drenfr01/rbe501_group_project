@@ -323,6 +323,7 @@ class PhysicalPickPlaceRunner:
         jaw_axis /= max(float(np.linalg.norm(jaw_axis)), 1e-9)
         z_cmd = float(plan.lower_approach.waypoints_xyz[-1][2])
         last_solved_z = z_cmd
+        relax_step = 0
         for k in range(self._cfg.lower_max_steps + self._cfg.relax_steps):
             pinch = self._planner.pinch_forward(state.qpos)
             z_eff_cmd = float(self._planner.pinch_forward(self._planner.apply_gravity_ff(q_wp))[2])
@@ -330,7 +331,8 @@ class PhysicalPickPlaceRunner:
             if dec.status is LoweringStatus.TIMEOUT:
                 raise PlanningError("guarded_lower_timeout")
             if dec.status in (LoweringStatus.RELAXING, LoweringStatus.READY_TO_RELEASE):
-                state = self._relax_one_tick(state, ctx, k)
+                state = self._relax_one_tick(state, ctx, relax_step)
+                relax_step += 1
                 if dec.status is LoweringStatus.READY_TO_RELEASE:
                     self._transition(ctx, "lower_relaxed", dec.trigger_reason, {"z_actual_mm": float(pinch[2] * 1000)})
                     return state
