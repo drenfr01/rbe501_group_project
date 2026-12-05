@@ -76,3 +76,23 @@ def test_oracle_controller_preserves_model_and_acquisition_guard() -> None:
     finally:
         baseline.close()
         oracle.close()
+
+
+def test_planar_axis_jaw_ik_reaches_extended_rotated_pose() -> None:
+    """With `planar_axis=True`, 5-DOF IK reaches r=290 mm at 45 deg cube yaw within tilt & XY yaw bounds."""
+    from rbe_501_so101.config import GripperConfig, PhysicalEnvironmentConfig, PinchIKConfig, SIM_PAN_AXIS_XY
+    from rbe_501_so101.envs.model_indices import ModelIndices, load_sim_model
+
+    env_cfg = PhysicalEnvironmentConfig()
+    model = load_sim_model(env_cfg.sim_config())
+    ids = ModelIndices.from_model(model, env_cfg.sim_config())
+    p_b = np.array(GripperConfig().pinch_point_b(env_cfg.cube_side_m), dtype=float)
+    solver = JawIKSolver(model, ids, PinchIKConfig(), p_b, lambda: np.deg2rad(45.0), JawIKConfig(planar_axis=True))
+    goal = np.array([SIM_PAN_AXIS_XY[0] + 0.290, SIM_PAN_AXIS_XY[1], env_cfg.cube_rest_z_world_m + 0.040])
+    solver.desired_axis = np.array([np.cos(np.deg2rad(45.0)), np.sin(np.deg2rad(45.0)), 0.0])
+
+    result = solver.solve(goal, np.zeros(ids.n_arm + 1), True)
+    assert result.converged()
+    assert result.error_m < 1e-3
+    assert result.axis_error_rad < np.deg2rad(1.0)
+    assert result.tilt_rad <= np.deg2rad(25.0)

@@ -271,3 +271,9 @@ def test_cli_rung_a_sim_dry_run_exits_cleanly_and_writes_artifact(tmp_path: Path
     loaded = TrialArtifactRepository(tmp_path).load(artifacts[0])
     assert loaded["success"] is True
     assert loaded["anomalies"] == []
+
+
+def test_default_lag_gate_accommodates_heavy_payload_static_sag() -> None:
+    """Lag gate must stay above measured 6.3 deg heavy-cube carry sag and below 10 deg LeRobot clamp."""
+    cfg = PhysicalPickPlaceConfig()
+    assert math.radians(8.5) <= cfg.lag_gate_rad < math.radians(10.0)

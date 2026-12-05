@@ -94,26 +94,52 @@ def test_base_to_world_rest_uses_measured_physical_table_height() -> None:
     assert world_xyz[2] > 0.494
 
 
-def test_validate_workspace_point_accepts_live_desk_and_rejects_out_of_bounds() -> None:
-    """Enforce `r in [140, 220] mm` and `|azimuth| <= 40 deg` around `shoulder_pan`."""
+def test_validate_workspace_point_accepts_widened_desk_and_rejects_out_of_bounds() -> None:
+    """Enforce `r in [120, 300] mm` and `|azimuth| <= 60 deg` around `shoulder_pan`."""
     cfg = PhysicalPickPlaceConfig()
     env_cfg = PhysicalEnvironmentConfig()
     pan = np.array(SIM_PAN_AXIS_XY)
 
     valid_pickup = base_to_world_rest(Pose.euler_z(0.0, [0.22618, -0.10467, 0.01761]), env_cfg)
     valid_dest = base_to_world_rest(Pose.euler_z(0.0, [0.20212, 0.07857, 0.01761]), env_cfg)
-    validate_workspace_point(valid_pickup, pan, cfg)
-    validate_workspace_point(valid_dest, pan, cfg)
+    near_inner = np.array([pan[0] + 0.122, pan[1], env_cfg.cube_rest_z_world_m])
+    near_outer = np.array([pan[0] + 0.295, pan[1], env_cfg.cube_rest_z_world_m])
+    wide_az = np.array(
+        [pan[0] + 0.18 * math.cos(math.radians(55.0)), pan[1] + 0.18 * math.sin(math.radians(55.0)), env_cfg.cube_rest_z_world_m]
+    )
+    for pt in (valid_pickup, valid_dest, near_inner, near_outer, wide_az):
+        validate_workspace_point(pt, pan, cfg)
 
-    too_far = base_to_world_rest(Pose.euler_z(0.0, [0.29244, -0.00978, 0.01761]), env_cfg)
+    too_close = np.array([pan[0] + 0.110, pan[1], env_cfg.cube_rest_z_world_m])
+    with pytest.raises(PlanningError, match="radius"):
+        validate_workspace_point(too_close, pan, cfg)
+
+    too_far = np.array([pan[0] + 0.315, pan[1], env_cfg.cube_rest_z_world_m])
     with pytest.raises(PlanningError, match="radius"):
         validate_workspace_point(too_far, pan, cfg)
 
-    rad = 0.18
-    az = math.radians(55.0)
-    too_wide = np.array([pan[0] + rad * math.cos(az), pan[1] + rad * math.sin(az), env_cfg.cube_rest_z_world_m])
+    az = math.radians(65.0)
+    too_wide = np.array([pan[0] + 0.18 * math.cos(az), pan[1] + 0.18 * math.sin(az), env_cfg.cube_rest_z_world_m])
     with pytest.raises(PlanningError, match="azimuth"):
         validate_workspace_point(too_wide, pan, cfg)
+
+
+def test_planner_reaches_widened_inner_outer_and_azimuth_workspace() -> None:
+    """Default config reaches r=120..295 mm (including rotated cubes) and azimuth=+/-55 deg safely."""
+    env_cfg = PhysicalEnvironmentConfig()
+    cfg = PhysicalPickPlaceConfig()
+    planner = PhysicalTrajectoryPlanner.from_environment(env_cfg, cfg)
+    pan_base_x = SIM_PAN_AXIS_XY[0] - env_cfg.robot_mount_pos_m[0]
+    dest_base = Pose.euler_z(0.0, [0.20212, 0.07857, 0.01761])
+    q_start = np.deg2rad(cfg.observation_deg)
+
+    for radius_m, az_deg, yaw_deg in ((0.120, 0.0, 0.0), (0.273, -15.0, 35.0), (0.295, -55.0, 45.0), (0.180, 55.0, 0.0)):
+        az = math.radians(az_deg)
+        cube_base = Pose.euler_z(
+            math.radians(yaw_deg), [pan_base_x + radius_m * math.cos(az), radius_m * math.sin(az), 0.01761]
+        )
+        plan = planner.plan_full(cube_base, dest_base, q_start, open_rad=math.radians(30.0), grasp_rad=math.radians(0.0))
+        assert plan.min_clearance_m >= env_cfg.manipulation_table_clearance_m
 
 
 def test_cylindrical_arc_stays_inside_radial_bounds_on_wide_sweep() -> None:
@@ -181,8 +207,8 @@ def test_planner_respects_backend_joint_limits_and_fails_fast_when_clipped() -> 
     env_cfg = PhysicalEnvironmentConfig()
     cfg = PhysicalPickPlaceConfig()
     tight_limits = JointLimits(
-        lower=np.deg2rad([-90.0, -90.0, -90.0, -80.0, -140.0]),
-        upper=np.deg2rad([90.0, 80.0, 80.0, 80.0, 140.0]),
+        lower=np.deg2rad([-90.0, -90.0, -90.0, -45.0, -140.0]),
+        upper=np.deg2rad([90.0, 80.0, 80.0, 45.0, 140.0]),
     )
     planner = PhysicalTrajectoryPlanner.from_environment(
         env_cfg, cfg, calibration_path=None, joint_limits=tight_limits

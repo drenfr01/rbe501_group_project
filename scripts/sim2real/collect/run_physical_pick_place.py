@@ -161,12 +161,13 @@ def main(argv: list[str] | None = None) -> int:
     pp_cfg = PhysicalPickPlaceConfig(trials_dir=args.out_dir)
     gripper_cal = _load_gripper_cal(args.gripper_cal, live=live)
 
+    snapshot_path = args.out_dir / pp_cfg.debug_capture_filename
     if live:
         _confirm_live_motion(rung)
         hw_cfg = env_cfg.hardware_config(manipulation=True)
         bus = LeRobotJointBus.connect(hw_cfg, stagger_status_reads=True)
         clock = SystemClock()
-        source = UsbEstimateSource(resolve_project_path(args.setup), env_cfg)
+        source = UsbEstimateSource(resolve_project_path(args.setup), env_cfg, snapshot_path=snapshot_path)
     else:
         hw_cfg = env_cfg.hardware_config(manipulation=True)
         bus, clock = open_bus(sim=True, hw=hw_cfg, sim_cfg=env_cfg.sim_config())
@@ -190,6 +191,8 @@ def main(argv: list[str] | None = None) -> int:
         backend.close()
 
     saved = None if args.no_save else str(TrialArtifactRepository(args.out_dir).save(result, tag=args.tag))
+    if live and snapshot_path.exists():
+        print(f"Latest park photo: {snapshot_path}", flush=True)
     _print_trial_outcome(result, saved)
     return 0 if result.success else 1
 

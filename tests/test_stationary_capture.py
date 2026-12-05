@@ -14,6 +14,7 @@ from rbe_501_so101.perception.stationary_capture import (
     StationaryCaptureConfig,
     StationarySceneCapturer,
     circular_mean_rad,
+    save_annotated_capture,
 )
 
 
@@ -136,3 +137,30 @@ def test_stationary_capturer_flushes_source_before_each_capture_batch() -> None:
     assert source.flushes == 1
     assert res.cube_xy_spread_m == pytest.approx(0.0, abs=1e-9)
     assert res.estimate.base_from_cube.position[:2] == pytest.approx([0.20, 0.08])
+
+
+def test_save_annotated_capture_writes_and_overwrites_jpeg(tmp_path) -> None:
+    """Debug park-photo saver creates parent dirs, draws tag overlays, and overwrites cleanly."""
+    import cv2
+    from rbe_501_so101.perception.detection import Detection
+
+    out_path = tmp_path / "nested" / "latest_park_photo.jpg"
+    rgb = np.full((120, 160, 3), 80, dtype=np.uint8)
+    det = Detection(
+        tag_id=0,
+        corners=np.array([[20.0, 20.0], [60.0, 20.0], [60.0, 60.0], [20.0, 60.0]]),
+        camera_from_tag=Pose.euler_z(0.0, [0.0, 0.0, 0.0]),
+        reprojection_px=0.3,
+        timestamp_s=1.0,
+        ambiguity_gap_px=5.0,
+    )
+
+    save_annotated_capture(rgb, [det], expected_ids=(0, 1, 6, 7), path=out_path)
+    assert out_path.exists()
+    img1 = cv2.imread(str(out_path))
+    assert img1 is not None and img1.shape == (120, 160, 3)
+
+    # Overwrite with an empty-detection frame (simulating a missing-tag failure).
+    save_annotated_capture(np.zeros((120, 160, 3), dtype=np.uint8), [], expected_ids=(0, 1, 6, 7), path=out_path)
+    img2 = cv2.imread(str(out_path))
+    assert img2 is not None and not np.array_equal(img1, img2)

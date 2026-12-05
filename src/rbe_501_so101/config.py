@@ -687,19 +687,19 @@ class AnomalyThresholdsConfig:
 class PhysicalPickPlaceConfig:
     """Centralized settings for Step 4/5 physical vision-guided pick-and-place execution."""
 
-    radial_min_m: float = 0.140
-    radial_max_m: float = 0.220
-    azimuth_max_deg: float = 40.0
-    hover_height_m: float = 0.060
-    lift_height_m: float = 0.055
-    retreat_height_m: float = 0.055
+    radial_min_m: float = 0.120
+    radial_max_m: float = 0.300
+    azimuth_max_deg: float = 60.0
+    hover_height_m: float = 0.040
+    lift_height_m: float = 0.040
+    retreat_height_m: float = 0.040
     grasp_z_offset_m: float = 0.0
     cartesian_step_m: float = 0.004
     carry_arc_step_m: float = 0.005
     time_scaling: Literal["minimum_jerk", "trapezoidal", "linear"] = "minimum_jerk"
     arm_rate_rad: float = 0.020
     gripper_rate_rad: float = 0.030
-    lag_gate_rad: float = radians(6.0)
+    lag_gate_rad: float = radians(9.0)
     gravity_correction_limit_rad: float = radians(12.0)
     hold_duration_s: float = 2.0
     ramp_duration_s: float = 2.5
@@ -721,6 +721,7 @@ class PhysicalPickPlaceConfig:
     final_xy_tolerance_m: float = 0.010
     observation_deg: tuple[float, ...] = (-60.0, -45.0, 60.0, 20.0, 0.0, 45.0)
     trials_dir: Path = field(default_factory=lambda: DATA_DIR / "pick_place_trials")
+    debug_capture_filename: str = "latest_park_photo.jpg"
     anomalies: AnomalyThresholdsConfig = field(default_factory=AnomalyThresholdsConfig)
 
     def __post_init__(self) -> None:

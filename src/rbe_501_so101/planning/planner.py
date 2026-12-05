@@ -37,7 +37,7 @@ from rbe_501_so101.planning.time_scaling import make_time_scaler, resample_joint
 from rbe_501_so101.planning.types import PlannedPickPlace, PlannedSegment, PlanningError
 
 WRIST_ROLL_INDEX = 4
-SYMMETRIC_BRANCH_OFFSETS_RAD: tuple[float, float] = (0.0, math.pi)
+SYMMETRIC_BRANCH_OFFSETS_RAD: tuple[float, ...] = (0.0, math.pi / 2.0, math.pi, -math.pi / 2.0)
 
 
 class PhysicalTrajectoryPlanner:
@@ -63,7 +63,9 @@ class PhysicalTrajectoryPlanner:
         self._gravity = GravityTorqueModel(model, ids)
         self._kp = np.asarray(kp, dtype=float) if kp is not None else self._gravity.actuator_kp()
         self._p_b = np.array(GripperConfig().pinch_point_b(env_cfg.cube_side_m), dtype=float)
-        self._solver = JawIKSolver(model, ids, PinchIKConfig(), self._p_b, lambda: 0.0, JawIKConfig())
+        self._solver = JawIKSolver(
+            model, ids, PinchIKConfig(), self._p_b, lambda: 0.0, JawIKConfig(planar_axis=True)
+        )
         if joint_limits is not None:
             self._solver._arm_range = np.column_stack([joint_limits.lower, joint_limits.upper])
         self._pan_axis_xy = np.array(SIM_PAN_AXIS_XY, dtype=float)
@@ -124,9 +126,15 @@ class PhysicalTrajectoryPlanner:
         cube_world = base_to_world_rest(cube_base, self._env_cfg)
         validate_workspace_point(cube_world, self._pan_axis_xy, self._cfg, label="pickup")
         hover_xyz = cube_world + np.array([0.0, 0.0, self._cfg.hover_height_m])
-        axis = _select_initial_axis(self._solver, hover_xyz, q_start, cube_base.yaw, 0.0)
-        q_hover, clearance = self.solve_guarded_waypoint(hover_xyz, q_start, axis, open_rad)
-        return PlannedSegment("hover_cube", (q_hover,), (hover_xyz,), clearance)
+        errors: list[str] = []
+        for offset in SYMMETRIC_BRANCH_OFFSETS_RAD:
+            try:
+                axis = _select_initial_axis(self._solver, hover_xyz, q_start, cube_base.yaw, offset)
+                q_hover, clearance = self.solve_guarded_waypoint(hover_xyz, q_start, axis, open_rad)
+                return PlannedSegment("hover_cube", (q_hover,), (hover_xyz,), clearance)
+            except PlanningError as exc:
+                errors.append(f"offset={math.degrees(offset):.0f}deg: {exc}")
+        raise PlanningError("All hover branches failed: " + "; ".join(errors))
 
     def plan_full(
         self,

@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 
 from rbe_501_so101.config import PhysicalEnvironmentConfig, PhysicalPickPlaceConfig
-from rbe_501_so101.perception.detection import TagDetector
+from rbe_501_so101.perception.detection import Detection, TagDetector
 from rbe_501_so101.perception.geometry import Pose
 from rbe_501_so101.perception.localization import LocalizationError, SceneEstimate
 from rbe_501_so101.perception.physical_setup import PhysicalSetup
@@ -144,6 +144,29 @@ def _aggregate_poses(poses: Sequence[Pose]) -> tuple[Pose, float, float]:
     return Pose.euler_z(mean_yaw, med_pos), xy_spread, yaw_spread
 
 
+def save_annotated_capture(
+    frame_rgb: np.ndarray,
+    detections: Sequence[Detection],
+    expected_ids: Sequence[int],
+    path: Path,
+) -> None:
+    """Save an RGB frame as an annotated JPEG showing detected vs. missing AprilTags."""
+    bgr = cv2.cvtColor(frame_rgb, cv2.COLOR_RGB2BGR)
+    found_ids = sorted({d.tag_id for d in detections})
+    missing_ids = sorted(set(expected_ids) - set(found_ids))
+    for det in detections:
+        pts = np.round(det.corners).astype(np.int32).reshape((-1, 1, 2))
+        cv2.polylines(bgr, [pts], isClosed=True, color=(0, 255, 0), thickness=3)
+        cx, cy = (int(round(det.center[0])), int(round(det.center[1])))
+        cv2.putText(bgr, f"ID {det.tag_id}", (cx - 28, cy - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 255, 0), 2)
+    status = f"Detected: {found_ids}" + (f"  |  MISSING: {missing_ids}" if missing_ids else "  |  ALL OK")
+    color = (0, 0, 255) if missing_ids else (0, 220, 0)
+    cv2.rectangle(bgr, (0, 0), (bgr.shape[1], 44), (20, 20, 20), thickness=-1)
+    cv2.putText(bgr, status, (12, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.85, color, 2)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(path), bgr)
+
+
 class UsbEstimateSource:
     """Live USB camera `EstimateSource` using `PhysicalSetup` + `PlanarLocalizer`."""
 
@@ -152,11 +175,13 @@ class UsbEstimateSource:
         setup_path: Path,
         env_cfg: PhysicalEnvironmentConfig = PhysicalEnvironmentConfig(),
         anchor_fit: str = "joint",
+        snapshot_path: Path | None = None,
     ) -> None:
         self._setup = PhysicalSetup.load(setup_path, anchor_fit)
         self._env_cfg = env_cfg
         self._detector = TagDetector()
         self._localizer = PlanarLocalizer(self._setup.localization, self._setup.plane)
+        self._snapshot_path = snapshot_path
         self._cam: UsbCamera | None = None
 
     def open(self) -> None:
@@ -184,12 +209,14 @@ class UsbEstimateSource:
             self._cam.read_rgb()
 
     def capture_estimate(self) -> SceneEstimate:
-        """Capture one frame from the warmed-up camera and run planar localization."""
+        """Capture one frame, optionally save an annotated snapshot, and run planar localization."""
         if self._cam is None:
             self.open()
         assert self._cam is not None
         frame = self._cam.capture()
         detections = self._detector.detect(frame, self._setup.sizes)
+        if self._snapshot_path is not None:
+            save_annotated_capture(frame.image, detections, tuple(self._setup.sizes), self._snapshot_path)
         return self._localizer.estimate_frame(frame, detections)
 
     def close(self) -> None:

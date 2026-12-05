@@ -1,0 +1,44 @@
+{
+  "rung": "rung_c_full",
+  "success": false,
+  "failure_reason": "pickup radius 249.5 mm outside [140, 220] mm",
+  "retries_used": 0,
+  "final_xy_error_mm": null,
+  "photo1": {
+    "cube_base_m": [
+      0.2880220589763779,
+      0.012110458711428754,
+      0.017610000000000004
+    ],
+    "dest_base_m": [
+      0.20182711819766472,
+      0.07850196171002624,
+      0.017610000000000025
+    ],
+    "cube_yaw_rad": -3.108936524171324,
+    "num_frames": 5,
+    "cube_xy_spread_m": 3.3937194570559606e-05,
+    "dest_xy_spread_m": 1.802763963113961e-05
+  },
+  "photo2": null,
+  "transitions": [
+    {
+      "step": 0,
+      "t_s": 0.0,
+      "from_phase": "init",
+      "to_phase": "observation",
+      "reason": "photo1_park",
+      "metrics": {}
+    },
+    {
+      "step": 0,
+      "t_s": 0.0,
+      "from_phase": "observation",
+      "to_phase": "abort",
+      "reason": "pickup radius 249.5 mm outside [140, 220] mm",
+      "metrics": {}
+    }
+  ],
+  "anomalies": [],
+  "steps": []
+}
