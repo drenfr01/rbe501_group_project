@@ -129,6 +129,29 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _print_trial_outcome(result, saved: str | None) -> None:
+    """Print clear human-readable pass/abort banner, anomaly details, and JSON summary."""
+    if result.success:
+        extra = f" (final_xy_error={result.final_xy_error_mm:.2f} mm)" if result.final_xy_error_mm is not None else ""
+        print(f"\n[PASS] {result.rung} succeeded in {len(result.steps)} steps{extra}", flush=True)
+    else:
+        last_phase = result.transitions[-1].from_phase if result.transitions else "init"
+        print(f"\n[ABORT] {result.rung} stopped in phase '{last_phase}': {result.failure_reason}", flush=True)
+    for anomaly in result.anomalies[:10]:
+        print(
+            f"  [anomaly:{anomaly.severity}] step={anomaly.step} phase={anomaly.phase} "
+            f"{anomaly.kind}: {anomaly.detail}",
+            flush=True,
+        )
+    if len(result.anomalies) > 10:
+        print(f"  ... and {len(result.anomalies) - 10} more anomalies (see artifact JSON)", flush=True)
+    print(json.dumps({
+        "rung": str(result.rung), "success": result.success, "failure_reason": result.failure_reason,
+        "retries_used": result.retries_used, "final_xy_error_mm": result.final_xy_error_mm,
+        "anomalies": len(result.anomalies), "steps": len(result.steps), "artifact": saved,
+    }, indent=2))
+
+
 def main(argv: list[str] | None = None) -> int:
     """Execute one physical or simulated pick-and-place trial and print structured summary."""
     args = build_parser().parse_args(argv)
@@ -167,11 +190,7 @@ def main(argv: list[str] | None = None) -> int:
         backend.close()
 
     saved = None if args.no_save else str(TrialArtifactRepository(args.out_dir).save(result, tag=args.tag))
-    print(json.dumps({
-        "rung": str(result.rung), "success": result.success, "failure_reason": result.failure_reason,
-        "retries_used": result.retries_used, "final_xy_error_mm": result.final_xy_error_mm,
-        "anomalies": len(result.anomalies), "steps": len(result.steps), "artifact": saved,
-    }, indent=2))
+    _print_trial_outcome(result, saved)
     return 0 if result.success else 1
 
 

@@ -114,15 +114,24 @@ class GuardedLoweringController:
         self._relaxing = False
         self._trigger_reason = ""
 
-    def step(self, z_cmd_m: float, z_actual_m: float, max_arm_speed_rad_s: float) -> LoweringDecision:
+    def step(
+        self,
+        z_cmd_m: float,
+        z_actual_m: float,
+        max_arm_speed_rad_s: float,
+        *,
+        z_eff_cmd_m: float | None = None,
+    ) -> LoweringDecision:
         """Advance one guarded-lowering tick and report whether to descend, relax, or release."""
         self._steps += 1
         if self._steps > self._cfg.lower_max_steps:
             return LoweringDecision(LoweringStatus.TIMEOUT, z_cmd_m, "lower_timeout")
         if self._relaxing:
             return self._step_relax(z_actual_m)
-        if z_actual_m <= self._guard_top_z:
-            trigger = self._check_touchdown(z_cmd_m, z_actual_m, max_arm_speed_rad_s)
+        eff_cmd = float(z_cmd_m if z_eff_cmd_m is None else z_eff_cmd_m)
+        ff_offset = max(0.0, eff_cmd - float(z_cmd_m))
+        if z_actual_m <= self._guard_top_z + ff_offset:
+            trigger = self._check_touchdown(z_cmd_m, eff_cmd, z_actual_m, max_arm_speed_rad_s)
             if trigger:
                 self._relaxing = True
                 self._relax_ticks = 1
@@ -150,10 +159,12 @@ class GuardedLoweringController:
         )
         return LoweringDecision(status, z_actual_m, self._trigger_reason)
 
-    def _check_touchdown(self, z_cmd_m: float, z_actual_m: float, max_arm_speed_rad_s: float) -> str:
+    def _check_touchdown(
+        self, z_cmd_m: float, z_eff_cmd_m: float, z_actual_m: float, max_arm_speed_rad_s: float
+    ) -> str:
         """Detect proprioceptive Z-stall or hard calibrated floor arrival inside the guard window."""
         slow = max_arm_speed_rad_s <= self._cfg.touchdown_speed_rad_s
-        if (z_actual_m - z_cmd_m) > self._cfg.touchdown_stall_z_m and slow:
+        if (z_actual_m - z_eff_cmd_m) > self._cfg.touchdown_stall_z_m and slow:
             self._stall_streak += 1
         else:
             self._stall_streak = 0

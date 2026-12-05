@@ -123,23 +123,48 @@ def test_guarded_lowering_stops_at_calibrated_floor_and_relaxes() -> None:
     assert statuses[-1] is LoweringStatus.READY_TO_RELEASE
 
 
+def test_guarded_lowering_accounts_for_gravity_feedforward_z_offset() -> None:
+    """Upward gravity feedforward (+10 mm) must not block guard window or floor touchdown."""
+    cfg = PhysicalPickPlaceConfig(
+        guard_window_m=0.008,
+        lower_step_m=0.002,
+        lower_floor_margin_m=0.002,
+        relax_steps=2,
+    )
+    z_rest = 0.49511
+    ff_shift = 0.010  # matches observed +10 mm gravity FF during downward motion with zero sag
+    ctrl = GuardedLoweringController(target_rest_z_m=z_rest, cfg=cfg)
+
+    z_cmd = z_rest + 0.006
+    last = None
+    for _ in range(15):
+        z_eff = z_cmd + ff_shift
+        last = ctrl.step(z_cmd_m=z_cmd, z_actual_m=z_eff, max_arm_speed_rad_s=0.0, z_eff_cmd_m=z_eff)
+        z_cmd = last.next_z_cmd_m
+        if last.status is LoweringStatus.READY_TO_RELEASE:
+            break
+    assert last is not None
+    assert last.status is LoweringStatus.READY_TO_RELEASE
+    assert last.trigger_reason == "calibrated_floor"
+
+
 def test_anomaly_detector_flags_encoder_jump_cmd_spike_brownout_and_jitter() -> None:
     """Detector catches corrupt encoder jumps (SOFT_ABORT), command spikes, voltage drop, and loop jitter."""
     cfg = PhysicalPickPlaceConfig()
     det = RuntimeAnomalyDetector(cfg.anomalies, control_dt_s=0.033)
     q0 = np.zeros(6)
-    nominal_status = tuple(MotorStatus(f"m{i}", 35.0, 12.0, 0.2) for i in range(6))
+    nominal_status = tuple(MotorStatus(f"m{i}", 35.0, 5.4, 0.2) for i in range(6))
 
-    # Baseline tick: clean.
+    # Baseline tick: clean on the SO-101's 5.4 V kit supply.
     events0 = det.observe(0, 0.0, "carry", 0, 100, q0, q0, np.zeros(6), 40.0, 40.0, 0.033, nominal_status)
     assert events0 == ()
 
-    # Tick 1: sudden 15-deg encoder jump, 12-deg command jump, voltage drop to 10.2 V, 45 ms loop dt.
+    # Tick 1: sudden 15-deg encoder jump, 12-deg command jump, voltage drop to 4.6 V, 45 ms loop dt.
     q_jump = q0.copy()
     q_jump[0] = math.radians(15.0)
     cmd_jump = q0.copy()
     cmd_jump[1] = math.radians(12.0)
-    brownout = tuple(MotorStatus(f"m{i}", 52.0, 10.2, 0.60) for i in range(6))
+    brownout = tuple(MotorStatus(f"m{i}", 52.0, 4.6, 0.60) for i in range(6))
     events1 = det.observe(1, 0.033, "carry", 85, 100, q_jump, cmd_jump, np.zeros(6), 40.0, 40.0, 0.045, brownout)
 
     kinds = {e.kind for e in events1}

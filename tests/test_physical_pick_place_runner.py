@@ -243,6 +243,22 @@ def test_missed_grasp_backtracks_and_retries_when_max_retries_positive() -> None
     assert any(t.to_phase == "retry_recover" for t in result.transitions)
 
 
+def test_runner_emits_abort_transition_immediately_on_failure() -> None:
+    """Failures emit an explicit `abort` transition with the exact reason for live operator logs."""
+    out_of_bounds_pickup = (0.35, -0.10)  # radius > 220 mm
+    dest = (0.20212, 0.07857)
+    runner, _ = _make_runner([_make_estimate(out_of_bounds_pickup, dest, 0.0)] * 4, cube_hold_pct=35.0)
+    seen: list[tuple[str, str]] = []
+    runner.on_transition = lambda rec: seen.append((rec.to_phase, rec.reason))
+
+    result = runner.run(RungMode.HOVER)
+
+    assert not result.success
+    assert seen[-1][0] == "abort"
+    assert "radius" in seen[-1][1]
+    assert result.transitions[-1].to_phase == "abort"
+
+
 def test_cli_rung_a_sim_dry_run_exits_cleanly_and_writes_artifact(tmp_path: Path) -> None:
     """`run_physical_pick_place.py --rung a --sim` runs cleanly against `SimJointBus` and saves JSON."""
     from scripts.sim2real.collect.run_physical_pick_place import main

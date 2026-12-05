@@ -210,6 +210,8 @@ class PhysicalPickPlaceRunner:
             self._backend.reset(np.random.default_rng(0))
             return self._execute_with_retries(rung, max_retries, ctx)
         except (LocalizationError, PlanningError, SafetyAbort) as exc:
+            metrics = {"final_xy_error_mm": ctx.final_xy_mm} if ctx.final_xy_mm is not None else {}
+            self._transition(ctx, "abort", str(exc), metrics)
             return self._build_result(rung, False, str(exc), ctx)
 
     def _execute_with_retries(
@@ -323,7 +325,8 @@ class PhysicalPickPlaceRunner:
         last_solved_z = z_cmd
         for k in range(self._cfg.lower_max_steps + self._cfg.relax_steps):
             pinch = self._planner.pinch_forward(state.qpos)
-            dec = ctrl.step(z_cmd, float(pinch[2]), float(np.max(np.abs(state.qvel[:5]))))
+            z_eff_cmd = float(self._planner.pinch_forward(self._planner.apply_gravity_ff(q_wp))[2])
+            dec = ctrl.step(z_cmd, float(pinch[2]), float(np.max(np.abs(state.qvel[:5]))), z_eff_cmd_m=z_eff_cmd)
             if dec.status is LoweringStatus.TIMEOUT:
                 raise PlanningError("guarded_lower_timeout")
             if dec.status in (LoweringStatus.RELAXING, LoweringStatus.READY_TO_RELEASE):

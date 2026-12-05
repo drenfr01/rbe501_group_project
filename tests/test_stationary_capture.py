@@ -110,3 +110,29 @@ def test_stationary_capturer_propagates_localization_error_without_fallback() ->
     capturer = StationarySceneCapturer(_SequenceSource(frames), StationaryCaptureConfig(num_frames=3))
     with pytest.raises(LocalizationError, match="Missing cube top tag"):
         capturer.capture()
+
+
+def test_stationary_capturer_flushes_source_before_each_capture_batch() -> None:
+    """Each stationary capture flushes stale camera buffers before reading live frames."""
+    stale = _make_estimate((0.18, -0.10), 0.0)
+    fresh = _make_estimate((0.20, 0.08), 0.0)
+
+    class _BufferedSource:
+        def __init__(self) -> None:
+            self.flushes = 0
+            self._queue: list[SceneEstimate] = [stale, stale, fresh, fresh, fresh]
+
+        def flush(self) -> None:
+            self.flushes += 1
+            self._queue = [fresh, fresh, fresh]
+
+        def capture_estimate(self) -> SceneEstimate:
+            return self._queue.pop(0)
+
+    source = _BufferedSource()
+    capturer = StationarySceneCapturer(source, StationaryCaptureConfig(num_frames=3))
+    res = capturer.capture()
+
+    assert source.flushes == 1
+    assert res.cube_xy_spread_m == pytest.approx(0.0, abs=1e-9)
+    assert res.estimate.base_from_cube.position[:2] == pytest.approx([0.20, 0.08])

@@ -443,7 +443,7 @@ class HardwareConfig:
     abort_low_clearance_margin_m: float = 0.060
     abort_retreat_ramp_s: float = 1.0
     abort_retreat_shoulder_deg: float = -25.0
-    max_gripper_step_rad: float = 0.05
+    max_gripper_step_rad: float = 0.028
     lerobot_degrees_per_count: float = 360.0 / 4095
     real_half_range_deg: tuple[float, ...] = (118.7, 87.8, 97.0, 104.9, 180.0)
 
@@ -657,8 +657,8 @@ class AnomalyThresholdsConfig:
     empty_jaw_jam_load_fraction: float = 0.50
     warn_load_fraction: float = 0.55
     warn_temperature_c: float = 50.0
-    warn_voltage_min_v: float = 10.5
-    warn_voltage_drop_v: float = 1.0
+    warn_voltage_min_v: float = 4.8
+    warn_voltage_drop_v: float = 0.6
     warn_loop_dt_ms: float = 40.0
     phase_timeout_warn_fraction: float = 0.80
 

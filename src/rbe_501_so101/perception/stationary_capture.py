@@ -89,7 +89,10 @@ class StationarySceneCapturer:
         self._cfg = cfg
 
     def capture(self) -> StationarySceneResult:
-        """Capture `num_frames` estimates, validate spread, and return aggregated poses."""
+        """Flush stale camera buffers (if supported), capture `num_frames`, and aggregate poses."""
+        flush = getattr(self._source, "flush", None)
+        if callable(flush):
+            flush()
         frames = [self._capture_validated_frame() for _ in range(self._cfg.num_frames)]
         cube_pose, cube_xy_spread, cube_yaw_spread = _aggregate_poses([f.base_from_cube for f in frames])
         dest_pose, dest_xy_spread, _ = _aggregate_poses([f.base_from_destination for f in frames])
@@ -171,6 +174,14 @@ class UsbEstimateSource:
         for _ in range(self._env_cfg.camera_warmup_frames):
             cam.read_rgb()
         self._cam = cam
+
+    def flush(self) -> None:
+        """Drain buffered V4L2 frames before a fresh stationary capture (e.g., Photo 2)."""
+        if self._cam is None:
+            self.open()
+            return
+        for _ in range(self._env_cfg.camera_warmup_frames):
+            self._cam.read_rgb()
 
     def capture_estimate(self) -> SceneEstimate:
         """Capture one frame from the warmed-up camera and run planar localization."""
