@@ -154,7 +154,7 @@ def test_derive_gripper_calibration_picks_gentlest_firm_step_and_valid_window() 
         passive_samples=passive,
         powered_steps=powered,
         empty_at_grasp_cmd_pct=21.5,
-        cfg=GripperCalibrationConfig(),
+        cfg=GripperCalibrationConfig(min_squeeze_pct=3.0),
     )
 
     assert cal.grasp_cmd_pct == pytest.approx(30.0)
@@ -226,6 +226,115 @@ def test_powered_sweep_runner_holds_arm_fixed_and_stops_on_high_load() -> None:
     for sent in bus.sent:
         for arm_joint in sim_cfg.arm_joints:
             assert sent[f"{arm_joint}.pos"] == pytest.approx(start_deg[arm_joint])
+
+
+def test_powered_sweep_runner_ramps_gripper_under_max_relative_target() -> None:
+    """Large gripper moves ramp incrementally so LeRobot max_relative_target never clips."""
+    sim_cfg = SimConfig()
+    start_deg = {
+        "shoulder_pan": 5.0,
+        "shoulder_lift": -30.0,
+        "elbow_flex": 45.0,
+        "wrist_flex": 10.0,
+        "wrist_roll": 0.0,
+        "gripper": 96.86,
+    }
+    bus = FakeJointBus(sim_cfg.joints, start_deg=start_deg, max_relative_deg=10.0)
+    runner = PoweredSweepRunner(bus, FakeClock(), GripperCalibrationConfig(hold_duration_s=0.2, hold_poll_s=0.1))
+
+    measured = runner.command_gripper(29.34)
+
+    assert measured == pytest.approx(29.34)
+    assert len(bus.sent) > 1
+    prev = start_deg["gripper"]
+    for sent in bus.sent:
+        assert abs(sent["gripper.pos"] - prev) <= 10.0 + 1e-9
+        prev = sent["gripper.pos"]
+        for arm_joint in sim_cfg.arm_joints:
+            assert sent[f"{arm_joint}.pos"] == pytest.approx(start_deg[arm_joint])
+
+
+def test_powered_sweep_runner_completes_ramp_even_with_slow_servo() -> None:
+    """Slow physical gripper (~2.3%/tick) still reaches target without stalling on clamp."""
+    sim_cfg = SimConfig()
+    start_deg = {
+        "shoulder_pan": 5.0,
+        "shoulder_lift": -30.0,
+        "elbow_flex": 45.0,
+        "wrist_flex": 10.0,
+        "wrist_roll": 0.0,
+        "gripper": 81.85,
+    }
+    bus = FakeJointBus(sim_cfg.joints, start_deg=start_deg, max_relative_deg=10.0, max_step_deg=2.3)
+    runner = PoweredSweepRunner(bus, FakeClock(), GripperCalibrationConfig(hold_duration_s=0.2, hold_poll_s=0.1))
+
+    measured = runner.command_gripper(29.68)
+
+    assert bus.sent[-1]["gripper.pos"] == pytest.approx(29.68)
+    assert measured == pytest.approx(29.68, abs=0.5)
+
+
+def test_sweep_inward_continues_past_first_firm_step_until_min_squeeze() -> None:
+    """After firm tug at low squeeze, sweep steps deeper so empty-vs-cube separation is clean."""
+    sim_cfg = SimConfig()
+    start_deg = {j: 0.0 for j in sim_cfg.arm_joints} | {"gripper": 29.7}
+    bus = FakeJointBus(sim_cfg.joints, start_deg=start_deg, max_relative_deg=10.0)
+    cfg = GripperCalibrationConfig(hold_duration_s=0.1, hold_poll_s=0.1, min_squeeze_pct=4.0)
+    runner = PoweredSweepRunner(bus, FakeClock(), cfg)
+
+    # Simulate a rigid cube blocking the jaw near ~14% as command steps inward.
+    def cube_blocked_send(goal: dict[str, float]) -> dict[str, float]:
+        sent = FakeJointBus.send_positions(bus, goal)
+        blocked = max(bus.positions["gripper.pos"], 13.5 + 0.12 * (sent["gripper.pos"] - 8.7))
+        bus.positions["gripper.pos"] = blocked
+        bus._target["gripper.pos"] = blocked
+        return sent
+
+    bus.send_positions = cube_blocked_send  # type: ignore[method-assign]
+    tug_calls: list[float] = []
+
+    def confirm(step: PoweredGraspStep) -> bool:
+        tug_calls.append(step.cmd_pct)
+        return step.cmd_pct <= 12.8
+
+    steps = runner.sweep_inward(start_pct=14.7, floor_pct=0.0, confirm_firm=confirm)
+
+    assert len(tug_calls) == 2  # only prompted at 14.7 (n) and 12.7 (y)
+    assert steps[-1].cmd_pct == pytest.approx(8.7)
+    assert steps[-1].measured_pct - steps[-1].cmd_pct >= 4.0
+    cal = derive_gripper_calibration(
+        robot_id="rbe501_follower",
+        cube_width_mm=25.4,
+        passive_samples=(
+            PassiveJawSample("empty_closed", 0.0, 0.0),
+            PassiveJawSample("cube_touch", 25.4, 14.7),
+            PassiveJawSample("full_open", 100.0, 81.9),
+        ),
+        powered_steps=steps,
+        empty_at_grasp_cmd_pct=9.3,
+        cfg=cfg,
+    )
+    assert cal.grasp_cmd_pct == pytest.approx(8.7)
+    assert cal.is_cube_grasped(cal.held_cube_measured_pct) is True
+    assert cal.is_cube_grasped(9.3) is False
+
+
+def test_prompt_passive_samples_reprompts_when_gap_is_not_increasing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stage 1 rejects a full_open gap <= previous gap and re-prompts before continuing."""
+    from scripts.sim2real.collect.calibrate_gripper import _prompt_passive_samples
+
+    answers = iter(["", "", "66", "65", "110"])
+    readings = iter([0.0, 14.34, 33.56, 96.86])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(answers))
+
+    samples = _prompt_passive_samples(
+        read_fn=lambda: next(readings),
+        cube_mm=25.4,
+        cfg=GripperCalibrationConfig(passive_samples=1, passive_read_interval_s=0.0),
+    )
+
+    assert [s.gap_mm for s in samples] == [0.0, 25.4, 66.0, 110.0]
+    assert [s.position_pct for s in samples] == pytest.approx([0.0, 14.34, 33.56, 96.86])
 
 
 def test_calibrate_gripper_cli_sim_dry_run_writes_valid_json(tmp_path: Path) -> None:

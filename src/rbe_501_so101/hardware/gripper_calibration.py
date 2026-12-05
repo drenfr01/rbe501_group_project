@@ -135,7 +135,7 @@ def derive_gripper_calibration(
 ) -> GripperCalibration:
     """Derive safe open/grasp commands and grasp-detection bounds from Stage 1 + Stage 2 data."""
     empty_pct, contact_pct, full_open_pct = _extract_passive_landmarks(passive_samples, cube_width_mm)
-    chosen = _select_gentlest_firm_step(powered_steps, cfg)
+    chosen = select_grasp_step(powered_steps, cfg)
     separation = chosen.measured_pct - empty_at_grasp_cmd_pct
     if separation < cfg.min_detection_separation_pct:
         raise ValueError(
@@ -179,14 +179,17 @@ def _extract_passive_landmarks(
     return ordered[0].position_pct, contact.position_pct, ordered[-1].position_pct
 
 
-def _select_gentlest_firm_step(
+def select_grasp_step(
     steps: tuple[PoweredGraspStep, ...], cfg: GripperCalibrationConfig
 ) -> PoweredGraspStep:
-    """Pick the highest-cmd_pct (gentlest) firm grasp step within the safe load limit."""
+    """Pick the gentlest safe firm step meeting `min_squeeze_pct`, else the deepest safe firm step."""
     candidates = [s for s in steps if s.held_firmly and s.max_load_fraction <= cfg.max_safe_load_fraction]
     if not candidates:
         raise ValueError(f"No firm grasp step found within max_safe_load_fraction={cfg.max_safe_load_fraction:.2f}")
-    return max(candidates, key=lambda s: s.cmd_pct)
+    observable = [s for s in candidates if (s.measured_pct - s.cmd_pct) >= cfg.min_squeeze_pct]
+    if observable:
+        return max(observable, key=lambda s: s.cmd_pct)
+    return min(candidates, key=lambda s: s.cmd_pct)
 
 
 class PoweredSweepRunner:
@@ -213,14 +216,38 @@ class PoweredSweepRunner:
         return dict(present)
 
     def command_gripper(self, target_pct: float) -> float:
-        """Hold all arm joints fixed, send `target_pct` to the gripper, settle, and read back."""
+        """Hold all arm joints fixed, smoothly ramp gripper to `target_pct`, settle, and read back."""
         if self._arm_hold is None:
             self.latch_arm_pose()
-        goal = dict(self._arm_hold)
-        goal[self._gripper_key] = float(np.clip(target_pct, self._cfg.min_cmd_pct, self._cfg.max_cmd_pct))
-        self._bus.send_positions(goal)
+        clamped = float(np.clip(target_pct, self._cfg.min_cmd_pct, self._cfg.max_cmd_pct))
+        start = float(self._bus.read_positions()[self._gripper_key])
+        n_steps = max(1, math.ceil(abs(clamped - start) / self._cfg.ramp_step_pct))
+        last_sent = start
+        for k in range(1, n_steps + 1):
+            last_sent = self._send_gripper(start + (clamped - start) * k / n_steps)
+            if k < n_steps:
+                self._clock.sleep(self._cfg.ramp_dt_s)
+        self._finish_clamped_ramp(clamped, last_sent)
         self._clock.sleep(self._cfg.powered_settle_s)
         return float(self._bus.read_positions()[self._gripper_key])
+
+    def _send_gripper(self, target_pct: float) -> float:
+        """Send one arm-held gripper goal and return the actual (possibly clipped) goal sent."""
+        assert self._arm_hold is not None
+        goal = dict(self._arm_hold)
+        goal[self._gripper_key] = target_pct
+        sent = self._bus.send_positions(goal)
+        return float(sent[self._gripper_key])
+
+    def _finish_clamped_ramp(self, target_pct: float, last_sent: float) -> None:
+        """Continue stepping if LeRobot clipped the final goal due to servo lag."""
+        for _ in range(self._cfg.ramp_max_extra_steps):
+            if abs(last_sent - target_pct) <= 1e-3:
+                return
+            if self._read_gripper_load() > self._cfg.max_safe_load_fraction:
+                return
+            self._clock.sleep(self._cfg.ramp_dt_s)
+            last_sent = self._send_gripper(target_pct)
 
     def measure_hold(self, target_pct: float) -> tuple[float, float, float]:
         """Command `target_pct`, hold for `hold_duration_s`, and return (measured_pct, mean_load, max_load)."""
@@ -242,20 +269,29 @@ class PoweredSweepRunner:
         start_pct: float,
         floor_pct: float,
         confirm_firm: Callable[[PoweredGraspStep], bool],
+        on_step: Callable[[PoweredGraspStep], None] | None = None,
     ) -> tuple[PoweredGraspStep, ...]:
-        """Step gripper inward from `start_pct` down to `floor_pct`, stopping on safe-load limit or firm hold."""
+        """Step inward from `start_pct` down to `floor_pct` until firm + observable squeeze or load cap."""
         self.latch_arm_pose()
         steps: list[PoweredGraspStep] = []
         cmd = float(start_pct)
+        firm_confirmed = False
         while cmd >= floor_pct - 1e-6:
             measured, mean_load, max_load = self.measure_hold(cmd)
             if max_load > self._cfg.max_safe_load_fraction:
-                steps.append(PoweredGraspStep(cmd, measured, mean_load, max_load, held_firmly=False))
+                step = PoweredGraspStep(cmd, measured, mean_load, max_load, held_firmly=False)
+                steps.append(step)
+                if on_step is not None:
+                    on_step(step)
                 break
-            probe = PoweredGraspStep(cmd, measured, mean_load, max_load, held_firmly=False)
-            firm = bool(confirm_firm(probe))
-            steps.append(PoweredGraspStep(cmd, measured, mean_load, max_load, held_firmly=firm))
-            if firm:
+            probe = PoweredGraspStep(cmd, measured, mean_load, max_load, held_firmly=firm_confirmed)
+            if not firm_confirmed:
+                firm_confirmed = bool(confirm_firm(probe))
+            step = PoweredGraspStep(cmd, measured, mean_load, max_load, held_firmly=firm_confirmed)
+            steps.append(step)
+            if on_step is not None:
+                on_step(step)
+            if firm_confirmed and (measured - cmd) >= self._cfg.min_squeeze_pct:
                 break
             cmd -= self._cfg.step_pct
         return tuple(steps)

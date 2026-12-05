@@ -535,12 +535,16 @@ class GripperCalibrationConfig:
     passive_samples: int = 10
     passive_read_interval_s: float = 0.02
     powered_settle_s: float = 0.5
+    ramp_step_pct: float = 2.0
+    ramp_dt_s: float = 0.06
+    ramp_max_extra_steps: int = 20
     hold_duration_s: float = 3.0
     hold_poll_s: float = 0.1
     step_pct: float = 2.0
     max_safe_load_fraction: float = 0.60
     min_detection_separation_pct: float = 2.0
     detection_margin_pct: float = 2.0
+    min_squeeze_pct: float = 4.0
     open_clearance_pct: float = 15.0
     min_cmd_pct: float = 0.0
     max_cmd_pct: float = 100.0
@@ -549,12 +553,14 @@ class GripperCalibrationConfig:
         """Validate positive step/timing settings and bounded load thresholds."""
         if self.passive_samples < 1 or self.step_pct <= 0.0:
             raise ValueError("passive_samples >= 1 and step_pct > 0 required")
+        if self.ramp_step_pct <= 0.0 or self.ramp_dt_s < 0.0 or self.ramp_max_extra_steps < 0:
+            raise ValueError("ramp_step_pct > 0, ramp_dt_s >= 0, and ramp_max_extra_steps >= 0 required")
         if self.hold_duration_s <= 0.0 or self.hold_poll_s <= 0.0:
             raise ValueError("hold_duration_s and hold_poll_s must be positive")
         if not 0.0 < self.max_safe_load_fraction < 1.0:
             raise ValueError("max_safe_load_fraction must be in (0, 1)")
-        if self.min_detection_separation_pct <= 0.0 or self.detection_margin_pct <= 0.0:
-            raise ValueError("detection separation and margin must be positive")
+        if self.min_detection_separation_pct <= 0.0 or self.detection_margin_pct <= 0.0 or self.min_squeeze_pct < 0.0:
+            raise ValueError("detection separation and margin must be positive and min_squeeze_pct >= 0")
 
 
 @dataclass(frozen=True)

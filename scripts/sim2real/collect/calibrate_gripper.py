@@ -41,6 +41,7 @@ from rbe_501_so101.hardware.gripper_calibration import (
     PoweredGraspStep,
     PoweredSweepRunner,
     derive_gripper_calibration,
+    select_grasp_step,
 )
 from rbe_501_so101.hardware.session import open_bus, robot_id_for
 
@@ -68,21 +69,57 @@ def _read_passive_average(read_fn, cfg: GripperCalibrationConfig) -> float:
     return float(np.mean(values))
 
 
+def _parse_gap_mm(raw: str, default_mm: float | None, prev_gap_mm: float | None) -> float | None:
+    """Parse a positive, strictly increasing jaw gap (mm), or return None to re-prompt."""
+    try:
+        gap_mm = float(raw) if raw else default_mm
+    except ValueError:
+        print("  invalid number; please type the measured jaw opening in mm.")
+        return None
+    if gap_mm is None:
+        print(f"  please type a measured gap > {prev_gap_mm:.1f} mm.")
+        return None
+    if prev_gap_mm is not None and gap_mm <= prev_gap_mm:
+        print(f"  gap {gap_mm:.1f} mm must be greater than previous {prev_gap_mm:.1f} mm; try again.")
+        return None
+    return gap_mm
+
+
+def _capture_passive_sample(
+    label: str,
+    default_mm: float | None,
+    prompt: str,
+    read_fn,
+    prev: PassiveJawSample | None,
+    cfg: GripperCalibrationConfig,
+) -> PassiveJawSample:
+    """Prompt until a strictly increasing (gap_mm, position_pct) passive sample is recorded."""
+    prev_gap = None if prev is None else prev.gap_mm
+    effective_default = default_mm if (default_mm is not None and (prev_gap is None or default_mm > prev_gap)) else None
+    while True:
+        gap_mm = _parse_gap_mm(input(prompt).strip(), effective_default, prev_gap)
+        if gap_mm is None:
+            continue
+        pct = _read_passive_average(read_fn, cfg)
+        if prev is not None and pct <= prev.position_pct:
+            print(f"  gripper {pct:.2f}% must be wider than previous {prev.position_pct:.2f}%; reposition and retry.")
+            continue
+        print(f"  recorded {label}: gap={gap_mm:.1f} mm -> gripper={pct:.2f}%")
+        return PassiveJawSample(label=label, gap_mm=gap_mm, position_pct=pct)
+
+
 def _prompt_passive_samples(read_fn, cube_mm: float, cfg: GripperCalibrationConfig) -> tuple[PassiveJawSample, ...]:
     """Prompt the operator to position the unpowered jaw at key physical widths."""
     prompts = (
         ("empty_closed", 0.0, "Gently close jaws until they touch (no squeeze), then press Enter: "),
         ("cube_touch", cube_mm, f"Rest jaws lightly flush on the {cube_mm:.1f} mm cube (no flex), then press Enter: "),
         ("open_mid", 40.0, "Open jaws to ~40 mm (or type actual mm before Enter): "),
-        ("full_open", 65.0, "Open jaws to full stop (or type actual mm before Enter): "),
+        ("full_open", 100.0, "Open jaws to full stop (type actual mm, or Enter for 100 mm): "),
     )
     samples: list[PassiveJawSample] = []
     for label, default_mm, prompt in prompts:
-        raw = input(prompt).strip()
-        gap_mm = float(raw) if raw else default_mm
-        pct = _read_passive_average(read_fn, cfg)
-        print(f"  recorded {label}: gap={gap_mm:.1f} mm -> gripper={pct:.2f}%")
-        samples.append(PassiveJawSample(label=label, gap_mm=gap_mm, position_pct=pct))
+        prev = samples[-1] if samples else None
+        samples.append(_capture_passive_sample(label, default_mm, prompt, read_fn, prev, cfg))
     return tuple(samples)
 
 
@@ -112,14 +149,30 @@ def run_stage1_passive(
         robot.bus.disconnect(disable_torque=True)
 
 
+def _format_step(step: PoweredGraspStep) -> str:
+    """Format one powered sweep step with squeeze margin and motor load."""
+    squeeze = step.measured_pct - step.cmd_pct
+    return (
+        f"  cmd={step.cmd_pct:5.1f}%  meas={step.measured_pct:5.1f}%  "
+        f"squeeze={squeeze:4.1f}%  load(mean/max)={step.mean_load_fraction:.0%}/{step.max_load_fraction:.0%}"
+    )
+
+
 def _ask_tug_verdict(step: PoweredGraspStep) -> bool:
     """Display step telemetry and ask the operator whether the cube passed a gentle tug test."""
-    print(
-        f"  cmd={step.cmd_pct:5.1f}%  meas={step.measured_pct:5.1f}%  "
-        f"load(mean/max)={step.mean_load_fraction:.0%}/{step.max_load_fraction:.0%}"
-    )
+    print(_format_step(step))
     ans = input("  Held firmly on gentle tug? [y/n]: ").strip().lower()
     return ans in ("y", "yes")
+
+
+def _log_auto_squeeze_step(step: PoweredGraspStep, cfg: GripperCalibrationConfig) -> None:
+    """Print telemetry for steps that auto-stepped for squeeze margin or hit load cap."""
+    if step.max_load_fraction > cfg.max_safe_load_fraction:
+        print(f"{_format_step(step)}  [STOPPED: load > {cfg.max_safe_load_fraction:.0%}]")
+    elif step.held_firmly and (step.measured_pct - step.cmd_pct) < cfg.min_squeeze_pct:
+        print(f"{_format_step(step)}  [firm; stepping deeper for >= {cfg.min_squeeze_pct:.1f}% squeeze]")
+    elif step.held_firmly:
+        print(f"{_format_step(step)}  [firm + squeeze target met]")
 
 
 def run_stage2_powered(
@@ -140,18 +193,19 @@ def run_stage2_powered(
     try:
         runner = PoweredSweepRunner(bus, clock, cfg)
         runner.latch_arm_pose()
-        runner.command_gripper(open_pct)
+        opened_pct = runner.command_gripper(open_pct)
         if not sim:
-            input(f"Gripper opened to {open_pct:.1f}%. Place the {cube_mm:.1f} mm cube between jaws and press Enter: ")
+            input(
+                f"Gripper opened to cmd={open_pct:.1f}% (measured={opened_pct:.1f}%). "
+                f"Place the {cube_mm:.1f} mm cube between jaws and press Enter: "
+            )
         steps = runner.sweep_inward(
             start_pct=contact_pct,
             floor_pct=empty_pct,
             confirm_firm=(lambda _s: True) if sim else _ask_tug_verdict,
+            on_step=None if sim else (lambda s: _log_auto_squeeze_step(s, cfg)),
         )
-        firm_steps = [s for s in steps if s.held_firmly and s.max_load_fraction <= cfg.max_safe_load_fraction]
-        if not firm_steps:
-            raise RuntimeError("No safe firm grasp step was confirmed; aborting calibration save.")
-        chosen_cmd = max(firm_steps, key=lambda s: s.cmd_pct).cmd_pct
+        chosen_cmd = select_grasp_step(steps, cfg).cmd_pct
 
         runner.command_gripper(open_pct)
         if not sim:
@@ -169,7 +223,7 @@ def main(argv: list[str] | None = None) -> None:
     """Run Stage 1 + Stage 2 physical gripper calibration and save JSON."""
     args = parse_args(argv)
     hw = replace(HardwareConfig(), port=args.port, robot_id=args.robot_id, position_p_gain=args.p_gain)
-    cfg = GripperCalibrationConfig()
+    cfg = replace(GripperCalibrationConfig(), min_squeeze_pct=0.0) if args.sim else GripperCalibrationConfig()
     passive = run_stage1_passive(hw, args.cube_mm, cfg, args.sim)
     steps, empty_at_grasp = run_stage2_powered(hw, passive, args.cube_mm, cfg, args.sim)
     calibration = derive_gripper_calibration(
