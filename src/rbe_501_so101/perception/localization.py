@@ -38,6 +38,9 @@ class SceneEstimate:
     cube_tag_ids: tuple[int, ...]
     anchor_ids: tuple[int, ...]
     timestamp_s: float
+    cube_source: str = "apriltag_planar"
+    cube_confidence: float = 1.0
+    cube_yaw_mod90: bool = False
 
 
 class Localizer:

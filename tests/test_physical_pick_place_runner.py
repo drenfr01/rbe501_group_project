@@ -277,3 +277,49 @@ def test_default_lag_gate_accommodates_heavy_payload_static_sag() -> None:
     """Lag gate must stay above measured 6.3 deg heavy-cube carry sag and below 10 deg LeRobot clamp."""
     cfg = PhysicalPickPlaceConfig()
     assert math.radians(8.5) <= cfg.lag_gate_rad < math.radians(10.0)
+
+
+def test_vision_snapshot_summary_records_and_serializes_cube_source_and_confidence(tmp_path: Path) -> None:
+    """`VisionSnapshotSummary` captures `cube_source` and `cube_confidence` and persists them to `trial.json`."""
+    pickup = (0.22618, -0.10467)
+    dest = (0.20212, 0.07857)
+    cv_est = SceneEstimate(
+        base_from_cube=Pose.euler_z(math.radians(42.0), [pickup[0], pickup[1], 0.01761]),
+        base_from_destination=Pose.euler_z(0.0, [dest[0], dest[1], 0.01761]),
+        base_from_camera=Pose.euler_z(0.0, [0.34, -0.41, 0.35]),
+        cube_tag_ids=(),
+        anchor_ids=(0, 6),
+        timestamp_s=1.0,
+        cube_source="cv_cube_3d",
+        cube_confidence=0.935,
+        cube_yaw_mod90=True,
+    )
+    runner, _ = _make_runner([cv_est] * 4)
+    result = runner.run(RungMode.HOVER)
+
+    assert result.success
+    assert result.photo1 is not None
+    assert result.photo1.cube_source == "cv_cube_3d"
+    assert result.photo1.cube_confidence == pytest.approx(0.935, abs=1e-6)
+
+    repo = TrialArtifactRepository(tmp_path)
+    saved = repo.save(result, tag="cv_provenance")
+    loaded = repo.load(saved)
+    photo1 = loaded["photo1"]
+    assert isinstance(photo1, dict)
+    assert photo1["cube_source"] == "cv_cube_3d"
+    assert photo1["cube_confidence"] == pytest.approx(0.935, abs=1e-6)
+
+
+@pytest.mark.parametrize("mode", ["hybrid", "cv_only", "apriltag_only"])
+def test_cli_cube_detector_flag_parses_all_three_modes(mode: str) -> None:
+    """`run_physical_pick_place.py` accepts `--cube-detector {hybrid,cv_only,apriltag_only}` with `hybrid` default."""
+    from scripts.sim2real.collect.run_physical_pick_place import build_parser
+
+    parser = build_parser()
+    default_args = parser.parse_args(["--rung", "a", "--sim"])
+    assert default_args.cube_detector == "hybrid"
+
+    parsed = parser.parse_args(["--rung", "a", "--sim", "--cube-detector", mode])
+    assert parsed.cube_detector == mode
+

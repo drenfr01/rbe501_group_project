@@ -8,6 +8,11 @@ import numpy as np
 from rbe_501_so101.config import SIM_TABLE_Z_BASE_M
 from rbe_501_so101.perception.anchors import anchor_camera, validate_measurements
 from rbe_501_so101.perception.camera import CameraFrame
+from rbe_501_so101.perception.cube_localizer import (
+    AprilTagCubeLocalizer,
+    CubeLocalizationContext,
+    CubeLocalizer,
+)
 from rbe_501_so101.perception.detection import Detection, square_corners
 from rbe_501_so101.perception.geometry import Pose
 from rbe_501_so101.perception.localization import LocalizationConfig, LocalizationError, SceneEstimate
@@ -58,25 +63,46 @@ def plane_tag(frame: CameraFrame, detection: Detection, camera: Pose, height: fl
 class PlanarLocalizer:
     """Only for initial/final stationary upright scenes, never for lifted/tilted tracking."""
 
-    def __init__(self, cfg: LocalizationConfig, plane: PlaneConfig = PlaneConfig()) -> None:
-        """Store physical survey values and measurement checks independently of a simulator."""
+    def __init__(
+        self,
+        cfg: LocalizationConfig,
+        plane: PlaneConfig = PlaneConfig(),
+        cube_localizer: CubeLocalizer | None = None,
+    ) -> None:
+        """Store physical survey values and pluggable cube localizer independently of a simulator."""
         self.cfg, self.plane = cfg, plane
+        self._cube_localizer: CubeLocalizer = cube_localizer or AprilTagCubeLocalizer(self.plane)
 
     def estimate_frame(self, frame: CameraFrame, detections: list[Detection], *,
                        stationary_on_table: bool = True) -> SceneEstimate:
-        """Use top rays and table rays; small-tag PnP translations never enter the result."""
+        """Register camera via desk anchors, localize destination tag, and delegate cube pose."""
         if not stationary_on_table:
             raise LocalizationError("Planar mode requires a stationary cube resting flat on the table")
         measured = validate_measurements(detections, frame.timestamp_s, self.cfg)
         camera, anchors = anchor_camera(frame, measured, self.cfg, self.plane.anchor_mode)
-        if 1 not in measured:
-            raise LocalizationError("Missing cube top tag")
         if self.cfg.destination_id not in measured:
             raise LocalizationError("Missing destination tag")
-        top = plane_tag(frame, measured[1], camera, self.plane.table_z_base_m + self.cfg.cube_side_m,
-                        self.plane.tag_black_m, self.plane)
-        cube = top @ Pose.euler_z(0, [0, 0, -self.cfg.cube_side_m / 2])
+        ctx = CubeLocalizationContext(
+            frame=frame,
+            base_from_camera=camera,
+            detections=measured,
+            table_z_base_m=self.plane.table_z_base_m,
+            cube_side_m=self.cfg.cube_side_m,
+        )
+        cube_est = self._cube_localizer.localize(ctx)
+        if cube_est is None:
+            raise LocalizationError("Missing cube pose (all cube localizers failed)")
         marker = plane_tag(frame, measured[self.cfg.destination_id], camera, self.plane.table_z_base_m,
                            self.plane.destination_black_m, self.plane)
         target = marker @ Pose.euler_z(0, self.cfg.destination_offset_m)
-        return SceneEstimate(cube, target, camera, (1,), anchors, frame.timestamp_s)
+        return SceneEstimate(
+            base_from_cube=cube_est.base_from_cube,
+            base_from_destination=target,
+            base_from_camera=camera,
+            cube_tag_ids=cube_est.tag_ids,
+            anchor_ids=anchors,
+            timestamp_s=frame.timestamp_s,
+            cube_source=cube_est.source,
+            cube_confidence=cube_est.confidence,
+            cube_yaw_mod90=cube_est.yaw_mod90,
+        )

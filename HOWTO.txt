@@ -1,0 +1,157 @@
+SO-101 Sim2Real Quick How-To
+============================
+
+Run all commands from the project root (/workspaces/rbe501_group_project).
+
+
+0. ENVIRONMENT SETUP
+--------------------
+
+In the devcontainer (conda):
+    source ~/miniforge3/etc/profile.d/conda.sh && conda activate lerobot
+
+On a host machine with uv:
+    uv sync
+    (then prefix commands below with `uv run`)
+
+MuJoCo 3D viewer in Docker:
+    Prefix viewer commands with:
+        LIBGL_ALWAYS_SOFTWARE=1 __GLX_VENDOR_LIBRARY_NAME=mesa
+
+
+1. RUN SIMULATION TRAINING
+--------------------------
+
+A. Vision-Guided Real Pick-and-Place (Residual SAC on SO101PickPlaceReal-v0)
+    python3 scripts/train_real_pick_place.py \
+      --timesteps 100000 \
+      --n-envs 4 \
+      --seed 0 \
+      --run-dir models/real_pick_place/my_run
+
+    Notes:
+    - Saves checkpoints (best/, final/), run_config.json, and eval_report.json
+      to --run-dir (default: models/real_pick_place/sac_<timestamp>_s<seed>).
+
+B. Sim2Real Reach Task (Residual-IK SAC on SO101Reach-v0)
+    python3 scripts/train_reach.py \
+      --preset residual_ik_sim2real_smooth \
+      --timesteps 1000000 \
+      --seeds 0 1 2 \
+      --model-dir checkpoints/reach_custom
+
+    Notes:
+    - Uses GPU by default; add --cpu to force CPU.
+    - Refuses to overwrite an existing seed_<n>/model.zip.
+
+C. Pick-and-Place Mass Study (Fixed vs. Random Heavy Cube)
+    # Fixed 1.0 kg cube
+    python3 pick_place/scripts/pick_place_fixed.py train --seeds 0 1 2
+
+    # Random 0.05-1.0 kg cube
+    python3 pick_place/scripts/pick_place_random.py train --seeds 0 1 2
+
+    Notes:
+    - Defaults to 300k steps per seed (--timesteps to override, --cpu for CPU).
+
+
+2. RUN SIMULATION USING A TRAINED POLICY
+----------------------------------------
+
+A. Real Pick-and-Place Policy (Evaluation & Sim Dry-Run)
+    # Paired nominal + domain-randomized acceptance gate evaluation
+    python3 scripts/train_real_pick_place.py \
+      --eval-only models/real_pick_place/sac_100k_v2_s0 \
+      --tag best
+
+    # Dry-run the full physical pick-and-place runner stack in MuJoCo
+    # (never touches hardware)
+    python3 -m scripts.sim2real.collect.run_physical_pick_place \
+      --rung c \
+      --sim \
+      --policy models/real_pick_place/sac_100k_v2_s0
+
+    Notes:
+    - --rung selects a (hover), b (pick-lift), or c (full pick-and-place).
+    - Omit --policy to run the classical baseline.
+
+B. Reach Policy (Viewer, Metrics, & Sim Dry-Run)
+    # Watch a trained reach policy in the MuJoCo viewer
+    LIBGL_ALWAYS_SOFTWARE=1 __GLX_VENDOR_LIBRARY_NAME=mesa \
+      python3 scripts/run_policy.py \
+      --model-dir checkpoints/reach_1m_residual_ik_sim2real_smooth \
+      --seed 0 \
+      --episodes 5
+
+    # Quantitative evaluation (headless; add --render to view)
+    python3 scripts/train_reach.py \
+      --eval \
+      --model-dir checkpoints/reach_1m_residual_ik_sim2real_smooth \
+      --num-episodes 20
+
+    # Dry-run the hardware reach runner on the calibrated MuJoCo bus
+    python3 scripts/sim2real/collect/run_policy_real.py \
+      --policy trained \
+      --model-dir checkpoints/reach_1m_residual_ik_sim2real_smooth \
+      --seed 0 \
+      --calibration data/calibration/actuator_calibration.json \
+      --sim --allow-dirty
+
+C. Pick-and-Place Mass Study Policy (Viewer or Headless)
+    # Watch trained policy in MuJoCo viewer (add --headless to skip viewer)
+    LIBGL_ALWAYS_SOFTWARE=1 __GLX_VENDOR_LIBRARY_NAME=mesa \
+      python3 pick_place/scripts/pick_place_fixed.py watch \
+      --mass-kg 1.0 --episodes 5
+
+
+3. RUN THE PHYSICAL ROBOT
+-------------------------
+
+SAFETY:
+    - Keep the physical power switch (e-stop) within reach whenever torque is on.
+    - Always run the matching --sim dry-run first.
+
+Prerequisites (already present in repo; rerun if hardware or setup changes):
+    - Camera/workspace setup:  configs/vision/physical_setup.json
+    - Actuator calibration:    data/calibration/actuator_calibration.json
+    - Gripper calibration:     data/calibration/gripper_calibration.json
+      (regenerate with: python3 -m scripts.sim2real.collect.calibrate_gripper)
+
+A. Vision-Guided Physical Pick-and-Place (Rungs A -> B -> C)
+    Start with Rung A (hover check), then Rung B (pick & lift), then Rung C
+    (full pick-and-place):
+
+    # Classical baseline (no RL residual):
+    python3 -m scripts.sim2real.collect.run_physical_pick_place --rung a --live
+
+    # With trained SAC residual policy:
+    python3 -m scripts.sim2real.collect.run_physical_pick_place \
+      --rung c \
+      --live \
+      --policy models/real_pick_place/sac_100k_v2_s0 \
+      --policy-tag best
+
+    Notes:
+    - Prompts you to type YES before energizing /dev/so101_follower.
+    - Useful flags: --cube-detector hybrid|apriltag|cv (default: hybrid),
+      --max-retries 0, --tag my_label.
+    - Trial logs and park-camera snapshots are saved under data/pick_place_trials/.
+
+B. Physical Reach Policy Trials
+    python3 scripts/sim2real/collect/run_policy_real.py \
+      --policy trained \
+      --model-dir checkpoints/reach_1m_residual_ik_sim2real_smooth \
+      --seed 0 \
+      --calibration data/calibration/actuator_calibration.json \
+      --targets data/targets/reach_fixed.json \
+      --repeats 1
+
+    Notes:
+    - Swap --policy trained for ik_hold, gravity_comp, or integral for baselines.
+    - Add --allow-dirty if your git working tree has uncommitted changes.
+    - Press `q` in the terminal between steps for a software abort (holds, then
+      ramps safely to rest).
+    - Logs are written to experiments/<date>_real_reach/.
+
+C. Manual Keyboard Jogging (for setup / positioning)
+    python3 scripts/sim2real/collect/jog.py --port /dev/so101_follower

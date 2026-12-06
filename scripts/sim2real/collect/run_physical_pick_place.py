@@ -18,6 +18,7 @@ import sys
 import numpy as np
 
 from rbe_501_so101.config import (
+    CubeDetectorMode,
     DEFAULT_GRIPPER_CALIBRATION_FILE,
     DEFAULT_PHYSICAL_SETUP_FILE,
     PhysicalEnvironmentConfig,
@@ -45,8 +46,10 @@ from rbe_501_so101.hardware.pick_place_runner import (
     TrialArtifactRepository,
 )
 from rbe_501_so101.hardware.session import build_real_backend, open_bus
+from rbe_501_so101.perception.cube_localizer import build_cube_localizer
 from rbe_501_so101.perception.geometry import Pose
 from rbe_501_so101.perception.localization import SceneEstimate
+from rbe_501_so101.perception.physical_setup import PhysicalSetup
 from rbe_501_so101.perception.stationary_capture import (
     StationaryCaptureConfig,
     StationarySceneCapturer,
@@ -147,11 +150,24 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--gripper-cal", type=Path, default=Path(DEFAULT_GRIPPER_CALIBRATION_FILE))
     parser.add_argument("--policy", type=Path, default=None, help="Optional trained residual RL run directory (omit for classical baseline)")
     parser.add_argument("--policy-tag", default="best", help="Checkpoint tag inside --policy directory (default: best)")
+    parser.add_argument(
+        "--cube-detector",
+        choices=tuple(m.value for m in CubeDetectorMode),
+        default=CubeDetectorMode.HYBRID.value,
+        help="Cube localization strategy for stationary captures (default: hybrid)",
+    )
     parser.add_argument("--max-retries", type=int, default=0, help="0 for paper benchmarks; 1-2 for recovery demos")
     parser.add_argument("--tag", default="", help="Optional suffix tag for the saved trial directory")
     parser.add_argument("--out-dir", type=Path, default=PhysicalPickPlaceConfig().trials_dir)
     parser.add_argument("--no-save", action="store_true", help="Skip writing trial JSON artifact")
     return parser
+
+
+def _photo_provenance(snapshot) -> dict[str, object] | None:
+    """Summarize cube detector source and confidence for console/JSON output."""
+    if snapshot is None:
+        return None
+    return {"source": snapshot.cube_source, "confidence": round(snapshot.cube_confidence, 4)}
 
 
 def _print_trial_outcome(result, saved: str | None) -> None:
@@ -162,6 +178,9 @@ def _print_trial_outcome(result, saved: str | None) -> None:
     else:
         last_phase = result.transitions[-1].from_phase if result.transitions else "init"
         print(f"\n[ABORT] {result.rung} stopped in phase '{last_phase}': {result.failure_reason}", flush=True)
+    for label, snap in (("Photo 1", result.photo1), ("Photo 2", result.photo2)):
+        if snap is not None:
+            print(f"  [{label}] cube_source={snap.cube_source} (conf={snap.cube_confidence:.3f})", flush=True)
     for anomaly in result.anomalies[:10]:
         print(
             f"  [anomaly:{anomaly.severity}] step={anomaly.step} phase={anomaly.phase} "
@@ -173,9 +192,29 @@ def _print_trial_outcome(result, saved: str | None) -> None:
     print(json.dumps({
         "rung": str(result.rung), "success": result.success, "failure_reason": result.failure_reason,
         "retries_used": result.retries_used, "final_xy_error_mm": result.final_xy_error_mm,
+        "photo1": _photo_provenance(result.photo1), "photo2": _photo_provenance(result.photo2),
         "policy": result.policy_info,
         "anomalies": len(result.anomalies), "steps": len(result.steps), "artifact": saved,
     }, indent=2))
+
+
+def _build_live_estimate_source(
+    setup_path: Path,
+    env_cfg: PhysicalEnvironmentConfig,
+    pp_cfg: PhysicalPickPlaceConfig,
+    snapshot_path: Path,
+) -> UsbEstimateSource:
+    """Build a `UsbEstimateSource` wired with the configured `CubeLocalizer` strategy."""
+    setup = PhysicalSetup.load(setup_path, "joint")
+    cube_localizer = build_cube_localizer(pp_cfg.cube_detector_mode, setup.plane, pp_cfg.cube_cv, env_cfg)
+    return UsbEstimateSource(
+        setup_path,
+        env_cfg,
+        snapshot_path=snapshot_path,
+        cube_localizer=cube_localizer,
+        cube_detector_mode=pp_cfg.cube_detector_mode,
+        cube_cv_cfg=pp_cfg.cube_cv,
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -184,7 +223,7 @@ def main(argv: list[str] | None = None) -> int:
     rung = RUNG_CHOICES[args.rung]
     live = bool(args.live)
     env_cfg = PhysicalEnvironmentRepository(args.setup).load() if resolve_project_path(args.setup).exists() else PhysicalEnvironmentConfig()
-    pp_cfg = PhysicalPickPlaceConfig(trials_dir=args.out_dir)
+    pp_cfg = PhysicalPickPlaceConfig(trials_dir=args.out_dir, cube_detector_mode=CubeDetectorMode(args.cube_detector))
     gripper_cal = _load_gripper_cal(args.gripper_cal, live=live)
     residual_policy, rl_cfg, policy_info, policy_label = _load_residual_policy(args.policy, args.policy_tag)
 
@@ -194,7 +233,7 @@ def main(argv: list[str] | None = None) -> int:
         hw_cfg = env_cfg.hardware_config(manipulation=True)
         bus = LeRobotJointBus.connect(hw_cfg, stagger_status_reads=True)
         clock = SystemClock()
-        source = UsbEstimateSource(resolve_project_path(args.setup), env_cfg, snapshot_path=snapshot_path)
+        source = _build_live_estimate_source(resolve_project_path(args.setup), env_cfg, pp_cfg, snapshot_path)
     else:
         hw_cfg = env_cfg.hardware_config(manipulation=True)
         bus, clock = open_bus(sim=True, hw=hw_cfg, sim_cfg=env_cfg.sim_config())
