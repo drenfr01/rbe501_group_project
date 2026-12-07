@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 import mujoco
 import numpy as np
 
-from rbe_501_so101.config import SagCheckConfig, SagFitConfig, SimConfig
+from rbe_501_so101.config import HardwareConfig, SagCheckConfig, SagFitConfig, SimConfig
 from rbe_501_so101.envs.calibration import ActuatorCalibration, JointActuatorCalibration
 from rbe_501_so101.hardware.joint_mapping import JointMap
 from rbe_501_so101.hardware.sag import (
@@ -106,7 +106,9 @@ def _joint_summaries(
     )
 
 
-def calibration_from_analysis(analysis: SagAnalysis, source: str) -> ActuatorCalibration:
+def calibration_from_analysis(
+    analysis: SagAnalysis, source: str, position_p_gain: int | None = None
+) -> ActuatorCalibration:
     """Measured stiffness (or the assumed mean where unmeasured) and the friction model per joint.
 
     A stiction fit replaces MuJoCo `frictionloss` (which creeps, D-03). Without
@@ -115,7 +117,8 @@ def calibration_from_analysis(analysis: SagAnalysis, source: str) -> ActuatorCal
     fitted = [j.fit.kp_nm_per_rad for j in analysis.joints if _has_kp(j)]
     assumed = float(np.mean(fitted)) if fitted and analysis.assume_unidentified_kp else None
     entries = (_calibration_entry(j, assumed, analysis.min_hysteresis_deg) for j in analysis.joints)
-    return ActuatorCalibration(tuple(e for e in entries if e is not None), source=source)
+    p_gain = HardwareConfig().position_p_gain if position_p_gain is None else position_p_gain
+    return ActuatorCalibration(tuple(e for e in entries if e is not None), source=source, position_p_gain=p_gain)
 
 
 def _has_kp(joint: JointSagSummary) -> bool:

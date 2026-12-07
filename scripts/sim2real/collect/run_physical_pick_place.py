@@ -26,7 +26,7 @@ from rbe_501_so101.config import (
     RealPickPlaceRLConfig,
     resolve_project_path,
 )
-from rbe_501_so101.app.wiring import build_physical_planner
+from rbe_501_so101.app.wiring import build_physical_planner, load_calibration_bundle
 from rbe_501_so101.envs.real_pick_place_obs import ResidualPolicy
 from rbe_501_so101.rl.real_pick_place_train import RealPickPlacePolicyRepository
 from rbe_501_so101.hardware.bus import LeRobotJointBus
@@ -222,7 +222,17 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     rung = RUNG_CHOICES[args.rung]
     live = bool(args.live)
-    env_cfg = PhysicalEnvironmentRepository(args.setup).load() if resolve_project_path(args.setup).exists() else PhysicalEnvironmentConfig()
+    setup_resolved = resolve_project_path(args.setup)
+    if setup_resolved.exists():
+        load_calibration_bundle(
+            setup_path=setup_resolved,
+            gripper_path=args.gripper_cal,
+            require_live_vision=live,
+            require_gripper=live,
+        )
+        env_cfg = PhysicalEnvironmentRepository(setup_resolved).load()
+    else:
+        env_cfg = PhysicalEnvironmentConfig()
     pp_cfg = PhysicalPickPlaceConfig(trials_dir=args.out_dir, cube_detector_mode=CubeDetectorMode(args.cube_detector))
     gripper_cal = _load_gripper_cal(args.gripper_cal, live=live)
     residual_policy, rl_cfg, policy_info, policy_label = _load_residual_policy(args.policy, args.policy_tag)

@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
+from rbe_501_so101.calibration.bundle import CalibrationBundlePaths, CalibrationBundleRepository
 from rbe_501_so101.config import (
     DEFAULT_CALIBRATION_FILE,
+    DEFAULT_CAMERA_CALIBRATION_FILE,
+    DEFAULT_GRIPPER_CALIBRATION_FILE,
+    DEFAULT_JOINT_MAPPING_FILE,
+    DEFAULT_PHYSICAL_SETUP_FILE,
     PhysicalEnvironmentConfig,
     PhysicalPickPlaceConfig,
+    resolve_project_path,
 )
+from rbe_501_so101.core.calibration_models import RobotCalibrationBundle
 from rbe_501_so101.core.protocols import AbortToken, TimeScaler
 from rbe_501_so101.core.types import JointLimits
 from rbe_501_so101.kinematics.model_indices import ModelIndices, load_sim_model
@@ -19,6 +28,30 @@ from rbe_501_so101.safety.abort import (
     SignalAbortToken,
 )
 from rbe_501_so101.safety.monitor import SafetyMonitor
+
+
+def load_calibration_bundle(
+    *,
+    setup_path: Path | str = DEFAULT_PHYSICAL_SETUP_FILE,
+    joint_mapping_path: Path | str = DEFAULT_JOINT_MAPPING_FILE,
+    actuator_path: Path | str = DEFAULT_CALIBRATION_FILE,
+    gripper_path: Path | str | None = DEFAULT_GRIPPER_CALIBRATION_FILE,
+    camera_path: Path | str | None = DEFAULT_CAMERA_CALIBRATION_FILE,
+    require_live_vision: bool = False,
+    require_gripper: bool = False,
+) -> RobotCalibrationBundle:
+    """Load, hash, and cross-validate the full `RobotCalibrationBundle` before startup."""
+    paths = CalibrationBundlePaths(
+        setup=resolve_project_path(setup_path),
+        joint_mapping=resolve_project_path(joint_mapping_path),
+        actuator=resolve_project_path(actuator_path),
+        gripper=None if gripper_path is None else resolve_project_path(gripper_path),
+        camera=None if camera_path is None else resolve_project_path(camera_path),
+    )
+    return CalibrationBundleRepository(paths).load(
+        require_live_vision=require_live_vision,
+        require_gripper=require_gripper,
+    )
 
 
 def build_physical_planner(

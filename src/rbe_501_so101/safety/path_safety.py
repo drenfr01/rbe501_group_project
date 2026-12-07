@@ -6,9 +6,9 @@ import math
 
 import numpy as np
 
-from rbe_501_so101.config import PathCheckConfig
 from rbe_501_so101.core.protocols import SafetyChecker
 from rbe_501_so101.core.types import SafetyAbort
+from rbe_501_so101.safety.config import PathCheckConfig
 
 MM_PER_M = 1000.0
 

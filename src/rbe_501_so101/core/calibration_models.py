@@ -1,17 +1,21 @@
-"""Pure-Python + NumPy frozen calibration data models and cross-file validation (Layer 0)."""
+"""Pure-Python + NumPy frozen calibration data models, single setup parser, and validation (Layer 0)."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
+from rbe_501_so101.core.config import MEASURED_SETUP_STATUS, SIM_ROBOT_MOUNT_POS_M
 from rbe_501_so101.core.geometry import Pose
 
 CALIBRATION_SCHEMA_VERSION = 1
 CUBE_WIDTH_TOLERANCE_MM = 0.5
+REQUIRED_TAG_DICTIONARY = "DICT_APRILTAG_36h11"
 
 
 @dataclass(frozen=True)
@@ -29,7 +33,7 @@ class JointMappingCalibration:
     schema: int
     robot_id: str
     position_p_gain: int
-    real_half_range_deg: float
+    real_half_range_deg: tuple[float, ...]
     rest_deg: tuple[float, ...]
     joint_map: Mapping[str, tuple[float, float]]
 
@@ -38,8 +42,8 @@ class JointMappingCalibration:
             raise ValueError(f"Unsupported joint_mapping schema {self.schema}; expected {CALIBRATION_SCHEMA_VERSION}")
         if self.position_p_gain <= 0:
             raise ValueError(f"position_p_gain must be positive, got {self.position_p_gain}")
-        if self.real_half_range_deg <= 0.0:
-            raise ValueError(f"real_half_range_deg must be positive, got {self.real_half_range_deg}")
+        if not self.real_half_range_deg or any(v <= 0.0 for v in self.real_half_range_deg):
+            raise ValueError(f"real_half_range_deg values must be positive, got {self.real_half_range_deg}")
 
 
 @dataclass(frozen=True)
@@ -135,7 +139,7 @@ class PhysicalSetupConfig:
     table_z_base_m: float
     cube_dimensions_m: tuple[float, float, float]
     base_from_anchor_a: Pose
-    base_from_anchor_b: Pose
+    base_from_anchor_b: Pose | None
     destination_tag_from_cube_center: Pose
     tag_dictionary: str
     black_square_sizes_m: Mapping[int, float]
@@ -148,8 +152,152 @@ class PhysicalSetupConfig:
 
     @property
     def cube_side_m(self) -> float:
-        """Nominal cube side length in meters."""
-        return float(self.cube_dimensions_m[0])
+        """Nominal cube side length in meters (uses height Z dimension)."""
+        return float(self.cube_dimensions_m[2])
+
+
+def load_physical_setup_file(path: Path) -> PhysicalSetupConfig:
+    """Load and validate `physical_setup.json` through the single verified parser."""
+    record = json.loads(path.read_text(encoding="utf-8"))
+    return parse_physical_setup_record(record, base_dir=path.parent)
+
+
+def parse_physical_setup_record(
+    record: Mapping[str, Any], *, base_dir: Path | None = None
+) -> PhysicalSetupConfig:
+    """Validate and parse a measured `physical_setup.json` mapping into `PhysicalSetupConfig`."""
+    _validate_setup_flags(record)
+    resolution = _parse_resolution(record)
+    fps = _parse_positive_int(record, "fps")
+    cal_path = _parse_calibration_path(record, base_dir)
+    table_z = _parse_finite_float(record, "table_z_base_m")
+    dims = _parse_cube_dimensions(record)
+    anchor_a = _parse_required_pose(record, "base_from_anchor_a_4x4")
+    anchor_b = (
+        _parse_required_pose(record, "base_from_anchor_b_4x4")
+        if record.get("base_from_anchor_b_4x4") is not None
+        else None
+    )
+    dest_offset = _parse_destination_offset(record)
+    sizes = _parse_black_square_sizes(record, has_anchor_b=anchor_b is not None)
+    residual = _parse_positive_float(record.get("planar_shape_residual_m", 0.003), "planar_shape_residual_m")
+    return PhysicalSetupConfig(
+        status=str(record["status"]),
+        measurements_verified=True,
+        camera_model=str(record.get("camera_model", "")),
+        resolution_width_height=resolution,
+        fps=fps,
+        calibration_file=cal_path,
+        robot_mount_pos_m=SIM_ROBOT_MOUNT_POS_M,
+        table_z_base_m=table_z,
+        cube_dimensions_m=dims,
+        base_from_anchor_a=anchor_a,
+        base_from_anchor_b=anchor_b,
+        destination_tag_from_cube_center=dest_offset,
+        tag_dictionary=str(record["tag_dictionary"]),
+        black_square_sizes_m=sizes,
+        planar_shape_residual_m=residual,
+    )
+
+
+def _validate_setup_flags(record: Mapping[str, Any]) -> None:
+    """Reject unmeasured templates, unverified tags, or mismatched AprilTag dictionaries."""
+    if record.get("status") != MEASURED_SETUP_STATUS:
+        raise ValueError(f"Physical setup must have status {MEASURED_SETUP_STATUS}; template is not calibration")
+    if record.get("measurements_verified") is not True:
+        raise ValueError("Physical setup must have measurements_verified=true")
+    if record.get("printed_tag_sheet_verified_against_opencv") is not True:
+        raise ValueError("Verify printed tag sheet against OpenCV before localization")
+    if record.get("tag_dictionary") != REQUIRED_TAG_DICTIONARY:
+        raise ValueError(f"Physical setup must use {REQUIRED_TAG_DICTIONARY}")
+
+
+def _parse_resolution(record: Mapping[str, Any]) -> tuple[int, int]:
+    """Validate `[width, height]` integer camera capture resolution."""
+    raw = record.get("resolution_width_height")
+    if not isinstance(raw, list) or len(raw) != 2:
+        raise ValueError("resolution_width_height must be a 2-element [width, height] list")
+    w, h = raw
+    if isinstance(w, bool) or isinstance(h, bool) or not isinstance(w, int) or not isinstance(h, int):
+        raise ValueError("resolution_width_height entries must be integers")
+    if w <= 0 or h <= 0:
+        raise ValueError("resolution_width_height entries must be positive")
+    return (w, h)
+
+
+def _parse_positive_int(record: Mapping[str, Any], key: str) -> int:
+    """Extract a required positive integer (accepting exact integral floats)."""
+    raw = record.get(key)
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not np.isfinite(raw) or raw <= 0:
+        raise ValueError(f"Positive {key} is required")
+    return int(raw)
+
+
+def _parse_finite_float(record: Mapping[str, Any], key: str) -> float:
+    """Extract a required finite float field."""
+    raw = record.get(key)
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not np.isfinite(raw):
+        raise ValueError(f"Measured finite {key} is required")
+    return float(raw)
+
+
+def _parse_positive_float(raw: Any, key: str) -> float:
+    """Validate a positive finite float value."""
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not np.isfinite(raw) or raw <= 0.0:
+        raise ValueError(f"Positive {key} is required")
+    return float(raw)
+
+
+def _parse_calibration_path(record: Mapping[str, Any], base_dir: Path | None) -> Path:
+    """Resolve `calibration_file` relative to the setup JSON parent directory."""
+    raw = record.get("calibration_file")
+    if not isinstance(raw, str) or not raw:
+        raise ValueError("Provide calibration_file relative to the physical setup JSON")
+    path = Path(raw)
+    return (base_dir / path).resolve() if base_dir is not None and not path.is_absolute() else path
+
+
+def _parse_cube_dimensions(record: Mapping[str, Any]) -> tuple[float, float, float]:
+    """Validate positive 3-element cube dimensions in meters."""
+    raw = record.get("cube_dimensions_m")
+    if not isinstance(raw, list) or len(raw) != 3:
+        raise ValueError("Measured 3-element cube_dimensions_m is required")
+    dims = np.asarray(raw, dtype=float)
+    if not np.all(np.isfinite(dims)) or np.any(dims <= 0.0):
+        raise ValueError("Measured positive cube XYZ dimensions in meters are required")
+    return (float(dims[0]), float(dims[1]), float(dims[2]))
+
+
+def _parse_required_pose(record: Mapping[str, Any], key: str) -> Pose:
+    """Parse a required 4x4 homogeneous transform matrix."""
+    raw = record.get(key)
+    if raw is None:
+        raise ValueError(f"Measured {key} is required")
+    return Pose(np.asarray(raw, dtype=float))
+
+
+def _parse_destination_offset(record: Mapping[str, Any]) -> Pose:
+    """Parse destination-tag-to-cube-center offset and require identity rotation."""
+    offset = _parse_required_pose(record, "destination_tag_from_cube_center_4x4")
+    if not np.allclose(offset.matrix[:3, :3], np.eye(3)):
+        raise ValueError("Current destination offset supports translation only; use identity rotation")
+    return offset
+
+
+def _parse_black_square_sizes(record: Mapping[str, Any], *, has_anchor_b: bool) -> dict[int, float]:
+    """Parse all measured tag black-square widths and require essential tag IDs."""
+    raw_sizes = record.get("black_square_sizes_m")
+    if not isinstance(raw_sizes, Mapping):
+        raise ValueError("black_square_sizes_m mapping is required")
+    required = {0, 1, 7} | ({6} if has_anchor_b else set())
+    sizes: dict[int, float] = {}
+    for key, val in raw_sizes.items():
+        tag_id = int(key)
+        sizes[tag_id] = _parse_positive_float(val, f"black_square_sizes_m[{tag_id}]")
+    missing = sorted(required - set(sizes))
+    if missing:
+        raise ValueError(f"Measured positive black-square size required for tags {missing}")
+    return sizes
 
 
 @dataclass(frozen=True)

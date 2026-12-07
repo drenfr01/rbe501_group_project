@@ -7,8 +7,9 @@ from typing import Self
 import mujoco
 import numpy as np
 
-from rbe_501_so101.config import IKConfig, SimConfig
+from rbe_501_so101.core.config import SimConfig
 from rbe_501_so101.core.types import JointLimits
+from rbe_501_so101.kinematics.config import IKConfig
 from rbe_501_so101.kinematics.model_indices import ModelIndices
 
 CARTESIAN_DIM = 3
