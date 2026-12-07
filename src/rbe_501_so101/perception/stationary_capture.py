@@ -17,6 +17,8 @@ from rbe_501_so101.config import (
     PhysicalEnvironmentConfig,
     PhysicalPickPlaceConfig,
 )
+from rbe_501_so101.core.geometry import FrameId, FramePose
+from rbe_501_so101.core.types import DetectedObject, SceneObservation, WorldModel
 from rbe_501_so101.perception.camera import CameraFrame
 from rbe_501_so101.perception.cube_localizer import CubeLocalizer, build_cube_localizer
 from rbe_501_so101.perception.detection import Detection, TagDetector
@@ -163,6 +165,28 @@ class StationarySceneCapturer:
         )
         return StationarySceneResult(merged, len(frames), cube_xy_spread, dest_xy_spread, cube_yaw_spread)
 
+    def capture_observation(self, prior: WorldModel | None = None) -> SceneObservation:
+        """Adapter exposing this single-cube capturer as a stateless `SceneObservation` producer."""
+        del prior
+        result = self.capture()
+        est = result.estimate
+        cube = DetectedObject(
+            object_id="cube_0",
+            pose=FramePose(FrameId.ROBOT_MOUNT, est.base_from_cube),
+            side_m=0.0254,
+            source=est.cube_source,
+            confidence=float(est.cube_confidence),
+            yaw_mod90=bool(est.cube_yaw_mod90),
+            stack_level=0,
+        )
+        return SceneObservation(
+            objects=(cube,),
+            zones={"destination": FramePose(FrameId.ROBOT_MOUNT, est.base_from_destination)},
+            base_from_camera=FramePose(FrameId.ROBOT_MOUNT, est.base_from_camera),
+            anchor_ids=est.anchor_ids,
+            timestamp_s=est.timestamp_s,
+        )
+
     def _capture_validated_frame(self) -> SceneEstimate:
         """Read one frame and require every configured anchor tag to be present."""
         estimate = self._source.capture_estimate()
@@ -199,6 +223,122 @@ def _aggregate_poses(poses: Sequence[Pose], *, mod90: bool = False) -> tuple[Pos
     xy_spread = float(np.max(np.linalg.norm(positions[:, :2] - med_pos[:2], axis=1)))
     yaw_spread = float(max(abs(diff_fn(y, mean_yaw)) for y in yaws))
     return Pose.euler_z(mean_yaw, med_pos), xy_spread, yaw_spread
+
+
+@runtime_checkable
+class ObservationSource(Protocol):
+    """Supplies single-frame multi-object `SceneObservation` snapshots."""
+
+    def capture_observation(self, prior: WorldModel | None = None) -> SceneObservation:
+        """Capture and localize workspace objects for one frame."""
+        ...
+
+
+@dataclass(frozen=True)
+class StationaryObservationResult:
+    """Aggregated multi-object `SceneObservation` with per-object spread diagnostics."""
+
+    observation: SceneObservation
+    num_frames: int
+    xy_spreads_m: dict[str, float]
+    yaw_spreads_rad: dict[str, float]
+
+
+class StationaryObservationCapturer:
+    """Multi-object `SceneObserver` aggregating `N` stationary frames with spread rejection."""
+
+    def __init__(
+        self,
+        source: ObservationSource,
+        cfg: StationaryCaptureConfig = StationaryCaptureConfig(),
+    ) -> None:
+        self._source = source
+        self._cfg = cfg
+
+    def capture(self, prior: WorldModel | None = None) -> SceneObservation:
+        """Capture, aggregate, and validate a stateless `SceneObservation`."""
+        return self.capture_with_diagnostics(prior=prior).observation
+
+    def capture_with_diagnostics(self, prior: WorldModel | None = None) -> StationaryObservationResult:
+        """Flush stale frames (if supported), capture `num_frames`, aggregate objects & zones."""
+        flush = getattr(self._source, "flush", None)
+        if callable(flush):
+            flush()
+        frames = [self._capture_validated(prior) for _ in range(self._cfg.num_frames)]
+        objects, xy_spreads, yaw_spreads = self._aggregate_objects(frames)
+        zones = self._aggregate_zones(frames)
+        last = frames[-1]
+        merged = SceneObservation(
+            objects=objects,
+            zones=zones,
+            base_from_camera=last.base_from_camera,
+            anchor_ids=last.anchor_ids,
+            timestamp_s=last.timestamp_s,
+        )
+        return StationaryObservationResult(merged, len(frames), xy_spreads, yaw_spreads)
+
+    def _capture_validated(self, prior: WorldModel | None) -> SceneObservation:
+        obs = self._source.capture_observation(prior=prior)
+        missing = [a for a in self._cfg.required_anchors if a not in obs.anchor_ids]
+        if missing:
+            raise LocalizationError(f"Missing required anchor(s): {missing}")
+        return obs
+
+    def _aggregate_objects(
+        self, frames: Sequence[SceneObservation]
+    ) -> tuple[tuple[DetectedObject, ...], dict[str, float], dict[str, float]]:
+        by_id: dict[str, list[DetectedObject]] = {}
+        for f in frames:
+            for obj in f.objects:
+                by_id.setdefault(obj.object_id, []).append(obj)
+        aggregated: list[DetectedObject] = []
+        xy_spreads: dict[str, float] = {}
+        yaw_spreads: dict[str, float] = {}
+        for obj_id, samples in by_id.items():
+            use_mod90 = any(s.yaw_mod90 for s in samples)
+            pose, xy_sp, yaw_sp = _aggregate_poses([s.pose.pose for s in samples], mod90=use_mod90)
+            self._validate_spread(obj_id, xy_sp, yaw_sp, use_mod90=use_mod90)
+            xy_spreads[obj_id] = xy_sp
+            yaw_spreads[obj_id] = yaw_sp
+            latest = samples[-1]
+            aggregated.append(
+                DetectedObject(
+                    object_id=obj_id,
+                    pose=FramePose(latest.pose.frame, pose),
+                    side_m=latest.side_m,
+                    source=latest.source,
+                    confidence=float(np.mean([s.confidence for s in samples])),
+                    yaw_mod90=use_mod90,
+                    stack_level=int(round(float(np.median([s.stack_level for s in samples])))),
+                )
+            )
+        return tuple(aggregated), xy_spreads, yaw_spreads
+
+    def _aggregate_zones(self, frames: Sequence[SceneObservation]) -> dict[str, FramePose]:
+        by_zone: dict[str, list[FramePose]] = {}
+        for f in frames:
+            for name, fp in f.zones.items():
+                by_zone.setdefault(name, []).append(fp)
+        out: dict[str, FramePose] = {}
+        for name, samples in by_zone.items():
+            pose, xy_sp, _ = _aggregate_poses([s.pose for s in samples], mod90=False)
+            if xy_sp > self._cfg.max_xy_spread_m:
+                raise LocalizationError(
+                    f"Zone '{name}' XY spread {xy_sp * 1000:.2f} mm exceeds {self._cfg.max_xy_spread_m * 1000:.2f} mm"
+                )
+            out[name] = FramePose(samples[-1].frame, pose)
+        return out
+
+    def _validate_spread(self, label: str, xy_sp: float, yaw_sp: float, *, use_mod90: bool) -> None:
+        if xy_sp > self._cfg.max_xy_spread_m:
+            raise LocalizationError(
+                f"Object '{label}' XY spread {xy_sp * 1000:.2f} mm exceeds {self._cfg.max_xy_spread_m * 1000:.2f} mm"
+            )
+        yaw_limit = self._cfg.max_cv_yaw_spread_rad if use_mod90 else self._cfg.max_yaw_spread_rad
+        if yaw_sp > yaw_limit:
+            raise LocalizationError(
+                f"Object '{label}' yaw spread {math.degrees(yaw_sp):.2f} deg exceeds {math.degrees(yaw_limit):.2f} deg"
+            )
 
 
 def _draw_cube_wireframe(

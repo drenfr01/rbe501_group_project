@@ -22,7 +22,8 @@ ALLOWED_LAYER_IMPORTS: dict[str, frozenset[str]] = {
     "perception": frozenset({"core", "config"}),
     "planning": frozenset({"core", "kinematics", "config"}),
     "control": frozenset({"core", "kinematics", "config"}),
-    "envs": frozenset({"core", "kinematics", "calibration", "safety", "planning", "control", "config"}),
+    "backends": frozenset({"core", "kinematics", "config"}),
+    "envs": frozenset({"core", "kinematics", "calibration", "safety", "planning", "control", "backends", "config"}),
     "hardware": frozenset({"core", "kinematics", "calibration", "safety", "planning", "perception", "control", "envs", "config", "stats"}),
     "rl": frozenset({"core", "kinematics", "envs", "config", "stats"}),
     "app": frozenset(
@@ -34,6 +35,7 @@ ALLOWED_LAYER_IMPORTS: dict[str, frozenset[str]] = {
             "perception",
             "planning",
             "control",
+            "backends",
             "envs",
             "hardware",
             "rl",

@@ -9,7 +9,7 @@ from typing import Any, Protocol, runtime_checkable
 
 import numpy as np
 
-from rbe_501_so101.core.geometry import Pose
+from rbe_501_so101.core.geometry import FramePose, Pose
 from rbe_501_so101.core.types import (
     CollisionScene,
     GraspState,
@@ -17,11 +17,15 @@ from rbe_501_so101.core.types import (
     MotorSettings,
     MotorStatus,
     ObjectState,
-    PlannedPickPlace,
+    PickPlan,
+    PlacePlan,
     PlannedSegment,
     RobotState,
+    RungMode,
     SceneObservation,
+    TaskTrialResult,
     TrackingCommand,
+    TransferPlan,
     WorldModel,
 )
 
@@ -167,6 +171,14 @@ class SimWorldBackend(RobotBackend, Protocol):
         """Return world-frame state of `object_id`."""
         ...
 
+    def object_pose(self, object_id: str) -> FramePose:
+        """Return world-frame SE(3) `FramePose` of `object_id`."""
+        ...
+
+    def object_poses(self) -> Mapping[str, FramePose]:
+        """Return world-frame `FramePose` for all tracked scene objects."""
+        ...
+
     def grasp_state(self, object_id: str = "cube_0") -> GraspState:
         """Return grasp state relative to `object_id`."""
         ...
@@ -282,8 +294,23 @@ class ResidualShield(Protocol):
 class AnomalyDetector(Protocol):
     """Runtime anomaly tracker for command/position/load/timing faults."""
 
+    @property
+    def records(self) -> Any:
+        """Recorded anomalies collected so far."""
+        ...
+
     def reset_continuity(self) -> None:
         """Reset step-to-step jump baseline after a park or ramp."""
+        ...
+
+    def record_step(
+        self,
+        q_cmd: np.ndarray,
+        q_pos: np.ndarray,
+        status: tuple[MotorStatus, ...],
+        loop_dt_s: float,
+    ) -> None:
+        """Inspect one control step for command/position/load/timing anomalies."""
         ...
 
 
@@ -312,20 +339,72 @@ class MotionPlanner(Protocol):
         """Add bounded static gravity feedforward (`torque / kp`) to arm joints."""
         ...
 
-    def plan_hover(self, cube_base: Pose, q_start: np.ndarray, open_rad: float) -> PlannedSegment:
-        """Plan and verify a safe hover pose above the localized cube."""
+    def solve_cartesian_q(
+        self,
+        xyz_world: np.ndarray,
+        jaw_axis_world: np.ndarray,
+        q_seed: np.ndarray,
+        gripper_rad: float,
+    ) -> np.ndarray:
+        """Solve one Cartesian top-down pinch target from `q_seed`."""
         ...
 
-    def plan_full(
+    def plan_hover_world(
         self,
-        cube_base: Pose,
-        dest_base: Pose,
+        target_world_m: np.ndarray,
+        yaw_rad: float,
+        q_start: np.ndarray,
+        open_rad: float,
+        *,
+        hover_clearance_m: float | None = None,
+    ) -> PlannedSegment:
+        """Plan and verify a safe hover segment above an arbitrary 3D world pose."""
+        ...
+
+    def plan_pick(
+        self,
+        cube_world_m: np.ndarray,
+        cube_yaw_rad: float,
         q_start: np.ndarray,
         *,
+        object_id: str = "cube_0",
         open_rad: float,
         grasp_rad: float,
-    ) -> PlannedPickPlace:
-        """Plan and verify the complete pick-and-place trajectory."""
+        placement_hint: np.ndarray | None = None,
+    ) -> PickPlan:
+        """Plan a standalone `hover -> descend -> lift` sequence."""
+        ...
+
+    def plan_place(
+        self,
+        start_world_m: np.ndarray,
+        start_axis: np.ndarray,
+        target_world_m: np.ndarray,
+        q_start: np.ndarray,
+        *,
+        grasp_rad: float,
+        open_rad: float,
+        carry_z_world_m: float | None = None,
+        target_yaw_rad: float | None = None,
+        support_id: str | None = None,
+    ) -> PlacePlan:
+        """Plan `carry -> lower -> retreat` to an arbitrary 3D target."""
+        ...
+
+    def plan_transfer(
+        self,
+        cube_pose_world: Pose,
+        target_pose_world: Pose,
+        q_start: np.ndarray,
+        *,
+        object_id: str = "cube_0",
+        open_rad: float,
+        grasp_rad: float,
+        carry_z_world_m: float | None = None,
+        target_yaw_rad: float | None = None,
+        support_id: str | None = None,
+    ) -> TransferPlan:
+        """Jointly evaluate all 4 `wrist_roll` branches across `pick + carry + place`."""
         ...
 
 
@@ -355,6 +434,10 @@ class EvalPolicy(Protocol):
 class SegmentTracker(Protocol):
     """Shared 30 Hz step controller computing safe arm deltas along a planned segment."""
 
+    def reset(self, qpos: np.ndarray | None = None, q_cmd: np.ndarray | None = None) -> None:
+        """Reset observation history before starting a new episode or attempt."""
+        ...
+
     def compute_step(
         self,
         *,
@@ -373,8 +456,34 @@ class SegmentTracker(Protocol):
 class GraspGuard(Protocol):
     """Hardware-observable grasp confirmation and in-carry slip detector."""
 
+    def reset(self) -> None:
+        """Reset confirmation and slip debounce counters."""
+        ...
+
+    def update_confirm(self, measured_pct: float, gripper_load: float) -> bool:
+        """Advance grasp confirmation debounce and return True once confirmed."""
+        ...
+
     def confirm_grasp(self, samples: Any) -> bool:
         """Return True if jaw telemetry confirms the object is firmly grasped."""
+        ...
+
+    def check_retained(self, measured_pct: float) -> bool:
+        """Return False if sustained jaw closure indicates object slip."""
+        ...
+
+
+@runtime_checkable
+class ManipulationTask(Protocol):
+    """High-level manipulation task orchestrating composable skills."""
+
+    @property
+    def name(self) -> str:
+        """Canonical task name (e.g., `pick_place` or `stacking`)."""
+        ...
+
+    def run(self, ctx: Any, *, rung: RungMode = RungMode.FULL, policy: ResidualPolicy | None = None) -> TaskTrialResult:
+        """Execute `rung` of this task against `ctx` and return a task-tagged trial result."""
         ...
 
 

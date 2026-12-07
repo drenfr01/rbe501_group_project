@@ -19,8 +19,18 @@ from rbe_501_so101.config import (
     resolve_project_path,
 )
 from rbe_501_so101.core.geometry import Pose
-from rbe_501_so101.core.protocols import SafetyChecker, TimeScaler
-from rbe_501_so101.core.types import JointLimits, PlannedPickPlace, PlannedSegment, PlanningError, SafetyAbort
+from rbe_501_so101.core.protocols import CollisionScenePort, SafetyChecker, TimeScaler
+from rbe_501_so101.core.types import (
+    CollisionScene,
+    JointLimits,
+    PickPlan,
+    PlacePlan,
+    PlannedPickPlace,
+    PlannedSegment,
+    PlanningError,
+    SafetyAbort,
+    TransferPlan,
+)
 from rbe_501_so101.kinematics.gravity import GravityTorqueModel, compensate
 from rbe_501_so101.kinematics.model_indices import ModelIndices, load_sim_model
 from rbe_501_so101.kinematics.oracle_jaw_ik import JawIKConfig, JawIKSolver, nearest_face_axis
@@ -136,20 +146,321 @@ class PhysicalTrajectoryPlanner:
         clearance = self._verify_clearance(q)
         return q, clearance
 
+    def solve_cartesian_q(
+        self,
+        xyz_world: np.ndarray,
+        jaw_axis_world: np.ndarray,
+        q_seed: np.ndarray,
+        gripper_rad: float,
+    ) -> np.ndarray:
+        """Solve one top-down Cartesian pinch target with jaw-axis alignment."""
+        q, _ = self.solve_guarded_waypoint(
+            np.asarray(xyz_world, dtype=float),
+            np.asarray(q_seed, dtype=float),
+            np.asarray(jaw_axis_world, dtype=float),
+            float(gripper_rad),
+        )
+        return q
+
     def plan_hover(self, cube_base: Pose, q_start: np.ndarray, open_rad: float) -> PlannedSegment:
         """Plan and verify a single safe `+hover_height_m` pose directly above the cube (Rung A)."""
         cube_world = base_to_world_rest(cube_base, self._env_cfg)
-        validate_workspace_point(cube_world, self._pan_axis_xy, self._cfg, label="pickup")
-        hover_xyz = cube_world + np.array([0.0, 0.0, self._cfg.hover_height_m])
+        return self.plan_hover_world(cube_world, cube_base.yaw, q_start, open_rad)
+
+    def plan_hover_world(
+        self,
+        target_world_m: np.ndarray,
+        yaw_rad: float,
+        q_start: np.ndarray,
+        open_rad: float,
+        *,
+        hover_clearance_m: float | None = None,
+    ) -> PlannedSegment:
+        """Plan and verify a safe hover pose above any 3D world point (tabletop or elevated stack)."""
+        target = np.asarray(target_world_m, dtype=float)
+        validate_workspace_point(target, self._pan_axis_xy, self._cfg, label="hover")
+        dz = self._cfg.hover_height_m if hover_clearance_m is None else float(hover_clearance_m)
+        hover_xyz = target + np.array([0.0, 0.0, dz], dtype=float)
         errors: list[str] = []
         for offset in SYMMETRIC_BRANCH_OFFSETS_RAD:
             try:
-                axis = _select_initial_axis(self._solver, hover_xyz, q_start, cube_base.yaw, offset)
+                axis = _select_initial_axis(self._solver, hover_xyz, q_start, yaw_rad, offset)
                 q_hover, clearance = self.solve_guarded_waypoint(hover_xyz, q_start, axis, open_rad)
                 return PlannedSegment("hover_cube", (q_hover,), (hover_xyz,), clearance)
             except PlanningError as exc:
                 errors.append(f"offset={math.degrees(offset):.0f}deg: {exc}")
         raise PlanningError("All hover branches failed: " + "; ".join(errors))
+
+    def plan_pick(
+        self,
+        cube_world_m: np.ndarray,
+        cube_yaw_rad: float,
+        q_start: np.ndarray,
+        *,
+        object_id: str = "cube_0",
+        open_rad: float,
+        grasp_rad: float,
+        lift_height_m: float | None = None,
+        branch_offset_rad: float | None = None,
+        placement_hint: np.ndarray | None = None,
+    ) -> PickPlan:
+        """Plan and verify hover -> descend -> lift for picking an object at an arbitrary 3D world pose."""
+        del placement_hint
+        cube_world = np.asarray(cube_world_m, dtype=float)
+        validate_workspace_point(cube_world, self._pan_axis_xy, self._cfg, label="pickup")
+        offsets = (branch_offset_rad,) if branch_offset_rad is not None else SYMMETRIC_BRANCH_OFFSETS_RAD
+        candidates: list[tuple[float, PickPlan]] = []
+        errors: list[str] = []
+        prev_scene = self._temporarily_exempt(object_id)
+        try:
+            for offset in offsets:
+                try:
+                    plan = self._build_pick_branch(
+                        cube_world, cube_yaw_rad, offset, q_start, object_id, open_rad, grasp_rad, lift_height_m
+                    )
+                    margin = self._wrist_roll_margin_segments((plan.hover, plan.descend, plan.lift))
+                    candidates.append((margin, plan))
+                except PlanningError as exc:
+                    errors.append(f"offset={math.degrees(offset):.0f}deg: {exc}")
+        finally:
+            self._restore_scene(prev_scene)
+        if not candidates:
+            raise PlanningError("All pick branches failed: " + "; ".join(errors))
+        return max(candidates, key=lambda pair: pair[0])[1]
+
+    def plan_place(
+        self,
+        start_world_m: np.ndarray,
+        start_axis: np.ndarray,
+        target_world_m: np.ndarray,
+        q_start: np.ndarray,
+        *,
+        grasp_rad: float,
+        open_rad: float,
+        carry_z_world_m: float | None = None,
+        retreat_clearance_m: float | None = None,
+        target_yaw_rad: float | None = None,
+        support_id: str | None = None,
+    ) -> PlacePlan:
+        """Plan and verify obstacle-aware carry -> lower -> retreat to an arbitrary 3D target pose."""
+        start = np.asarray(start_world_m, dtype=float)
+        target = np.asarray(target_world_m, dtype=float)
+        validate_workspace_point(target, self._pan_axis_xy, self._cfg, label="destination")
+        c = self._cfg
+        carry_z = (
+            float(carry_z_world_m)
+            if carry_z_world_m is not None
+            else max(float(start[2]), float(target[2]) + c.lift_height_m)
+        )
+        retreat_dz = c.retreat_height_m if retreat_clearance_m is None else float(retreat_clearance_m)
+        carry_end_xyz = np.array([target[0], target[1], carry_z], dtype=float)
+        guard_top_xyz = target + np.array([0.0, 0.0, c.guard_window_m], dtype=float)
+        floor_xyz = target + np.array([0.0, 0.0, c.lower_floor_margin_m], dtype=float)
+        retreat_xyz = target + np.array([0.0, 0.0, retreat_dz], dtype=float)
+
+        carry_seg, axis_dest = self._solve_carry_elevated(
+            start, carry_end_xyz, q_start, start_axis, grasp_rad, target_yaw_rad=target_yaw_rad
+        )
+        prev_scene = self._temporarily_exempt(support_id)
+        try:
+            lower_app = self._solve_linear(
+                "lower_approach", carry_end_xyz, guard_top_xyz, carry_seg.waypoints_q[-1], axis_dest, grasp_rad
+            )
+            lower_full = self._solve_linear(
+                "lower", carry_end_xyz, floor_xyz, carry_seg.waypoints_q[-1], axis_dest, grasp_rad
+            )
+            retreat_seg = self._solve_linear(
+                "retreat", target, retreat_xyz, lower_app.waypoints_q[-1], axis_dest, open_rad
+            )
+        finally:
+            self._restore_scene(prev_scene)
+        min_clr = min(s.min_clearance_m for s in (carry_seg, lower_app, lower_full, retreat_seg))
+        return PlacePlan(
+            target_world_m=target,
+            target_yaw_rad=target_yaw_rad,
+            carry_z_world_m=carry_z,
+            min_clearance_m=min_clr,
+            carry=carry_seg,
+            lower_approach=lower_app,
+            lower_full=lower_full,
+            retreat=retreat_seg,
+            jaw_axis_dest=axis_dest,
+        )
+
+    def plan_transfer(
+        self,
+        cube_pose_world: Pose,
+        target_pose_world: Pose,
+        q_start: np.ndarray,
+        *,
+        object_id: str = "cube_0",
+        open_rad: float,
+        grasp_rad: float,
+        carry_z_world_m: float | None = None,
+        target_yaw_rad: float | None = None,
+        support_id: str | None = None,
+    ) -> TransferPlan:
+        """Jointly evaluate all 4 symmetric `wrist_roll` branches across `pick + carry + place`."""
+        cube_world = cube_pose_world.position.copy()
+        target_world = target_pose_world.position.copy()
+        validate_workspace_point(cube_world, self._pan_axis_xy, self._cfg, label="pickup")
+        validate_workspace_point(target_world, self._pan_axis_xy, self._cfg, label="destination")
+        carry_z = (
+            float(carry_z_world_m)
+            if carry_z_world_m is not None
+            else max(float(cube_world[2]), float(target_world[2])) + self._cfg.lift_height_m
+        )
+        candidates: list[tuple[float, TransferPlan]] = []
+        errors: list[str] = []
+        prev_scene = self._temporarily_exempt(object_id)
+        try:
+            for offset in SYMMETRIC_BRANCH_OFFSETS_RAD:
+                try:
+                    pick_plan = self._build_pick_branch(
+                        cube_world, cube_pose_world.yaw, offset, q_start, object_id, open_rad, grasp_rad, None
+                    )
+                    place_plan = self.plan_place(
+                        pick_plan.lift.waypoints_xyz[-1],
+                        pick_plan.jaw_axis_world,
+                        target_world,
+                        pick_plan.lift.waypoints_q[-1],
+                        grasp_rad=grasp_rad,
+                        open_rad=open_rad,
+                        carry_z_world_m=carry_z,
+                        target_yaw_rad=target_yaw_rad,
+                        support_id=support_id,
+                    )
+                    segs = {
+                        "hover": pick_plan.hover,
+                        "descend": pick_plan.descend,
+                        "lift": pick_plan.lift,
+                        "carry": place_plan.carry,
+                        "lower_approach": place_plan.lower_approach,
+                        "lower_full": place_plan.lower_full,
+                        "retreat": place_plan.retreat,
+                    }
+                    min_clr = min(pick_plan.min_clearance_m, place_plan.min_clearance_m)
+                    margin = self._wrist_roll_margin_segments(tuple(segs.values()))
+                    transfer = TransferPlan(
+                        object_id=object_id,
+                        cube_world_m=cube_world,
+                        target_world_m=target_world,
+                        wrist_roll_branch_offset_rad=offset,
+                        min_clearance_m=min_clr,
+                        segments=segs,
+                        pick=pick_plan,
+                        place=place_plan,
+                    )
+                    candidates.append((margin, transfer))
+                except PlanningError as exc:
+                    errors.append(f"offset={math.degrees(offset):.0f}deg: {exc}")
+        finally:
+            self._restore_scene(prev_scene)
+        if not candidates:
+            raise PlanningError("All transfer wrist_roll branches failed: " + "; ".join(errors))
+        return max(candidates, key=lambda pair: pair[0])[1]
+
+    def _build_pick_branch(
+        self,
+        cube_world: np.ndarray,
+        cube_yaw: float,
+        branch_offset: float,
+        q_start: np.ndarray,
+        object_id: str,
+        open_rad: float,
+        grasp_rad: float,
+        lift_height_m: float | None,
+    ) -> PickPlan:
+        """Build hover -> descend -> lift for one `wrist_roll` branch (exempting target object during grasp)."""
+        c = self._cfg
+        lift_dz = c.lift_height_m if lift_height_m is None else float(lift_height_m)
+        hover_xyz = cube_world + np.array([0.0, 0.0, c.hover_height_m], dtype=float)
+        grasp_xyz = cube_world + np.array([0.0, 0.0, c.grasp_z_offset_m], dtype=float)
+        lift_xyz = grasp_xyz + np.array([0.0, 0.0, lift_dz], dtype=float)
+        prev_scene = self._temporarily_exempt(object_id)
+        try:
+            axis_pick = _select_initial_axis(self._solver, hover_xyz, q_start, cube_yaw, branch_offset)
+            q_hover, clr_h = self.solve_guarded_waypoint(hover_xyz, q_start, axis_pick, open_rad)
+            hover_seg = PlannedSegment("hover_cube", (q_hover,), (hover_xyz,), clr_h)
+            descend_seg = self._solve_linear("descend", hover_xyz, grasp_xyz, q_hover, axis_pick, open_rad)
+            lift_seg = self._solve_linear("lift", grasp_xyz, lift_xyz, descend_seg.waypoints_q[-1], axis_pick, grasp_rad)
+        finally:
+            self._restore_scene(prev_scene)
+        min_clr = min(hover_seg.min_clearance_m, descend_seg.min_clearance_m, lift_seg.min_clearance_m)
+        return PickPlan(
+            object_id=object_id,
+            cube_world_m=cube_world.copy(),
+            cube_yaw_rad=float(cube_yaw),
+            wrist_roll_branch_offset_rad=float(branch_offset),
+            min_clearance_m=min_clr,
+            hover=hover_seg,
+            descend=descend_seg,
+            lift=lift_seg,
+            jaw_axis_world=axis_pick.copy(),
+        )
+
+    def _solve_carry_elevated(
+        self,
+        start_xyz: np.ndarray,
+        end_xyz: np.ndarray,
+        q_seed: np.ndarray,
+        start_axis: np.ndarray,
+        gripper_rad: float,
+        *,
+        target_yaw_rad: float | None = None,
+    ) -> tuple[PlannedSegment, np.ndarray]:
+        """Optional vertical climb to `end_xyz[2]` followed by yaw-aligned cylindrical carry arc."""
+        climb_pts: list[np.ndarray] = []
+        arc_start = start_xyz.copy()
+        if end_xyz[2] > start_xyz[2] + 1e-4:
+            arc_start = np.array([start_xyz[0], start_xyz[1], end_xyz[2]], dtype=float)
+            climb_pts = list(linear_points(start_xyz, arc_start, self._cfg.cartesian_step_m))[:-1]
+        arc_pts = list(cylindrical_arc_points(arc_start, end_xyz, self._pan_axis_xy, self._cfg.carry_arc_step_m))
+        _, t0 = polar_around_pan(arc_start, self._pan_axis_xy)
+        _, t1 = polar_around_pan(end_xyz, self._pan_axis_xy)
+        base_yaw = float(math.atan2(start_axis[1], start_axis[0]))
+        end_natural_yaw = base_yaw + ((t1 - t0 + math.pi) % (2.0 * math.pi) - math.pi)
+        yaw_correction = 0.0
+        if target_yaw_rad is not None:
+            aligned_axis = nearest_face_axis(target_yaw_rad, end_natural_yaw)
+            desired_yaw = float(math.atan2(aligned_axis[1], aligned_axis[0]))
+            yaw_correction = float((desired_yaw - end_natural_yaw + math.pi) % (2.0 * math.pi) - math.pi)
+
+        axes: list[np.ndarray] = [np.asarray(start_axis, dtype=float)] * len(climb_pts)
+        n_arc = max(len(arc_pts) - 1, 1)
+        for i, pt in enumerate(arc_pts):
+            _, t = polar_around_pan(pt, self._pan_axis_xy)
+            alpha = i / n_arc
+            yaw = base_yaw + ((t - t0 + math.pi) % (2.0 * math.pi) - math.pi) + alpha * yaw_correction
+            axes.append(np.array([math.cos(yaw), math.sin(yaw), 0.0], dtype=float))
+        all_pts = tuple([*climb_pts, *arc_pts])
+        raw_qs = self._solve_sequence(all_pts, q_seed, axes, gripper_rad)
+        return self._time_scale_and_verify("carry", raw_qs), axes[-1]
+
+    def _temporarily_exempt(self, object_id: str | None) -> CollisionScene | None:
+        """Temporarily add `object_id` to `SafetyMonitor.collision_scene.exempt_ids`, returning prior scene."""
+        if object_id is None or not isinstance(self._safety, CollisionScenePort):
+            return None
+        prev = self._safety.collision_scene
+        self._safety.set_collision_scene(
+            CollisionScene(
+                static_obstacles=prev.static_obstacles,
+                held_object=prev.held_object,
+                exempt_ids=prev.exempt_ids | {object_id},
+            )
+        )
+        return prev
+
+    def _restore_scene(self, prev_scene: CollisionScene | None) -> None:
+        """Restore previously saved `CollisionScene` if changed."""
+        if prev_scene is not None and isinstance(self._safety, CollisionScenePort):
+            self._safety.set_collision_scene(prev_scene)
+
+    def _wrist_roll_margin_segments(self, segments: tuple[PlannedSegment, ...]) -> float:
+        """Minimum distance (rad) from `wrist_roll` joint limits across `segments`."""
+        low, high = (float(v) for v in self._solver.arm_range[WRIST_ROLL_INDEX])
+        all_qs = [q for seg in segments for q in seg.waypoints_q]
+        return min(min(float(q[WRIST_ROLL_INDEX]) - low, high - float(q[WRIST_ROLL_INDEX])) for q in all_qs)
 
     def plan_full(
         self,

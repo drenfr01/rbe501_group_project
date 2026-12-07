@@ -18,6 +18,8 @@ class SafetyConfig:
     max_load_fraction: float = 0.8
     max_consecutive_overruns: int = 3
     table_clearance_m: float = 0.02
+    obstacle_clearance_m: float = 0.002
+    pinch_clearance_m: float = 0.004
     status_check_every_steps: int = 10
     clearance_root_body: str = "upper_arm_link"
     use_geom_clearance: bool = False
