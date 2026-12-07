@@ -113,3 +113,44 @@ def test_inconsistent_anchors_cannot_be_averaged_into_success():
     frame = CameraFrame(np.zeros((10, 10, 3), np.uint8), 1., np.eye(3), np.zeros(5))
     with pytest.raises(LocalizationError, match="Inconsistent anchor"):
         anchor_camera(frame, measurements, cfg, "joint")
+
+
+def test_planar_localizer_delegates_to_injected_cube_localizer() -> None:
+    """`PlanarLocalizer` delegates cube localization to an injected `CubeLocalizer` and propagates provenance."""
+    from rbe_501_so101.perception.cube_localizer import CubeLocalizationContext, CubePoseEstimate
+
+    camera = Pose.of(np.diag([1.0, -1.0, -1.0]), [0.0, 0.0, 0.65])
+    cfg = LocalizationConfig(
+        base_from_anchor={0: Pose.euler_z(0.0, [-0.1, -0.1, 0.0])},
+        destination_offset_m=(0.0, 0.1, 0.0125),
+    )
+    frame = CameraFrame(np.zeros((1080, 1920, 3), np.uint8), 1.0, intrinsics(1920, 1080, 45), np.zeros(5))
+    target = Pose.euler_z(-0.1, [0.06, -0.12, 0.0])
+    # Notice Tag 1 is intentionally omitted from detections!
+    detections = []
+    for tag_id, pose, size in ((0, cfg.base_from_anchor[0], 0.05), (7, target, 0.05)):
+        measured = camera.inverse() @ pose
+        pixels = cv2.projectPoints(
+            square_corners(size), cv2.Rodrigues(measured.matrix[:3, :3])[0],
+            measured.position, frame.intrinsic, frame.distortion,
+        )[0].reshape(4, 2)
+        detections.append(Detection(tag_id, pixels, measured, 0.0, 1.0, 1.0))
+
+    cv_pose = Pose.euler_z(0.42, [0.05, -0.04, 0.0125])
+
+    class _FakeCvLocalizer:
+        name = "cv_cube_3d"
+
+        def localize(self, ctx: CubeLocalizationContext) -> CubePoseEstimate | None:
+            assert 1 not in ctx.detections
+            return CubePoseEstimate(cv_pose, source="cv_cube_3d", confidence=0.91, tag_ids=(), yaw_mod90=True)
+
+    est = PlanarLocalizer(cfg, PlaneConfig(table_z_base_m=0.0), cube_localizer=_FakeCvLocalizer()).estimate_frame(
+        frame, detections
+    )
+    np.testing.assert_allclose(est.base_from_cube.matrix, cv_pose.matrix, atol=1e-10)
+    assert est.cube_source == "cv_cube_3d"
+    assert est.cube_confidence == pytest.approx(0.91)
+    assert est.cube_yaw_mod90 is True
+    assert est.cube_tag_ids == ()
+

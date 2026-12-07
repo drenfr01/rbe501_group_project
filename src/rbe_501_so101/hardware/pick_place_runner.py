@@ -96,6 +96,8 @@ class VisionSnapshotSummary:
     num_frames: int
     cube_xy_spread_m: float
     dest_xy_spread_m: float
+    cube_source: str = "apriltag_planar"
+    cube_confidence: float = 1.0
 
     @classmethod
     def from_capture(cls, result: StationarySceneResult) -> VisionSnapshotSummary:
@@ -108,6 +110,8 @@ class VisionSnapshotSummary:
             num_frames=result.num_frames,
             cube_xy_spread_m=result.cube_xy_spread_m,
             dest_xy_spread_m=result.dest_xy_spread_m,
+            cube_source=est.cube_source,
+            cube_confidence=float(est.cube_confidence),
         )
 
 

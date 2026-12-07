@@ -164,3 +164,154 @@ def test_save_annotated_capture_writes_and_overwrites_jpeg(tmp_path) -> None:
     save_annotated_capture(np.zeros((120, 160, 3), dtype=np.uint8), [], expected_ids=(0, 1, 6, 7), path=out_path)
     img2 = cv2.imread(str(out_path))
     assert img2 is not None and not np.array_equal(img1, img2)
+
+
+def test_circular_mean_and_diff_mod90_wrap_across_90deg_boundary() -> None:
+    """Mod-90 yaw helpers average angles straddling 0 deg / 90 deg cleanly without discontinuity."""
+    from rbe_501_so101.perception.stationary_capture import angular_diff_mod90_rad, circular_mean_mod90_rad
+
+    angles = [math.radians(89.6), math.radians(0.4), math.radians(89.8), math.radians(0.2)]
+    mean = circular_mean_mod90_rad(angles)
+    assert abs(angular_diff_mod90_rad(mean, 0.0)) < math.radians(0.5)
+    for a in angles:
+        assert abs(angular_diff_mod90_rad(a, mean)) < math.radians(1.0)
+
+
+def test_stationary_capturer_aggregates_cv_mod90_and_keeps_destination_360() -> None:
+    """CV bursts wrapping across 0/90 deg pass mod-90 spread checks while destination yaw stays 360 deg."""
+    frames = [
+        SceneEstimate(
+            base_from_cube=Pose.euler_z(math.radians(yaw_deg), [0.2100, -0.0900, 0.01761]),
+            base_from_destination=Pose.euler_z(math.radians(179.5), [0.20, 0.08, 0.01761]),
+            base_from_camera=Pose.euler_z(0.0, [0.34, -0.41, 0.35]),
+            cube_tag_ids=(),
+            anchor_ids=(0, 6),
+            timestamp_s=1.0 + i * 0.1,
+            cube_source="cv_cube_3d",
+            cube_confidence=0.90 + i * 0.01,
+            cube_yaw_mod90=True,
+        )
+        for i, yaw_deg in enumerate([89.5, 0.3, 89.8, 0.1, 89.9])
+    ]
+    capturer = StationarySceneCapturer(_SequenceSource(frames), StationaryCaptureConfig(num_frames=5))
+    res = capturer.capture()
+
+    assert res.estimate.cube_source == "cv_cube_3d"
+    assert res.estimate.cube_confidence == pytest.approx(0.92, abs=1e-6)
+    assert res.estimate.cube_yaw_mod90 is True
+    assert res.estimate.cube_tag_ids == ()
+    assert res.cube_yaw_spread_rad < math.radians(1.0)
+    # Destination yaw stayed full 360 deg (~179.5 deg), NOT folded into [0, 90).
+    assert abs(res.estimate.base_from_destination.yaw - math.radians(179.5)) < math.radians(0.5)
+
+
+def test_stationary_capturer_selects_dominant_pure_source_on_mixed_burst() -> None:
+    """Mixed AprilTag + CV bursts pick one pure source instead of blending biased sensors."""
+    # Suppose AprilTag and CV differ by 3 mm (would abort 1.5 mm spread if blended).
+    at_frame = SceneEstimate(
+        Pose.euler_z(math.radians(135.0), [0.2100, -0.0900, 0.01761]),
+        Pose.euler_z(0.0, [0.20, 0.08, 0.01761]),
+        Pose.euler_z(0.0, [0.34, -0.41, 0.35]),
+        (1,), (0, 6), 1.0, cube_source="apriltag_planar", cube_confidence=1.0, cube_yaw_mod90=False,
+    )
+    cv_frame = SceneEstimate(
+        Pose.euler_z(math.radians(45.0), [0.2130, -0.0900, 0.01761]),
+        Pose.euler_z(0.0, [0.20, 0.08, 0.01761]),
+        Pose.euler_z(0.0, [0.34, -0.41, 0.35]),
+        (), (0, 6), 1.1, cube_source="cv_cube_3d", cube_confidence=0.91, cube_yaw_mod90=True,
+    )
+    # 3 AprilTag + 2 CV -> selects AprilTag (>= ceil(5/2) = 3), preserving full 360 deg yaw (135 deg).
+    res_at = StationarySceneCapturer(
+        _SequenceSource([at_frame, cv_frame, at_frame, cv_frame, at_frame]),
+        StationaryCaptureConfig(num_frames=5),
+    ).capture()
+    assert res_at.estimate.cube_source == "apriltag_planar"
+    assert res_at.estimate.cube_yaw_mod90 is False
+    assert res_at.estimate.base_from_cube.yaw == pytest.approx(math.radians(135.0), abs=1e-6)
+    assert res_at.cube_xy_spread_m == pytest.approx(0.0, abs=1e-9)
+
+    # 2 AprilTag + 3 CV -> selects CV (AprilTag < ceil(5/2)), preserving CV pose and mod-90 flag.
+    res_cv = StationarySceneCapturer(
+        _SequenceSource([cv_frame, at_frame, cv_frame, at_frame, cv_frame]),
+        StationaryCaptureConfig(num_frames=5),
+    ).capture()
+    assert res_cv.estimate.cube_source == "cv_cube_3d"
+    assert res_cv.estimate.cube_yaw_mod90 is True
+    assert res_cv.estimate.base_from_cube.position[0] == pytest.approx(0.2130, abs=1e-6)
+    assert res_cv.cube_xy_spread_m == pytest.approx(0.0, abs=1e-9)
+
+
+def test_usb_estimate_source_saves_snapshot_on_failure_and_skips_tag1_in_cv_only(tmp_path) -> None:
+    """`UsbEstimateSource` always writes snapshot via `try/finally` and omits Tag 1 in `cv_only` mode."""
+    from pathlib import Path
+    from rbe_501_so101.config import CubeDetectorMode
+    from rbe_501_so101.perception.camera import CameraFrame, intrinsics
+    from rbe_501_so101.perception.stationary_capture import UsbEstimateSource
+
+    snap_path = tmp_path / "latest_park_photo.jpg"
+    src = UsbEstimateSource(
+        Path("configs/vision/physical_setup.json"),
+        snapshot_path=snap_path,
+        cube_detector_mode=CubeDetectorMode.CV_ONLY,
+    )
+
+    class _FakeCam:
+        def capture(self) -> CameraFrame:
+            return CameraFrame(np.zeros((120, 160, 3), dtype=np.uint8), 1.0, intrinsics(160, 120, 45.0), np.zeros(5))
+
+    seen_sizes: list[dict[int, float]] = []
+
+    class _RecordingDetector:
+        def detect(self, frame: CameraFrame, sizes: dict[int, float]):
+            seen_sizes.append(dict(sizes))
+            return []
+
+    src._cam = _FakeCam()  # type: ignore[assignment]
+    src._detector = _RecordingDetector()  # type: ignore[assignment]
+
+    with pytest.raises(LocalizationError):
+        src.capture_estimate()
+
+    assert snap_path.exists(), "Snapshot must be written even when localization fails"
+    assert len(seen_sizes) == 1
+    assert 1 not in seen_sizes[0], "Tag 1 must be omitted from TagDetector.detect() in cv_only mode"
+    assert {0, 6, 7}.issubset(seen_sizes[0].keys())
+
+
+def test_stationary_capturer_uses_cv_yaw_spread_gate_only_for_mod90_sources() -> None:
+    """CV silhouette bursts use `max_cv_yaw_spread_rad` (5 deg), while AprilTag stays strictly 2 deg."""
+    def _burst(source: str, mod90: bool, yaws_deg: list[float]) -> list[SceneEstimate]:
+        return [
+            SceneEstimate(
+                base_from_cube=Pose.euler_z(math.radians(y), [0.21, -0.09, 0.01761]),
+                base_from_destination=Pose.euler_z(0.0, [0.20, 0.08, 0.01761]),
+                base_from_camera=Pose.euler_z(0.0, [0.34, -0.41, 0.35]),
+                cube_tag_ids=() if mod90 else (1,),
+                anchor_ids=(0, 6),
+                timestamp_s=1.0 + i * 0.1,
+                cube_source=source,
+                cube_confidence=0.90 if mod90 else 1.0,
+                cube_yaw_mod90=mod90,
+            )
+            for i, y in enumerate(yaws_deg)
+        ]
+
+    cfg = StationaryCaptureConfig(
+        num_frames=5,
+        max_yaw_spread_rad=math.radians(2.0),
+        max_cv_yaw_spread_rad=math.radians(5.0),
+    )
+    # 3.2 deg max spread: passes for CV silhouette, fails for AprilTag.
+    yaws_3p2 = [50.0, 50.0, 50.0, 50.0, 54.0]
+    res_cv = StationarySceneCapturer(_SequenceSource(_burst("cv_cube_3d", True, yaws_3p2)), cfg).capture()
+    assert res_cv.cube_yaw_spread_rad == pytest.approx(math.radians(3.2), abs=1e-3)
+
+    with pytest.raises(LocalizationError, match="yaw spread"):
+        StationarySceneCapturer(_SequenceSource(_burst("apriltag_planar", False, yaws_3p2)), cfg).capture()
+
+    # 6.4 deg spread: still rejected even for CV silhouette.
+    yaws_6p4 = [50.0, 50.0, 50.0, 50.0, 58.0]
+    with pytest.raises(LocalizationError, match="yaw spread"):
+        StationarySceneCapturer(_SequenceSource(_burst("cv_cube_3d", True, yaws_6p4)), cfg).capture()
+
+

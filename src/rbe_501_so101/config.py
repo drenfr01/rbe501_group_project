@@ -1,6 +1,7 @@
 """Central configuration: every tunable constant for simulation, tasks, and training."""
 
 from dataclasses import asdict, dataclass, field, replace
+from enum import StrEnum
 from math import pi, radians
 from pathlib import Path
 from typing import Any, Literal, Self
@@ -683,6 +684,126 @@ class AnomalyThresholdsConfig:
             raise ValueError("phase_timeout_warn_fraction must be in (0, 1]")
 
 
+class CubeDetectorMode(StrEnum):
+    """Selectable cube localization strategy for stationary desk captures."""
+
+    HYBRID = "hybrid"
+    CV_ONLY = "cv_only"
+    APRILTAG_ONLY = "apriltag_only"
+
+
+def _validate_hsv_bounds(lower: tuple[int, int, int], upper: tuple[int, int, int]) -> None:
+    """Validate OpenCV HSV thresholds (`H in [0, 179]`, `S/V in [0, 255]`, `lower <= upper`)."""
+    maxima = (179, 255, 255)
+    if len(lower) != 3 or len(upper) != 3:
+        raise ValueError("HSV bounds must be 3-tuples (H, S, V)")
+    for lo, hi, cap in zip(lower, upper, maxima, strict=True):
+        if lo < 0 or hi > cap or lo > hi:
+            raise ValueError(f"Invalid HSV range ({lo}, {hi}) for max {cap}")
+
+
+def _validate_positive_floats(values: tuple[float, ...], label: str) -> None:
+    """Ensure every value in `values` is finite and strictly positive."""
+    if any(not np.isfinite(v) or v <= 0.0 for v in values):
+        raise ValueError(f"{label} must be finite and strictly positive")
+
+
+@dataclass(frozen=True)
+class CubeCvConfig:
+    """Tunable thresholds and 3-stage search grid for 3D visible-face blue-cube localization."""
+
+    hsv_lower: tuple[int, int, int] = (90, 55, 45)
+    hsv_upper: tuple[int, int, int] = (135, 255, 255)
+    white_balance_ref_lab_b: float | None = 138.0
+    white_balance_max_shift: float = 40.0
+    workspace_r_min_m: float = 0.10
+    workspace_r_max_m: float = 0.32
+    workspace_az_limit_deg: float = 65.0
+    workspace_margin_m: float = 0.02
+    workspace_arc_samples: int = 32
+    min_blob_area_px: int = 800
+    max_blob_area_px: int = 25000
+    morph_open_px: int = 3
+    morph_close_px: int = 7
+    include_top_face: bool = False
+    min_iou: float = 0.70
+    roi_pad_px: int = 80
+    initial_ray_height_fraction: float = 0.45
+    initial_ray_offset_fraction: float = 0.35
+    coarse_xy_radius_m: float = 0.016
+    coarse_xy_step_m: float = 0.004
+    coarse_yaw_step_deg: float = 5.0
+    fine_xy_radius_m: float = 0.004
+    fine_xy_step_m: float = 0.001
+    fine_yaw_radius_deg: float = 8.0
+    fine_yaw_step_deg: float = 1.0
+    polish_xy_radius_m: float = 0.001
+    polish_xy_step_m: float = 0.0005
+    polish_yaw_radius_deg: float = 4.0
+    polish_yaw_step_deg: float = 0.5
+    polish_blur_ksize: int = 5
+    polish_blur_sigma: float = 1.0
+    polish_soft_band: float = 0.003
+    polish_soft_temp: float = 0.001
+
+    def __post_init__(self) -> None:
+        """Reject invalid HSV bounds, white-balance, workspace geometry, morphology, IoU, or search steps."""
+        _validate_hsv_bounds(self.hsv_lower, self.hsv_upper)
+        self._validate_white_balance()
+        self._validate_workspace()
+        self._validate_blob_and_fit()
+
+    def _validate_white_balance(self) -> None:
+        """Validate workspace CIE Lab `b*` chromaticity normalization settings."""
+        if self.white_balance_max_shift < 0.0 or not np.isfinite(self.white_balance_max_shift):
+            raise ValueError("white_balance_max_shift must be finite and >= 0")
+        if self.white_balance_ref_lab_b is not None and not 0.0 <= self.white_balance_ref_lab_b <= 255.0:
+            raise ValueError("white_balance_ref_lab_b must be in [0, 255]")
+
+    def _validate_workspace(self) -> None:
+        """Validate polar workspace bounds around `shoulder_pan`."""
+        if not 0.0 < self.workspace_r_min_m < self.workspace_r_max_m:
+            raise ValueError("Require 0 < workspace_r_min_m < workspace_r_max_m")
+        if not 0.0 < self.workspace_az_limit_deg <= 180.0:
+            raise ValueError("workspace_az_limit_deg must be in (0, 180]")
+        if self.workspace_margin_m < 0.0 or self.workspace_r_min_m - self.workspace_margin_m < 0.0:
+            raise ValueError("workspace_margin_m must be >= 0 and <= workspace_r_min_m")
+        if self.workspace_arc_samples < 4:
+            raise ValueError("workspace_arc_samples must be >= 4")
+
+    def _validate_blob_and_fit(self) -> None:
+        """Validate segmentation area/kernel bounds, IoU threshold, and 3-stage search grids."""
+        if self.min_blob_area_px < 1 or self.min_blob_area_px > self.max_blob_area_px:
+            raise ValueError("Require 1 <= min_blob_area_px <= max_blob_area_px")
+        if self.morph_open_px < 1 or self.morph_close_px < 1 or self.roi_pad_px < 0:
+            raise ValueError("morph kernels must be >= 1 and roi_pad_px >= 0")
+        if self.polish_blur_ksize < 1 or self.polish_blur_ksize % 2 == 0:
+            raise ValueError("polish_blur_ksize must be a positive odd integer")
+        if not 0.0 < self.min_iou <= 1.0:
+            raise ValueError("min_iou must be in (0, 1]")
+        if not 0.0 <= self.initial_ray_height_fraction <= 1.0 or self.initial_ray_offset_fraction < 0.0:
+            raise ValueError("initial_ray_height_fraction in [0, 1] and initial_ray_offset_fraction >= 0 required")
+        _validate_positive_floats(
+            (
+                self.coarse_xy_radius_m,
+                self.coarse_xy_step_m,
+                self.coarse_yaw_step_deg,
+                self.fine_xy_radius_m,
+                self.fine_xy_step_m,
+                self.fine_yaw_radius_deg,
+                self.fine_yaw_step_deg,
+                self.polish_xy_radius_m,
+                self.polish_xy_step_m,
+                self.polish_yaw_radius_deg,
+                self.polish_yaw_step_deg,
+                self.polish_blur_sigma,
+                self.polish_soft_band,
+                self.polish_soft_temp,
+            ),
+            "Search radii, steps, and soft-polish parameters",
+        )
+
+
 @dataclass(frozen=True)
 class PhysicalPickPlaceConfig:
     """Centralized settings for Step 4/5 physical vision-guided pick-and-place execution."""
@@ -718,10 +839,13 @@ class PhysicalPickPlaceConfig:
     stationary_frames: int = 5
     stationary_max_xy_spread_m: float = 0.0015
     stationary_max_yaw_spread_rad: float = radians(2.0)
+    stationary_max_cv_yaw_spread_rad: float = radians(5.0)
     final_xy_tolerance_m: float = 0.010
     observation_deg: tuple[float, ...] = (-60.0, -45.0, 60.0, 20.0, 0.0, 45.0)
     trials_dir: Path = field(default_factory=lambda: DATA_DIR / "pick_place_trials")
     debug_capture_filename: str = "latest_park_photo.jpg"
+    cube_detector_mode: CubeDetectorMode = CubeDetectorMode.HYBRID
+    cube_cv: CubeCvConfig = field(default_factory=CubeCvConfig)
     anomalies: AnomalyThresholdsConfig = field(default_factory=AnomalyThresholdsConfig)
 
     def __post_init__(self) -> None:
