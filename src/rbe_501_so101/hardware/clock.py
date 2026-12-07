@@ -1,19 +1,10 @@
 """Injectable time sources so hardware loops can be tested without waiting."""
 
 import time
-from typing import Protocol
 
+from rbe_501_so101.core.protocols import Clock
 
-class Clock(Protocol):
-    """Monotonic time plus sleep."""
-
-    def monotonic(self) -> float:
-        """Seconds from an arbitrary, never-decreasing origin."""
-        ...
-
-    def sleep(self, seconds: float) -> None:
-        """Block for `seconds` (no-op for non-positive values)."""
-        ...
+__all__ = ["Clock", "FakeClock", "SystemClock"]
 
 
 class SystemClock:

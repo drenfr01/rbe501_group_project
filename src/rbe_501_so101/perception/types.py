@@ -4,6 +4,10 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from rbe_501_so101.core.calibration_models import CameraIntrinsicsModel
+
+CameraIntrinsics = CameraIntrinsicsModel
+
 
 @dataclass(frozen=True)
 class CameraStreamConfig:
@@ -24,38 +28,6 @@ class CameraStreamConfig:
             raise ValueError("Camera width, height, and fps must be positive")
         if len(self.fourcc) != 4:
             raise ValueError("fourcc must be a 4-character codec string")
-
-
-@dataclass(frozen=True)
-class CameraIntrinsics:
-    """Calibrated pinhole camera matrix, radial/tangential distortion, and locked settings."""
-
-    width: int
-    height: int
-    camera_matrix: tuple[tuple[float, ...], ...]
-    dist_coeffs: tuple[float, ...]
-    reprojection_rmse_px: float
-    num_frames: int
-    focus: int | None = None
-    exposure: int | None = None
-    device_name: str = ""
-
-    def __post_init__(self) -> None:
-        """Validate matrix dimensions and finite positive image resolution."""
-        if self.width <= 0 or self.height <= 0:
-            raise ValueError("Intrinsics width and height must be positive")
-        if len(self.camera_matrix) != 3 or any(len(row) != 3 for row in self.camera_matrix):
-            raise ValueError("camera_matrix must be 3x3")
-        if len(self.dist_coeffs) < 4:
-            raise ValueError("dist_coeffs must contain at least 4 distortion coefficients")
-
-    def k_matrix(self) -> np.ndarray:
-        """Return the 3x3 float64 pinhole camera matrix K."""
-        return np.asarray(self.camera_matrix, dtype=np.float64)
-
-    def dist_array(self) -> np.ndarray:
-        """Return the 1D float64 OpenCV distortion coefficient vector."""
-        return np.asarray(self.dist_coeffs, dtype=np.float64)
 
 
 @dataclass(frozen=True)

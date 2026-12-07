@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -42,14 +43,15 @@ class Pose:
         return cls(np.eye(4, dtype=float))
 
     @classmethod
-    def of(cls, rotation: np.ndarray, translation: object) -> Pose:
+    def of(cls, rotation: np.ndarray, translation: np.ndarray | Sequence[float]) -> Pose:
         """Build ``A_T_B`` from rotation matrix ``R_AB`` and origin of B in A."""
-        value = np.eye(4)
-        value[:3, :3], value[:3, 3] = rotation, translation
+        value = np.eye(4, dtype=float)
+        value[:3, :3] = np.asarray(rotation, dtype=float)
+        value[:3, 3] = np.asarray(translation, dtype=float)
         return cls(value)
 
     @classmethod
-    def euler_z(cls, yaw: float, translation: object) -> Pose:
+    def euler_z(cls, yaw: float, translation: np.ndarray | Sequence[float]) -> Pose:
         """Build an upright SE(3) pose with Z-axis rotation `yaw` (radians)."""
         c, s = np.cos(yaw), np.sin(yaw)
         return cls.of(np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]), translation)

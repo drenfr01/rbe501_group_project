@@ -212,7 +212,7 @@ class _FakeAnomaly:
     def reset_continuity(self) -> None:
         self.resets += 1
 
-    def record_step(self, q_cmd: np.ndarray, q_pos: np.ndarray, status: Any, loop_dt_s: float) -> None:
+    def record_step(self, step_input: Any) -> None:
         return None
 
 

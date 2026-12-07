@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from rbe_501_so101.core.enums import LoweringStatus
 from rbe_501_so101.core.geometry import FrameId, FramePose, Pose
 from rbe_501_so101.core.protocols import ResidualPolicy
 from rbe_501_so101.core.types import PlacePlan, RobotState
@@ -127,11 +128,10 @@ class PlaceSkill:
             z_actual = float(ctx.planner.pinch_forward(state.qpos)[2])
             max_speed = float(np.max(np.abs(state.qvel[:5])))
             decision = controller.step(z_cmd, z_actual, max_speed)
-            status_val = str(decision.status)
-            if status_val in ("ready_to_release", "timeout"):
+            if decision.status in (LoweringStatus.READY_TO_RELEASE, LoweringStatus.TIMEOUT):
                 return str(decision.trigger_reason)
             z_cmd = float(decision.next_z_cmd_m)
-            if status_val == "relaxing":
+            if decision.status is LoweringStatus.RELAXING:
                 delta = np.clip(state.qpos[:5] - state.q_cmd[:5], -ctx.config.arm_step_rad, ctx.config.arm_step_rad)
             else:
                 xyz = np.array([target_pose_world.position[0], target_pose_world.position[1], z_cmd], dtype=float)
@@ -141,7 +141,11 @@ class PlaceSkill:
                 delta = np.clip(q_ff[:5] - state.q_cmd[:5], -ctx.config.arm_step_rad, ctx.config.arm_step_rad)
             ctx.backend.apply_delta(delta)
             ctx.backend.set_gripper_rad(ctx.config.grasp_rad)
-            state = ctx.step_and_trace(phase_step=idx + 1, is_grasped=True)
+            state = ctx.step_and_trace(
+                phase_step=idx + 1,
+                phase_budget=ctx.config.lower_max_steps,
+                is_grasped=True,
+            )
         return "lower_max_steps"
 
     def _open_jaw(self, ctx: SkillContext) -> RobotState:

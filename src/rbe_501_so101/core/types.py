@@ -9,6 +9,7 @@ from typing import Any
 
 import numpy as np
 
+from rbe_501_so101.core.enums import LoweringStatus, TouchdownTrigger
 from rbe_501_so101.core.geometry import FrameConverter, FramePose
 
 
@@ -177,6 +178,32 @@ class TrackingCommand:
     raw_residual_rad: np.ndarray
     applied_residual_rad: np.ndarray
     shield_alpha: float
+
+
+@dataclass(frozen=True, slots=True)
+class LoweringDecision:
+    """Output of one `LoweringController.step()` tick."""
+
+    status: LoweringStatus
+    next_z_cmd_m: float
+    trigger_reason: TouchdownTrigger | str = TouchdownTrigger.NONE
+
+
+@dataclass(frozen=True, slots=True)
+class AnomalyStepInput:
+    """Structured per-tick telemetry bundle passed into `AnomalyDetector.record_step()`."""
+
+    q_cmd: np.ndarray
+    q_pos: np.ndarray
+    q_vel: np.ndarray
+    status: tuple[MotorStatus, ...]
+    loop_dt_s: float
+    phase: str = "run"
+    phase_step: int = 0
+    phase_budget: int = 0
+    jaw_pct: float = 50.0
+    jaw_cmd_pct: float = 50.0
+    expect_empty_jaw: bool = False
 
 
 @dataclass(frozen=True)
