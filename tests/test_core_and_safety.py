@@ -292,7 +292,7 @@ def test_robot_calibration_bundle_validate_consistency_checks() -> None:
         schema=1,
         robot_id="rbe501_follower",
         position_p_gain=24,
-        real_half_range_deg=180.0,
+        real_half_range_deg=(118.7, 87.8, 97.0, 104.9, 180.0),
         rest_deg=(0.0, -90.0, 90.0, 60.0, 0.0, 10.0),
         joint_map={"shoulder_pan": (1.0, 0.0)},
     )

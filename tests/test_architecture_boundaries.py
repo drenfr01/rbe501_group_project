@@ -13,19 +13,32 @@ FORBIDDEN_CORE_THIRD_PARTY: frozenset[str] = frozenset(
     {"mujoco", "cv2", "torch", "stable_baselines3", "lerobot", "gymnasium"}
 )
 
-# Transitional `config` module at root is split into domain configs in PR 3.
+# Transitional `config` module at root re-exports domain configs for legacy callers.
 ALLOWED_LAYER_IMPORTS: dict[str, frozenset[str]] = {
     "core": frozenset(),
     "kinematics": frozenset({"core", "config"}),
+    "calibration": frozenset({"core", "kinematics", "config"}),
     "safety": frozenset({"core", "kinematics", "config"}),
     "perception": frozenset({"core", "config"}),
     "planning": frozenset({"core", "kinematics", "config"}),
     "control": frozenset({"core", "kinematics", "config"}),
-    "envs": frozenset({"core", "kinematics", "safety", "planning", "control", "config"}),
-    "hardware": frozenset({"core", "kinematics", "safety", "planning", "perception", "envs", "config", "stats"}),
+    "envs": frozenset({"core", "kinematics", "calibration", "safety", "planning", "control", "config"}),
+    "hardware": frozenset({"core", "kinematics", "calibration", "safety", "planning", "perception", "envs", "config", "stats"}),
     "rl": frozenset({"core", "kinematics", "envs", "config", "stats"}),
     "app": frozenset(
-        {"core", "kinematics", "safety", "perception", "planning", "control", "envs", "hardware", "rl", "config"}
+        {
+            "core",
+            "kinematics",
+            "calibration",
+            "safety",
+            "perception",
+            "planning",
+            "control",
+            "envs",
+            "hardware",
+            "rl",
+            "config",
+        }
     ),
 }
 

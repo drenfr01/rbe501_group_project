@@ -5,7 +5,7 @@ from typing import Self
 import mujoco
 import numpy as np
 
-from rbe_501_so101.config import SimConfig
+from rbe_501_so101.core.config import SimConfig
 from rbe_501_so101.kinematics.model_indices import ModelIndices
 
 

@@ -7,7 +7,7 @@ from typing import Self
 import mujoco
 import numpy as np
 
-from rbe_501_so101.config import SafetyConfig, SimConfig
+from rbe_501_so101.core.config import SimConfig
 from rbe_501_so101.core.types import (
     CollisionScene,
     MotorStatus,
@@ -15,6 +15,7 @@ from rbe_501_so101.core.types import (
     SafetyAbortSeverity,
 )
 from rbe_501_so101.kinematics.model_indices import ModelIndices, descendant_body_ids, table_clearance_z
+from rbe_501_so101.safety.config import SafetyConfig
 
 __all__ = ["SafetyAbort", "SafetyAbortSeverity", "SafetyMonitor"]
 

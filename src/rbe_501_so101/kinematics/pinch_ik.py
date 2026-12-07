@@ -5,8 +5,8 @@ from dataclasses import dataclass
 import mujoco
 import numpy as np
 
-from rbe_501_so101.config import PinchIKConfig
 from rbe_501_so101.core.types import JointLimits
+from rbe_501_so101.kinematics.config import PinchIKConfig
 from rbe_501_so101.kinematics.model_indices import ModelIndices
 
 CARTESIAN_DIM = 3

@@ -1,4 +1,6 @@
 {
+  "schema": 1,
+  "position_p_gain": 24,
   "joints": [
     {
       "joint": "shoulder_pan",

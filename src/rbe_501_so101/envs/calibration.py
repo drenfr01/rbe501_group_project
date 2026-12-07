@@ -1,5 +1,7 @@
 """Measured actuator stiffness and friction, applied on top of the placeholder MJCF."""
 
+from __future__ import annotations
+
 import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -8,7 +10,12 @@ from typing import Self
 import mujoco
 import numpy as np
 
-from rbe_501_so101.config import SimConfig
+from rbe_501_so101.core.calibration_models import (
+    CALIBRATION_SCHEMA_VERSION,
+    ActuatorCalibrationModel,
+    JointActuatorCalibration,
+)
+from rbe_501_so101.core.config import SimConfig
 
 KP_GAIN_COL = 0
 KP_BIAS_COL = 1
@@ -16,27 +23,8 @@ KV_BIAS_COL = 2
 
 
 @dataclass(frozen=True)
-class JointActuatorCalibration:
-    """Measured values for one joint; `None` keeps the MJCF value.
-
-    `kp_assumed` marks a stiffness that was not measured on this joint (no
-    gravity load) but copied from the measured ones. The stiction fields are
-    the friction band's half-width `stiction_half_band_rad +
-    stiction_load_slope_rad_per_nm * |gravity torque|`, applied by the servo
-    model in `ServoEffectsBackend`, not by MuJoCo.
-    """
-
-    joint: str
-    kp_nm_per_rad: float | None = None
-    frictionloss_nm: float | None = None
-    kp_assumed: bool = False
-    stiction_half_band_rad: float | None = None
-    stiction_load_slope_rad_per_nm: float | None = None
-
-
-@dataclass(frozen=True)
 class ActuatorCalibration:
-    """Per-joint stiffness and Coulomb friction, plus a note on where they came from.
+    """Per-joint stiffness and Coulomb friction, plus schema-v1 metadata.
 
     Changing `kp` rescales the actuator's velocity gain by `sqrt(kp_new / kp_old)`,
     which keeps the MJCF's `dampratio` (fixed at compile time) unchanged.
@@ -44,6 +32,8 @@ class ActuatorCalibration:
 
     joints: tuple[JointActuatorCalibration, ...]
     source: str = ""
+    schema: int = CALIBRATION_SCHEMA_VERSION
+    position_p_gain: int | None = None
 
     def apply(self, model: mujoco.MjModel, sim_cfg: SimConfig = SimConfig()) -> None:
         """Write the measured values into the model in place."""
@@ -58,16 +48,40 @@ class ActuatorCalibration:
         measured = {e.joint: e.kp_nm_per_rad for e in self.joints if e.kp_nm_per_rad is not None}
         return np.array([measured.get(j, d) for j, d in zip(joints, default, strict=True)], dtype=float)
 
+    def to_model(self) -> ActuatorCalibrationModel:
+        """Convert to the Layer-0 `ActuatorCalibrationModel` dataclass."""
+        return ActuatorCalibrationModel(
+            joints=self.joints,
+            source=self.source,
+            schema=self.schema,
+            position_p_gain=self.position_p_gain,
+        )
+
+    @classmethod
+    def from_model(cls, cal: ActuatorCalibrationModel) -> Self:
+        """Construct from a Layer-0 `ActuatorCalibrationModel`."""
+        return cls(
+            joints=cal.joints,
+            source=cal.source,
+            schema=cal.schema,
+            position_p_gain=cal.position_p_gain,
+        )
+
     def save(self, path: Path) -> None:
-        """Write as JSON."""
+        """Write as schema-v1 JSON."""
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(asdict(self), indent=2))
+        path.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
 
     @classmethod
     def load(cls, path: Path) -> Self:
-        """Read a calibration written by `save`."""
-        data = json.loads(Path(path).read_text())
-        return cls(joints=tuple(JointActuatorCalibration(**j) for j in data["joints"]), source=data.get("source", ""))
+        """Read an actuator calibration written by `save`."""
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        return cls(
+            joints=tuple(JointActuatorCalibration(**j) for j in data["joints"]),
+            source=data.get("source", ""),
+            schema=int(data.get("schema", CALIBRATION_SCHEMA_VERSION)),
+            position_p_gain=data.get("position_p_gain"),
+        )
 
 
 def _set_kp(model: mujoco.MjModel, actuator: int, kp: float) -> None:
@@ -76,3 +90,6 @@ def _set_kp(model: mujoco.MjModel, actuator: int, kp: float) -> None:
     model.actuator_gainprm[actuator, KP_GAIN_COL] = kp
     model.actuator_biasprm[actuator, KP_BIAS_COL] = -kp
     model.actuator_biasprm[actuator, KV_BIAS_COL] *= np.sqrt(kp / kp_old)
+
+
+__all__ = ["ActuatorCalibration", "JointActuatorCalibration"]
