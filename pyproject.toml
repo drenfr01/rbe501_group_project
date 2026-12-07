@@ -20,6 +20,7 @@ vision = [
 
 [dependency-groups]
 dev = [
+    "complexipy>=3.0",
     "matplotlib>=3.8",
     "pandas>=2.0",
     "pyright>=1.1.390",
@@ -54,7 +55,11 @@ select = ["E", "F", "W", "I", "UP", "B", "C90"]
 ignore = ["E501", "B008"]
 
 [tool.ruff.lint.mccabe]
-max-complexity = 12
+max-complexity = 10
+
+[tool.complexipy]
+max-complexity-allowed = 10
+exclude = ["legacy", "pick_place"]
 
 [build-system]
 requires = ["uv_build>=0.12.22,<0.13.0"]
