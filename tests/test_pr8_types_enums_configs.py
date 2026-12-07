@@ -1,0 +1,353 @@
+"""TDD tests for PR 8B Layer-0 primitives, frozen arrays, StrEnums, DTOs, and JSON compatibility."""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_primitives_validate_finite_and_bounds() -> None:
+    """Layer-0 primitives must reject NaN/inf and invalid bounds while supporting `.from_raw()`."""
+    from rbe_501_so101.core.primitives import (
+        RGBA,
+        FloatRange,
+        HSVBounds,
+        HsvColor,
+        ImageSize,
+        IntRange,
+        Vec2M,
+        Vec3M,
+    )
+
+    # Vec3M
+    v3 = Vec3M(0.1, -0.2, 0.5)
+    assert v3.as_tuple() == (0.1, -0.2, 0.5)
+    np.testing.assert_allclose(v3.as_array(), [0.1, -0.2, 0.5])
+    assert Vec3M.from_raw([0.1, -0.2, 0.5]) == v3
+    assert Vec3M.from_raw({"x": 0.1, "y": -0.2, "z": 0.5}) == v3
+    assert Vec3M.from_raw(v3) is v3
+    for bad in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(ValueError):
+            Vec3M(bad, 0.0, 0.0)
+
+    # Vec2M
+    v2 = Vec2M(-0.16, 0.0)
+    assert v2.as_tuple() == (-0.16, 0.0)
+    np.testing.assert_allclose(v2.as_array(), [-0.16, 0.0])
+    assert Vec2M.from_raw({"x": -0.16, "y": 0.0}) == v2
+    with pytest.raises(ValueError):
+        Vec2M(0.0, math.nan)
+
+    # FloatRange
+    fr = FloatRange(0.85, 1.35)
+    assert fr.contains(1.0)
+    assert not fr.contains(0.5)
+    assert fr.clip(2.0) == pytest.approx(1.35)
+    assert fr.clip(0.0) == pytest.approx(0.85)
+    assert fr.as_tuple() == (0.85, 1.35)
+    assert FloatRange.from_raw([0.85, 1.35]) == fr
+    assert FloatRange.from_raw({"lower": 0.85, "upper": 1.35}) == fr
+    with pytest.raises(ValueError):
+        FloatRange(1.5, 1.0)
+    with pytest.raises(ValueError):
+        FloatRange(math.nan, 1.0)
+    with pytest.raises(ValueError):
+        FloatRange(0.0, math.inf)
+
+    # IntRange
+    ir = IntRange(1, 2)
+    assert ir.as_tuple() == (1, 2)
+    assert IntRange.from_raw([1, 2]) == ir
+    assert IntRange.from_raw({"lower": 1, "upper": 2}) == ir
+    with pytest.raises(ValueError):
+        IntRange(3, 1)
+
+    # HsvColor & HSVBounds
+    lo = HsvColor(90, 60, 40)
+    hi = HsvColor(135, 255, 255)
+    assert lo.as_tuple() == (90, 60, 40)
+    assert HsvColor.from_raw([90, 60, 40]) == lo
+    bounds = HSVBounds(lo, hi)
+    assert bounds.as_tuple() == ((90, 60, 40), (135, 255, 255))
+    assert HSVBounds.from_raw(((90, 60, 40), (135, 255, 255))) == bounds
+    with pytest.raises(ValueError):
+        HsvColor(180, 0, 0)  # OpenCV H max is 179
+    with pytest.raises(ValueError):
+        HsvColor(-1, 0, 0)
+    with pytest.raises(ValueError):
+        HsvColor(10, 256, 0)
+    with pytest.raises(ValueError):
+        HSVBounds(HsvColor(100, 0, 0), HsvColor(90, 255, 255))
+
+    # RGBA
+    rgba = RGBA(0.15, 0.35, 0.85, 1.0)
+    assert rgba.as_tuple() == (0.15, 0.35, 0.85, 1.0)
+    assert RGBA.from_raw([0.15, 0.35, 0.85, 1.0]) == rgba
+    with pytest.raises(ValueError):
+        RGBA(1.1, 0.0, 0.0, 1.0)
+    with pytest.raises(ValueError):
+        RGBA(math.nan, 0.0, 0.0, 1.0)
+
+    # ImageSize
+    sz = ImageSize(1920, 1080)
+    assert sz.as_tuple() == (1920, 1080)
+    assert ImageSize.from_raw([1920, 1080]) == sz
+    with pytest.raises(ValueError):
+        ImageSize(0, 1080)
+    with pytest.raises(ValueError):
+        ImageSize(1920, -1)
+
+
+def test_to_json_value_preserves_legacy_list_schemas() -> None:
+    """`to_json_value()` must serialize primitives as lists, StrEnums/Paths as strings, arrays as lists."""
+    from rbe_501_so101.core.enums import TaskName
+    from rbe_501_so101.core.primitives import (
+        RGBA,
+        FloatRange,
+        HSVBounds,
+        HsvColor,
+        ImageSize,
+        IntRange,
+        Vec2M,
+        Vec3M,
+        to_json_value,
+    )
+
+    payload = {
+        "vec3": Vec3M(1.0, 2.0, 3.0),
+        "vec2": Vec2M(-0.1, 0.2),
+        "frange": FloatRange(0.85, 1.35),
+        "irange": IntRange(1, 2),
+        "size": ImageSize(1920, 1080),
+        "hsv": HsvColor(10, 20, 30),
+        "hsv_bounds": HSVBounds(HsvColor(10, 20, 30), HsvColor(40, 50, 60)),
+        "rgba": RGBA(0.1, 0.2, 0.3, 1.0),
+        "task": TaskName.STACKING,
+        "path": Path("data/calibration/joint_mapping.json"),
+        "arr": np.array([1.0, 2.0]),
+    }
+    encoded = to_json_value(payload)
+    assert encoded["vec3"] == [1.0, 2.0, 3.0]
+    assert encoded["vec2"] == [-0.1, 0.2]
+    assert encoded["frange"] == [0.85, 1.35]
+    assert encoded["irange"] == [1, 2]
+    assert encoded["size"] == [1920, 1080]
+    assert encoded["hsv"] == [10, 20, 30]
+    assert encoded["hsv_bounds"] == [[10, 20, 30], [40, 50, 60]]
+    assert encoded["rgba"] == [0.1, 0.2, 0.3, 1.0]
+    assert encoded["task"] == "stacking"
+    assert encoded["path"] == "data/calibration/joint_mapping.json"
+    assert encoded["arr"] == [1.0, 2.0]
+    # Must be valid JSON with allow_nan=False
+    dumped = json.dumps(encoded, allow_nan=False)
+    assert json.loads(dumped) == encoded
+
+
+def test_freeze_array_and_core_dto_immutability() -> None:
+    """`freeze_array` and frozen core DTOs must prevent external mutation and reject NaNs."""
+    from rbe_501_so101.core.arrays import freeze_array
+    from rbe_501_so101.core.config import ARM_DOF, TOTAL_DOF
+    from rbe_501_so101.core.types import (
+        HeldObjectSpec,
+        JointLimits,
+        ObjectState,
+        ObstacleBox,
+        PlannedSegment,
+        RobotState,
+        TrackingCommand,
+    )
+
+    assert ARM_DOF == 5
+    assert TOTAL_DOF == 6
+
+    src = np.array([1.0, 2.0, 3.0], dtype=np.float64)
+    frozen = freeze_array(src, shape=(3,))
+    assert not frozen.flags.writeable
+    src[0] = 99.0
+    assert frozen[0] == pytest.approx(1.0)
+    # Already read-only + matching dtype returns same buffer without extra copy
+    assert freeze_array(frozen, shape=(3,)) is frozen
+    with pytest.raises(ValueError):
+        freeze_array(np.array([1.0, math.nan]))
+    with pytest.raises(ValueError):
+        freeze_array(np.array([1.0, 2.0]), shape=(3,))
+
+    # RobotState read-only arrays and arm/gripper properties
+    rs = RobotState(
+        qpos=np.array([0.1, 0.2, 0.3, 0.4, 0.5, 0.6]),
+        qvel=np.array([0.01, 0.02, 0.03, 0.04, 0.05, 0.06]),
+        q_cmd=np.array([0.11, 0.21, 0.31, 0.41, 0.51, 0.61]),
+        tcp_pos=np.array([0.0, 0.0, 0.5]),
+    )
+    with pytest.raises(ValueError):
+        rs.qpos[0] = 999.0
+    np.testing.assert_allclose(rs.arm_qpos, [0.1, 0.2, 0.3, 0.4, 0.5])
+    assert rs.gripper_qpos == pytest.approx(0.6)
+    np.testing.assert_allclose(rs.arm_qvel, [0.01, 0.02, 0.03, 0.04, 0.05])
+    np.testing.assert_allclose(rs.arm_q_cmd, [0.11, 0.21, 0.31, 0.41, 0.51])
+    assert rs.gripper_q_cmd == pytest.approx(0.61)
+
+    jl = JointLimits(lower=np.zeros(5), upper=np.ones(5))
+    obj = ObjectState(p_s=np.array([0.0, 0.0, 0.5]), rest_z=0.49, mass_kg=0.015)
+    seg = PlannedSegment(phase="carry", waypoints_q=(np.zeros(6),), waypoints_xyz=(np.zeros(3),), min_clearance_m=0.05)
+    tc = TrackingCommand(np.zeros(5), np.zeros(5), np.zeros(5), 1.0)
+    obs = ObstacleBox("c0", np.zeros(3), np.full(3, 0.0127))
+    held = HeldObjectSpec("c0", np.full(3, 0.0127))
+    for arr in (jl.lower, jl.upper, obj.p_s, seg.waypoints_q[0], seg.waypoints_xyz[0], tc.delta_arm_rad, obs.center_world_m, held.half_extents_m):
+        with pytest.raises(ValueError):
+            arr[0] = 42.0
+
+
+def test_layer0_strenums_and_skill_phase_mapping() -> None:
+    """All PR 8B Layer-0 StrEnums must exist with exact wire values and `SkillPhase.to_rl_phase()`."""
+    from rbe_501_so101.core.enums import (
+        ActionMode,
+        AnchorMode,
+        AprilTagDictionary,
+        LocalizationSource,
+        LoweringStatus,
+        MassMode,
+        ObsSchema,
+        PhysicalSetupStatus,
+        PlannedSegmentPhase,
+        RenderMode,
+        RlResidualPhase,
+        SkillPhase,
+        TaskName,
+        TimeScalingProfile,
+        TouchdownTrigger,
+        WorkspaceZoneId,
+    )
+
+    assert RlResidualPhase.DESCEND == "descend"
+    assert RlResidualPhase.LIFT == "lift"
+    assert RlResidualPhase.CARRY == "carry"
+    assert RlResidualPhase.LOWER == "lower"
+    assert PlannedSegmentPhase.LOWER_APPROACH == "lower_approach"
+    assert SkillPhase.DESCEND.to_rl_phase() is RlResidualPhase.DESCEND
+    assert SkillPhase.LIFT.to_rl_phase() is RlResidualPhase.LIFT
+    assert SkillPhase.CARRY.to_rl_phase() is RlResidualPhase.CARRY
+    assert SkillPhase.LOWER.to_rl_phase() is RlResidualPhase.LOWER
+    assert SkillPhase.HOVER.to_rl_phase() is None
+    assert LoweringStatus.READY_TO_RELEASE == "ready_to_release"
+    assert TouchdownTrigger.CALIBRATED_FLOOR == "calibrated_floor"
+    assert TaskName.PICK_PLACE == "pick_place"
+    assert TaskName.STACKING == "stacking"
+    assert ObsSchema.REAL_PICK_PLACE_V1 == "real_pick_place_v1"
+    assert ObsSchema.STACK_V1 == "stack_v1"
+    assert WorkspaceZoneId.DESTINATION == "destination"
+    assert PhysicalSetupStatus.MEASURED == "MEASURED_FOR_LOCALIZATION_VALIDATION"
+    assert AprilTagDictionary.DICT_36H11 == "DICT_APRILTAG_36h11"
+    assert AnchorMode.PRIMARY == "primary"
+    assert AnchorMode.JOINT == "joint"
+    assert LocalizationSource.APRILTAG_PLANAR == "apriltag_planar"
+    assert LocalizationSource.CV_CUBE_3D == "cv_cube_3d"
+    assert LocalizationSource.SIM_GROUND_TRUTH == "sim_ground_truth"
+    assert ActionMode.DELTA == "delta"
+    assert ActionMode.RESIDUAL_IK == "residual_ik"
+    assert MassMode.FIXED == "fixed"
+    assert MassMode.RANDOM == "random"
+    assert TimeScalingProfile.MINIMUM_JERK == "minimum_jerk"
+    assert RenderMode.RGB_ARRAY == "rgb_array"
+
+
+def test_domain_and_protocol_dtos_exist_and_validate() -> None:
+    """New Layer-0 and domain DTOs must construct, freeze arrays, and serialize cleanly."""
+    from rbe_501_so101.core.geometry import TcpPose
+    from rbe_501_so101.core.types import (
+        AnomalySnapshot,
+        ArmObservationPoseDeg,
+        BodyVelocity,
+        GraspConfirmResult,
+        GraspTelemetrySample,
+        LevelStabilityVerdict,
+        ObjectPlacement,
+        RungCOutcome,
+        SceneObservationSummary,
+        ShieldProjection,
+        StackLevelOutcome,
+        StackRunOutcome,
+    )
+    from rbe_501_so101.envs.types import PhaseStepResult
+    from rbe_501_so101.hardware.types import GripperHoldSample, PassiveJawLandmarks
+    from rbe_501_so101.perception.types import (
+        BGRColor,
+        CaptureBanner,
+        CubePoseIou,
+        PixelPoint,
+        SceneAggregateResult,
+    )
+
+    tcp = TcpPose(position_m=np.array([0.1, 0.2, 0.5]), rotation=np.eye(3))
+    with pytest.raises(ValueError):
+        tcp.position_m[0] = 99.0
+
+    vel = BodyVelocity(linear_m_s=np.zeros(3), angular_rad_s=np.zeros(3))
+    with pytest.raises(ValueError):
+        vel.linear_m_s[0] = 1.0
+
+    placement = ObjectPlacement(xyz_world_m=np.array([0.0, 0.0, 0.5]), yaw_rad=0.1, mass_kg=0.015)
+    with pytest.raises(ValueError):
+        placement.xyz_world_m[0] = 1.0
+
+    proj = ShieldProjection(residual_rad=np.zeros(5), alpha=0.5)
+    assert proj.alpha == pytest.approx(0.5)
+    sample = GraspTelemetrySample(measured_pct=13.0, load_fraction=0.25)
+    assert sample.measured_pct == pytest.approx(13.0)
+    arm_pose = ArmObservationPoseDeg(-60.0, -45.0, 60.0, 20.0, 0.0, 45.0)
+    assert arm_pose.as_tuple() == (-60.0, -45.0, 60.0, 20.0, 0.0, 45.0)
+
+    assert StackRunOutcome(True, "", 2, (1.0, 2.0), 0).stacked_levels == 2
+    assert StackLevelOutcome(True, "", 1.5, 0).xy_error_mm == pytest.approx(1.5)
+    assert LevelStabilityVerdict(True, "", 1.2).stable
+    assert RungCOutcome(True, 2.3).final_xy_error_mm == pytest.approx(2.3)
+    assert GraspConfirmResult(True, 13.2).confirmed
+    obs_sum = SceneObservationSummary(object_ids=("cube_0",), anchor_ids=(0, 6), timestamp_s=1.5)
+    assert obs_sum.to_dict() == {"objects": ["cube_0"], "anchors": [0, 6], "timestamp_s": 1.5}
+    anom_snap = AnomalySnapshot(detail="ok")
+    assert anom_snap.to_dict()["detail"] == "ok"
+
+    assert BGRColor(0, 128, 255).as_tuple() == (0, 128, 255)
+    assert PixelPoint(10, 20).as_tuple() == (10, 20)
+    assert CubePoseIou(0.1, 0.2, 0.3, 0.85).iou == pytest.approx(0.85)
+    assert CaptureBanner("ok", BGRColor(0, 255, 0)).text == "ok"
+    assert SceneAggregateResult is not None
+    assert PhaseStepResult(True, 1.0).ok
+    assert PassiveJawLandmarks(0.2, 14.2, 60.9).cube_contact_pct == pytest.approx(14.2)
+    assert GripperHoldSample(13.1, 0.2, 0.35).max_load_fraction == pytest.approx(0.35)
+
+
+def test_real_committed_json_fixtures_round_trip() -> None:
+    """Committed `run_config.json` and `data/calibration/*.json` fixtures must round-trip with list schemas."""
+    from rbe_501_so101.core.primitives import FloatRange, IntRange, to_json_value
+
+    run_configs = sorted((PROJECT_ROOT / "models" / "real_pick_place").glob("*/run_config.json"))
+    assert run_configs, "Expected committed run_config.json fixtures under models/real_pick_place/"
+    for cfg_path in run_configs:
+        raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+        rl_cfg = raw["rl_config"]
+        for key in ("pickup_radial_range_m", "dest_radial_range_m"):
+            if key in rl_cfg:
+                parsed = FloatRange.from_raw(rl_cfg[key])
+                assert to_json_value(parsed) == rl_cfg[key]
+        dyn = rl_cfg.get("dynamics", {})
+        for key in ("kp_scale_range", "stiction_scale_range", "cube_mass_range_kg"):
+            if key in dyn:
+                parsed = FloatRange.from_raw(dyn[key])
+                assert to_json_value(parsed) == dyn[key]
+        if "delay_steps_range" in dyn:
+            parsed_int = IntRange.from_raw(dyn["delay_steps_range"])
+            assert to_json_value(parsed_int) == dyn["delay_steps_range"]
+
+    cal_files = sorted((PROJECT_ROOT / "data" / "calibration").glob("*.json"))
+    assert len(cal_files) >= 4
+    for cal_path in cal_files:
+        raw = json.loads(cal_path.read_text(encoding="utf-8"))
+        assert isinstance(raw, dict)
+        assert to_json_value(raw) == raw

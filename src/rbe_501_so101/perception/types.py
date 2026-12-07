@@ -55,3 +55,62 @@ class IntrinsicCalibrationResult:
 
     intrinsics: CameraIntrinsics
     per_frame_rmse_px: tuple[float, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class BGRColor:
+    """8-bit OpenCV BGR color triple with channels in `[0, 255]`."""
+
+    b: int
+    g: int
+    r: int
+
+    def __post_init__(self) -> None:
+        """Validate 8-bit BGR channel bounds."""
+        if not (0 <= self.b <= 255 and 0 <= self.g <= 255 and 0 <= self.r <= 255):
+            raise ValueError(f"BGRColor channels must be in [0, 255], got ({self.b}, {self.g}, {self.r})")
+
+    def as_tuple(self) -> tuple[int, int, int]:
+        """Return `(b, g, r)` as a plain 3-tuple for OpenCV drawing calls."""
+        return (self.b, self.g, self.r)
+
+
+@dataclass(frozen=True, slots=True)
+class PixelPoint:
+    """2D integer pixel coordinate `(x, y)` in an image frame."""
+
+    x: int
+    y: int
+
+    def as_tuple(self) -> tuple[int, int]:
+        """Return `(x, y)` as a plain 2-tuple."""
+        return (self.x, self.y)
+
+
+@dataclass(frozen=True, slots=True)
+class CubePoseIou:
+    """Planar 3D cube fit `(x_m, y_m, yaw_rad)` and silhouette overlap IoU."""
+
+    x_m: float
+    y_m: float
+    yaw_rad: float
+    iou: float
+
+
+@dataclass(frozen=True, slots=True)
+class CaptureBanner:
+    """Overlay status banner text and OpenCV BGR color."""
+
+    text: str
+    color: BGRColor
+
+
+@dataclass(frozen=True, slots=True)
+class SceneAggregateResult:
+    """Aggregated multi-frame stationary capture statistics before final `SceneEstimate` packaging."""
+
+    frames_used: int
+    cube_positions_m: tuple[np.ndarray, ...]
+    cube_yaws_rad: tuple[float, ...]
+    dest_positions_m: tuple[np.ndarray, ...] = ()
+    anchor_ids: tuple[int, ...] = ()
