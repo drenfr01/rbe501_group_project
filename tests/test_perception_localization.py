@@ -10,7 +10,7 @@ cv2 = pytest.importorskip("cv2")
 from rbe_501_so101.perception.camera import CameraFrame, intrinsics
 from rbe_501_so101.perception.detection import Detection, TagDetector, square_corners
 from rbe_501_so101.perception.geometry import Pose, cube_tags
-from rbe_501_so101.perception.localization import Localizer, LocalizationConfig, LocalizationError
+from rbe_501_so101.perception.localization import LocalizationConfig, LocalizationError, Localizer
 
 
 def measurement(tag_id: int, pose: Pose) -> Detection:
@@ -79,6 +79,7 @@ def test_localizer_has_no_simulator_dependency():
     """Truth is restricted to external validation utilities, not estimator implementation."""
     import ast
     import inspect
+
     import rbe_501_so101.perception.localization as module
     tree = ast.parse(inspect.getsource(module))
     imports = [node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)]

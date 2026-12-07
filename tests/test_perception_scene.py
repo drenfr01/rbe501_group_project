@@ -10,9 +10,9 @@ pytest.importorskip("cv2")
 
 from rbe_501_so101.config import SimConfig
 from rbe_501_so101.envs.pick_lift_backend import MujocoPickLiftBackend
+from rbe_501_so101.legacy.perception.scene import SceneConfig, write_scene
 from rbe_501_so101.perception.camera import CameraConfig, MujocoCamera
 from rbe_501_so101.perception.detection import TagDetector
-from rbe_501_so101.legacy.perception.scene import SceneConfig, write_scene
 
 
 def test_camera_convention_maps_forward_to_look_at(tmp_path):

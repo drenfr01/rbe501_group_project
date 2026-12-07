@@ -1,15 +1,15 @@
 """Opt-in grasp guards and arm effects must preserve baseline task semantics."""
 
-import numpy as np
-import pytest
 from dataclasses import replace
 
-from rbe_501_so101.config import DEFAULT_CALIBRATION_FILE, PickLiftConfig, resolve_project_path
+import numpy as np
+import pytest
 
-from rbe_501_so101.legacy.control.guarded_pick_lift import GraspGate, GuardedLift
-from rbe_501_so101.legacy.envs.grasp_servo_backend import GraspServoBackend
+from rbe_501_so101.config import DEFAULT_CALIBRATION_FILE, PickLiftConfig, resolve_project_path
 from rbe_501_so101.envs.pick_lift_env import SO101PickLiftEnv
 from rbe_501_so101.envs.protocols import GraspBackend, Renderable
+from rbe_501_so101.legacy.control.guarded_pick_lift import GraspGate, GuardedLift
+from rbe_501_so101.legacy.envs.grasp_servo_backend import GraspServoBackend
 
 
 def measured_config():
@@ -113,7 +113,13 @@ def test_fixed_arm_effects_do_not_change_cube_placement_seed():
 def test_measured_arm_effects_report_delayed_commands_and_quantized_joints():
     """One-step arm delay must not delay or erase the separate gripper command."""
     from dataclasses import replace
-    from rbe_501_so101.config import DEFAULT_CALIBRATION_FILE, ENCODER_QUANTIZATION_RAD, PickLiftConfig, resolve_project_path
+
+    from rbe_501_so101.config import (
+        DEFAULT_CALIBRATION_FILE,
+        ENCODER_QUANTIZATION_RAD,
+        PickLiftConfig,
+        resolve_project_path,
+    )
 
     config = PickLiftConfig()
     config = replace(config, sim=replace(config.sim, calibration_path=resolve_project_path(DEFAULT_CALIBRATION_FILE)))

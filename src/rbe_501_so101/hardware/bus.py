@@ -7,9 +7,17 @@ from rbe_501_so101.config import HardwareConfig
 from rbe_501_so101.core.protocols import JointBus
 from rbe_501_so101.hardware.config import (
     GRIPPER_PERCENT_LIMITS as GRIPPER_PERCENT_LIMITS,
+)
+from rbe_501_so101.hardware.config import (
     LOAD_FULL_SCALE as LOAD_FULL_SCALE,
+)
+from rbe_501_so101.hardware.config import (
     SETTINGS_REGISTERS as SETTINGS_REGISTERS,
+)
+from rbe_501_so101.hardware.config import (
     STAGGER_STATUS_REGISTERS as STAGGER_STATUS_REGISTERS,
+)
+from rbe_501_so101.hardware.config import (
     VOLTAGE_LSB_V as VOLTAGE_LSB_V,
 )
 from rbe_501_so101.hardware.joint_mapping import pos_key

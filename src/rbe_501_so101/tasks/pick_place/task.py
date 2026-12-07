@@ -60,26 +60,12 @@ class PickPlaceTask:
 
         for attempt in range(ctx.config.max_retries + 1):
             try:
-                if rung is RungMode.HOVER:
-                    self._run_rung_a(ctx)
-                    success = True
-                    break
-                if rung is RungMode.PICK_LIFT:
-                    self._run_rung_b(ctx, policy=policy)
-                    success = True
-                    break
-                outcome = self._run_rung_c(ctx, policy=policy)
-                final_xy_mm = outcome.final_xy_error_mm
-                success = outcome.success
-                if not success and final_xy_mm is not None:
-                    failure_reason = f"xy_error_{final_xy_mm:.2f}mm_exceeds_tol"
+                success, final_xy_mm, failure_reason = self._execute_rung(ctx, rung=rung, policy=policy)
                 break
             except (RecoverableSkillFailure, PlanningError) as exc:
                 failure_reason = str(exc)
                 retries_used = attempt + 1
                 self._safe_park(ctx)
-                if attempt >= ctx.config.max_retries:
-                    break
             except SafetyAbort as exc:
                 failure_reason = f"safety_abort: {exc}"
                 break
@@ -98,6 +84,26 @@ class PickPlaceTask:
             policy_info=self._policy_info,
             calibration_provenance=self._provenance,
         )
+
+    def _execute_rung(
+        self,
+        ctx: SkillContext,
+        *,
+        rung: RungMode,
+        policy: ResidualPolicy | None,
+    ) -> tuple[bool, float | None, str]:
+        """Dispatch one attempt of Rung A, B, or C and return `(success, final_xy_mm, reason)`."""
+        if rung is RungMode.HOVER:
+            self._run_rung_a(ctx)
+            return True, None, ""
+        if rung is RungMode.PICK_LIFT:
+            self._run_rung_b(ctx, policy=policy)
+            return True, None, ""
+        outcome = self._run_rung_c(ctx, policy=policy)
+        reason = ""
+        if not outcome.success and outcome.final_xy_error_mm is not None:
+            reason = f"xy_error_{outcome.final_xy_error_mm:.2f}mm_exceeds_tol"
+        return outcome.success, outcome.final_xy_error_mm, reason
 
     def _run_rung_a(self, ctx: SkillContext) -> None:
         """Rung A: `Park -> Observe -> Hover -> Park`."""

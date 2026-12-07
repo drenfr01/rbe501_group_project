@@ -6,8 +6,6 @@ import numpy as np
 import pytest
 
 from rbe_501_so101.config import HardwareConfig, JointMappingEntry, SagCheckConfig, SagFitConfig, SimConfig
-from rbe_501_so101.kinematics.gravity import GravityTorqueModel
-from rbe_501_so101.hardware.sag_plots import plot_real_sag
 from rbe_501_so101.hardware.joint_mapping import JointMap
 from rbe_501_so101.hardware.sag import SagSample, SagSession
 from rbe_501_so101.hardware.sag_analysis import (
@@ -17,6 +15,8 @@ from rbe_501_so101.hardware.sag_analysis import (
     sag_readme,
     simulate_session,
 )
+from rbe_501_so101.hardware.sag_plots import plot_real_sag
+from rbe_501_so101.kinematics.gravity import GravityTorqueModel
 
 SIM = SimConfig()
 IDENTITY_HW = HardwareConfig(joint_map=tuple(JointMappingEntry() for _ in SIM.arm_joints))

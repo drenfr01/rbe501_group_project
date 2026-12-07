@@ -1,7 +1,5 @@
 """No hardware required: camera acquisition/configuration must fail explicitly and release devices."""
 
-import json
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -9,8 +7,8 @@ import pytest
 cv2 = pytest.importorskip("cv2")
 
 from rbe_501_so101.perception.calibration import Calibration
-from rbe_501_so101.perception.usb_camera import UsbCamera, enumerate_cameras
 from rbe_501_so101.perception.physical_setup import PhysicalSetup
+from rbe_501_so101.perception.usb_camera import UsbCamera, enumerate_cameras
 
 
 class FakeCapture:

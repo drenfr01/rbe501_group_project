@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from rbe_501_so101.legacy.control.gripper_closing import ClosingProfile, ClosingLatch, closing_action
+from rbe_501_so101.legacy.control.gripper_closing import ClosingLatch, ClosingProfile, closing_action
 
 
 def test_closing_speed_is_limited_without_changing_actuator_gains():
@@ -29,8 +29,14 @@ def test_normalized_closing_action_never_exceeds_environment_bounds():
 
 def test_isolated_closing_keeps_arm_commands_fixed():
     """A closing comparison must not secretly continue tracking the arm target."""
-    from scripts.sim2real.analyze.gripper_closing_check import build, prepare, close_stage, close_metrics, ClosingProtocol
     from rbe_501_so101.kinematics.model_indices import descendant_body_ids
+    from scripts.sim2real.analyze.gripper_closing_check import (
+        ClosingProtocol,
+        build,
+        close_metrics,
+        close_stage,
+        prepare,
+    )
 
     env, policy = build(.005, True)
     try:

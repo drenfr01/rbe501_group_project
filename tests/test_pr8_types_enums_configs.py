@@ -454,7 +454,8 @@ def test_consolidated_domain_configs_and_constants() -> None:
     from rbe_501_so101.hardware.config import LOAD_FULL_SCALE, VOLTAGE_LSB_V, RunnerExecutionBudgets
     from rbe_501_so101.kinematics.config import PAN_PROBE_RAD, PARKED_POSITION, JawIKConfig
     from rbe_501_so101.perception.stationary_capture import StationaryCaptureConfig as PercStationaryCfg
-    from rbe_501_so101.rl.config import RealPickPlaceTrainConfig, TaskTrainConfig as RlCfgTaskTrain
+    from rbe_501_so101.rl.config import RealPickPlaceTrainConfig
+    from rbe_501_so101.rl.config import TaskTrainConfig as RlCfgTaskTrain
     from rbe_501_so101.rl.train import TaskTrainConfig
     from rbe_501_so101.safety.config import DEFAULT_SHIELD_ITERATIONS, ShieldConfig
 
@@ -586,5 +587,65 @@ def test_validate_safety_invariants_enforces_pre_torque_rules() -> None:
             cube_side_m=PHYSICAL_CUBE_SIDE_M,
             carry_clearance_m=0.010,
         )
+
+
+def test_30hz_control_loop_timing_regression() -> None:
+    """1,000 ticks of `ResidualSegmentTracker.compute_step()` must stay well below the 33.3 ms 30 Hz budget."""
+    import time
+
+    from rbe_501_so101.control.residual_tracker import (
+        RealPickPlaceObservationBuilder,
+        ResidualSegmentTracker,
+    )
+    from rbe_501_so101.core.enums import RlResidualPhase
+    from rbe_501_so101.core.types import RobotState
+
+    class _ZeroPolicy:
+        def predict(self, obs: np.ndarray) -> np.ndarray:
+            del obs
+            return np.zeros(5, dtype=np.float32)
+
+    class _PassThroughShield:
+        def project(
+            self,
+            q_ff: np.ndarray,
+            q_cmd: np.ndarray,
+            residual_arm_rad: np.ndarray,
+            arm_rate_rad: float,
+        ) -> tuple[np.ndarray, float]:
+            del q_ff, q_cmd, arm_rate_rad
+            return residual_arm_rad, 1.0
+
+    tracker = ResidualSegmentTracker(
+        pinch_fk=lambda q: np.array([float(q[0]) * 0.1, float(q[1]) * 0.1, 0.50], dtype=float),
+        gravity_ff=lambda q: q,
+        shield=_PassThroughShield(),
+        obs_builder=RealPickPlaceObservationBuilder(history_len=6),
+        arm_rate_rad=0.025,
+        max_residual_rad=0.10,
+    )
+    q0 = np.zeros(6, dtype=float)
+    q_ref = np.array([0.1, -0.2, 0.3, 0.1, 0.0, 0.0], dtype=float)
+    state = RobotState(qpos=q0, qvel=q0, q_cmd=q0, tcp_pos=np.array([0.0, 0.0, 0.50]))
+    policy = _ZeroPolicy()
+    tracker.reset(q0, q0, policy=policy)
+
+    n_steps = 1000
+    t0 = time.perf_counter()
+    for step in range(n_steps):
+        cmd = tracker.compute_step(
+            state=state,
+            q_ref=q_ref,
+            phase=RlResidualPhase.CARRY,
+            phase_progress=step / n_steps,
+            is_grasped=True,
+            policy=policy,
+        )
+        assert cmd.delta_arm_rad.shape == (5,)
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    mean_ms = elapsed_ms / n_steps
+    # 30 Hz period is 33.3 ms; pure tracker step must stay under 2.0 ms/step on average.
+    assert mean_ms < 2.0, f"ResidualSegmentTracker step latency regression: {mean_ms:.3f} ms/step"
+
 
 

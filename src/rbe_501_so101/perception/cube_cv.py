@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 from dataclasses import dataclass
 
@@ -247,6 +248,34 @@ def _extract_padded_roi(mask: np.ndarray, pad_px: int) -> tuple[np.ndarray, tupl
     return mask[y0:y1, x0:x1].copy(), (x0, y0)
 
 
+def _score_binary_candidate(
+    obs_roi: np.ndarray,
+    obs_area: int,
+    cand_buf: np.ndarray,
+    inter_buf: np.ndarray,
+    local_corners: np.ndarray,
+    cx: float,
+    cy: float,
+    table_z_base_m: float,
+    yaw_w: float,
+    proj: _CameraProjection,
+    roi_origin_xy: tuple[int, int],
+    *,
+    include_top_face: bool,
+) -> float:
+    """Render one binary silhouette candidate and return its IoU against `obs_roi`."""
+    _draw_visible_faces_into(
+        cand_buf, local_corners, cx, cy, table_z_base_m,
+        yaw_w, proj, roi_origin_xy, include_top_face=include_top_face,
+    )
+    cand_area = cv2.countNonZero(cand_buf)
+    if cand_area == 0:
+        return -1.0
+    cv2.bitwise_and(obs_roi, cand_buf, dst=inter_buf)
+    inter = cv2.countNonZero(inter_buf)
+    return inter / float(obs_area + cand_area - inter)
+
+
 def _search_stage(
     obs_roi: np.ndarray,
     obs_area: int,
@@ -264,22 +293,15 @@ def _search_stage(
     cand_buf = np.empty_like(obs_roi)
     inter_buf = np.empty_like(obs_roi)
     best = (float(xs[0]), float(ys[0]), float(yaws[0]), -1.0)
-    for yaw in yaws:
+    for yaw, cx, cy in itertools.product(yaws, xs, ys):
         yaw_w = float(yaw % _HALF_PI)
-        for cx in xs:
-            for cy in ys:
-                _draw_visible_faces_into(
-                    cand_buf, local_corners, float(cx), float(cy), table_z_base_m,
-                    yaw_w, proj, roi_origin_xy, include_top_face=include_top_face,
-                )
-                cand_area = cv2.countNonZero(cand_buf)
-                if cand_area == 0:
-                    continue
-                cv2.bitwise_and(obs_roi, cand_buf, dst=inter_buf)
-                inter = cv2.countNonZero(inter_buf)
-                iou = inter / float(obs_area + cand_area - inter)
-                if iou > best[3]:
-                    best = (float(cx), float(cy), yaw_w, iou)
+        iou = _score_binary_candidate(
+            obs_roi, obs_area, cand_buf, inter_buf, local_corners,
+            float(cx), float(cy), table_z_base_m, yaw_w, proj, roi_origin_xy,
+            include_top_face=include_top_face,
+        )
+        if iou > best[3]:
+            best = (float(cx), float(cy), yaw_w, iou)
     return best
 
 
@@ -334,6 +356,33 @@ def _weighted_mod90_peak(
     return wx, wy, wyaw, best_iou
 
 
+def _score_soft_candidate(
+    obs_soft: np.ndarray,
+    obs_sum: float,
+    cand_buf: np.ndarray,
+    local_corners: np.ndarray,
+    x_val: float,
+    y_val: float,
+    table_z_base_m: float,
+    yaw_w: float,
+    proj: _CameraProjection,
+    roi_origin_xy: tuple[int, int],
+    *,
+    include_top_face: bool,
+) -> float | None:
+    """Render one anti-aliased silhouette candidate and return soft IoU or None if empty."""
+    _draw_visible_faces_aa_into(
+        cand_buf, local_corners, x_val, y_val, table_z_base_m,
+        yaw_w, proj, roi_origin_xy, include_top_face=include_top_face,
+    )
+    cand_f = cand_buf.astype(np.float32) / 255.0
+    cand_sum = float(cand_f.sum())
+    if cand_sum <= 0.0:
+        return None
+    inter = float(np.minimum(obs_soft, cand_f).sum())
+    return inter / (obs_sum + cand_sum - inter)
+
+
 def _polish_stage_soft(
     obs_roi: np.ndarray,
     local_corners: np.ndarray,
@@ -354,19 +403,14 @@ def _polish_stage_soft(
     ys = _symmetric_grid(cy, cv_cfg.polish_xy_radius_m, cv_cfg.polish_xy_step_m)
     yaws = (yaw + np.deg2rad(_symmetric_grid(0.0, cv_cfg.polish_yaw_radius_deg, cv_cfg.polish_yaw_step_deg))) % _HALF_PI
     scores: list[tuple[float, float, float, float]] = []
-    for yaw_w in yaws:
-        for x_val in xs:
-            for y_val in ys:
-                _draw_visible_faces_aa_into(
-                    cand_buf, local_corners, float(x_val), float(y_val), table_z_base_m,
-                    float(yaw_w), proj, roi_origin_xy, include_top_face=cv_cfg.include_top_face,
-                )
-                cand_f = cand_buf.astype(np.float32) / 255.0
-                cand_sum = float(cand_f.sum())
-                if cand_sum <= 0.0:
-                    continue
-                inter = float(np.minimum(obs_soft, cand_f).sum())
-                scores.append((inter / (obs_sum + cand_sum - inter), float(x_val), float(y_val), float(yaw_w)))
+    for yaw_w, x_val, y_val in itertools.product(yaws, xs, ys):
+        soft_iou = _score_soft_candidate(
+            obs_soft, obs_sum, cand_buf, local_corners,
+            float(x_val), float(y_val), table_z_base_m, float(yaw_w), proj, roi_origin_xy,
+            include_top_face=cv_cfg.include_top_face,
+        )
+        if soft_iou is not None:
+            scores.append((soft_iou, float(x_val), float(y_val), float(yaw_w)))
     if not scores:
         return cx, cy, yaw, 0.0
     return _weighted_mod90_peak(scores, cv_cfg.polish_soft_band, cv_cfg.polish_soft_temp)

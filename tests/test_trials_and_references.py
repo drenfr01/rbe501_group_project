@@ -12,7 +12,7 @@ from rbe_501_so101.hardware.clock import FakeClock
 from rbe_501_so101.hardware.joint_mapping import JointMap, pos_key
 from rbe_501_so101.hardware.real_backend import LeRobotSo101Backend
 from rbe_501_so101.hardware.references import ReferenceReading, ReferenceRepository, offset_from_reference
-from rbe_501_so101.safety.monitor import SafetyMonitor
+from rbe_501_so101.kinematics import PositionIKSolver
 from rbe_501_so101.legacy.hardware.trials import (
     RepeatabilityStats,
     TargetSummary,
@@ -25,8 +25,8 @@ from rbe_501_so101.legacy.hardware.trials import (
     trial_readme,
     trial_schedule,
 )
-from rbe_501_so101.kinematics import PositionIKSolver
 from rbe_501_so101.rl.policies import IKHoldPolicy
+from rbe_501_so101.safety.monitor import SafetyMonitor
 
 SIM = SimConfig()
 TARGET = np.array([0.15, 0.0, 0.6])

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 
-import mujoco
 import numpy as np
 import pytest
 
@@ -15,16 +14,15 @@ from rbe_501_so101.config import (
     PhysicalEnvironmentConfig,
     PhysicalPickPlaceConfig,
     SafetyConfig,
-    SimConfig,
 )
-from rbe_501_so101.kinematics.model_indices import ModelIndices, load_sim_model
 from rbe_501_so101.hardware.bus import FakeJointBus, LeRobotJointBus
 from rbe_501_so101.hardware.clock import FakeClock
 from rbe_501_so101.hardware.joint_mapping import JointMap, pos_key
 from rbe_501_so101.hardware.protocols import GraspHardwareBackend
 from rbe_501_so101.hardware.real_backend import LeRobotSo101Backend
-from rbe_501_so101.safety.monitor import SafetyMonitor
 from rbe_501_so101.kinematics import PositionIKSolver
+from rbe_501_so101.kinematics.model_indices import ModelIndices, load_sim_model
+from rbe_501_so101.safety.monitor import SafetyMonitor
 
 
 def _make_backend(

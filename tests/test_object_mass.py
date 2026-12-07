@@ -3,8 +3,7 @@
 import numpy as np
 import pytest
 
-from rbe_501_so101.config import ObjectMassConfig
-from rbe_501_so101.config import PickLiftEvalConfig
+from rbe_501_so101.config import ObjectMassConfig, PickLiftEvalConfig
 from rbe_501_so101.envs.pick_lift_backend import cube_inertia
 
 N_DRAWS = 200

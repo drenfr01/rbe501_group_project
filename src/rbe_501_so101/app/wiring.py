@@ -31,7 +31,7 @@ from rbe_501_so101.config import (
 )
 from rbe_501_so101.control.guards import GuardedLoweringController, PhysicalGraspGuard
 from rbe_501_so101.control.residual_tracker import RealPickPlaceObservationBuilder, ResidualSegmentTracker
-from rbe_501_so101.core.calibration_models import GripperCalibrationModel, RobotCalibrationBundle
+from rbe_501_so101.core.calibration_models import RobotCalibrationBundle
 from rbe_501_so101.core.geometry import FrameConverter, FrameId, FramePose, Pose
 from rbe_501_so101.core.protocols import AbortToken, ManipulationTask, ResidualPolicy, TimeScaler
 from rbe_501_so101.core.types import JointLimits, ObjectSpec, RungMode, SkillConfig, TaskTrialResult

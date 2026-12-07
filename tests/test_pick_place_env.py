@@ -5,8 +5,8 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from rbe_501_so101.legacy.envs.pick_place_env import SO101PickPlaceEnv
 from rbe_501_so101.legacy.envs.pick_place_config import PickPlaceConfig, PlacementStatus, placement_success
+from rbe_501_so101.legacy.envs.pick_place_env import SO101PickPlaceEnv
 
 
 def test_lift_or_target_proximity_alone_is_not_complete_success() -> None:

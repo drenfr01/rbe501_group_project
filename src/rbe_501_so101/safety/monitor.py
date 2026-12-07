@@ -116,22 +116,31 @@ class SafetyMonitor:
 
     def _obstacle_distance(self, active: tuple[ObstacleBox, ...]) -> float:
         """Compute minimum OBB separation (m) assuming `_data` kinematics are up to date."""
-        min_dist = float("inf")
         held_obb = self._held_object_obb()
-        for obs in active:
-            obs_rot = _rot_z(obs.yaw_rad)
-            for box in self._geom_boxes:
-                g_rot = self._data.geom_xmat[box.geom_id].reshape(3, 3)
-                g_center = self._data.geom_xpos[box.geom_id] + g_rot @ box.local_center
-                d = _obb_separation_m(g_center, g_rot, box.half_extents, obs.center_world_m, obs_rot, obs.half_extents_m)
-                if d < min_dist:
-                    min_dist = d
-            if held_obb is not None:
-                h_center, h_rot, h_half = held_obb
-                d = _obb_separation_m(h_center, h_rot, h_half, obs.center_world_m, obs_rot, obs.half_extents_m)
-                if d < min_dist:
-                    min_dist = d
-        return float(min_dist)
+        return min(self._distance_to_obstacle(obs, held_obb) for obs in active)
+
+    def _distance_to_obstacle(
+        self,
+        obs: ObstacleBox,
+        held_obb: tuple[np.ndarray, np.ndarray, np.ndarray] | None,
+    ) -> float:
+        """Minimum separation (m) between all arm/held OBBs and a single `ObstacleBox`."""
+        obs_rot = _rot_z(obs.yaw_rad)
+        min_dist = min(
+            _obb_separation_m(
+                self._data.geom_xpos[box.geom_id] + self._data.geom_xmat[box.geom_id].reshape(3, 3) @ box.local_center,
+                self._data.geom_xmat[box.geom_id].reshape(3, 3),
+                box.half_extents,
+                obs.center_world_m,
+                obs_rot,
+                obs.half_extents_m,
+            )
+            for box in self._geom_boxes
+        )
+        if held_obb is None:
+            return float(min_dist)
+        h_center, h_rot, h_half = held_obb
+        return float(min(min_dist, _obb_separation_m(h_center, h_rot, h_half, obs.center_world_m, obs_rot, obs.half_extents_m)))
 
     def _held_object_obb(self) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
         """World-frame `(center, rot_3x3, half_extents)` of the currently grasped object, if any."""
@@ -237,20 +246,29 @@ def _obb_separation_m(
     d = c2 - c1
     axes1 = (r1[:, 0], r1[:, 1], r1[:, 2])
     axes2 = (r2[:, 0], r2[:, 1], r2[:, 2])
+    face_gap = max(_axis_gap(axis, d, r1, h1, r2, h2) for axis in (*axes1, *axes2))
+    cross_gap = _max_cross_axis_gap(axes1, axes2, d, r1, h1, r2, h2)
+    return float(max(face_gap, cross_gap))
+
+
+def _max_cross_axis_gap(
+    axes1: tuple[np.ndarray, np.ndarray, np.ndarray],
+    axes2: tuple[np.ndarray, np.ndarray, np.ndarray],
+    d: np.ndarray,
+    r1: np.ndarray,
+    h1: np.ndarray,
+    r2: np.ndarray,
+    h2: np.ndarray,
+) -> float:
+    """Maximum separating gap over the 9 edge cross-product axes between two OBBs."""
     max_gap = -float("inf")
-    for axis in (*axes1, *axes2):
-        gap = _axis_gap(axis, d, r1, h1, r2, h2)
-        if gap > max_gap:
-            max_gap = gap
     for a1 in axes1:
         for a2 in axes2:
             cross = np.cross(a1, a2)
             norm = float(np.linalg.norm(cross))
             if norm > _EPS:
-                gap = _axis_gap(cross / norm, d, r1, h1, r2, h2)
-                if gap > max_gap:
-                    max_gap = gap
-    return float(max_gap)
+                max_gap = max(max_gap, _axis_gap(cross / norm, d, r1, h1, r2, h2))
+    return max_gap
 
 
 def _axis_gap(

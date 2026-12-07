@@ -57,9 +57,13 @@ ignore = ["E501", "B008"]
 [tool.ruff.lint.mccabe]
 max-complexity = 10
 
+[tool.ruff.lint.per-file-ignores]
+"tests/test_*perception*.py" = ["E402"]
+"tests/test_physical_*.py" = ["E402"]
+
 [tool.complexipy]
 max-complexity-allowed = 10
-exclude = ["legacy", "pick_place"]
+exclude = ["**/legacy/**", "pick_place/**"]
 
 [build-system]
 requires = ["uv_build>=0.12.22,<0.13.0"]

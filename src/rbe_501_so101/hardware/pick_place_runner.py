@@ -424,13 +424,19 @@ class PhysicalPickPlaceRunner:
             if override_gripper is not None:
                 self._backend.set_gripper_rad(override_gripper)
             state = self._command_arm_toward(q_ref, state, ctx, phase, k, budget, check_grasp=check_grasp)
-            q_ff = self._planner.apply_gravity_ff(q_ref)
-            if float(np.max(np.abs(q_ff[:5] - state.qpos[:5]))) <= self._cfg.lag_gate_rad:
-                if idx + 1 < len(segment.waypoints_q):
-                    idx += 1
-                elif float(np.max(np.abs(q_ff[:5] - state.q_cmd[:5]))) <= 1e-3:
-                    return state
+            idx, reached_end = self._advance_lag_gate(q_ref, state, idx, len(segment.waypoints_q))
+            if reached_end:
+                return state
         raise PlanningError(f"{phase}_timeout")
+
+    def _advance_lag_gate(self, q_ref: np.ndarray, state: RobotState, idx: int, n_waypoints: int) -> tuple[int, bool]:
+        """Advance waypoint index once arm lag is within tolerance; return `(next_idx, segment_done)`."""
+        q_ff = self._planner.apply_gravity_ff(q_ref)
+        if float(np.max(np.abs(q_ff[:ARM_DOF] - state.arm_qpos))) > self._cfg.lag_gate_rad:
+            return idx, False
+        if idx + 1 < n_waypoints:
+            return idx + 1, False
+        return idx, float(np.max(np.abs(q_ff[:ARM_DOF] - state.arm_q_cmd))) <= 1e-3
 
     def _follow_segment_rl(
         self,

@@ -42,6 +42,32 @@ class _ZeroActionPolicy:
         return np.zeros(self._dim, dtype=np.float32)
 
 
+def _run_eval_episode(
+    env: gym.Env,
+    policy: ResidualPolicy,
+    seed: int,
+) -> tuple[bool, bool, float | None, float, float]:
+    """Execute one evaluation rollout and return `(grasped, success, xy_err_mm, return, shield_alpha)`."""
+    obs, _ = env.reset(seed=seed)
+    done = False
+    ep_ret = 0.0
+    info: dict[str, Any] = {}
+    while not done:
+        action = policy.predict(np.asarray(obs, dtype=np.float32))
+        obs, reward, terminated, truncated, info = env.step(action)
+        ep_ret += float(reward)
+        done = bool(terminated or truncated)
+    raw_xy = info.get("final_xy_error_mm")
+    xy_err = None if raw_xy is None else float(raw_xy)
+    return (
+        bool(info.get("grasped", False)),
+        bool(info.get("success", False)),
+        xy_err,
+        ep_ret,
+        float(info.get("mean_shield_alpha", 1.0)),
+    )
+
+
 def evaluate_policy_on_factory(
     env_factory: Callable[[int], Callable[[], gym.Env]],
     policy: ResidualPolicy | None,
@@ -61,23 +87,15 @@ def evaluate_policy_on_factory(
     for idx in range(n_episodes):
         env = env_factory(seed_offset + idx)()
         try:
-            obs, _ = env.reset(seed=seed_offset + idx)
-            done = False
-            ep_ret = 0.0
-            info: dict[str, Any] = {}
-            while not done:
-                action = active_policy.predict(np.asarray(obs, dtype=np.float32))
-                obs, reward, terminated, truncated, info = env.step(action)
-                ep_ret += float(reward)
-                done = bool(terminated or truncated)
-            grasps.append(bool(info.get("grasped", False)))
-            successes.append(bool(info.get("success", False)))
-            if info.get("final_xy_error_mm") is not None:
-                xy_errs.append(float(info["final_xy_error_mm"]))
-            alphas.append(float(info.get("mean_shield_alpha", 1.0)))
-            returns.append(ep_ret)
+            grasped, succeeded, xy_err, ep_ret, alpha = _run_eval_episode(env, active_policy, seed_offset + idx)
         finally:
             env.close()
+        grasps.append(grasped)
+        successes.append(succeeded)
+        if xy_err is not None:
+            xy_errs.append(xy_err)
+        returns.append(ep_ret)
+        alphas.append(alpha)
 
     return TaskEvalSummary(
         label=label,

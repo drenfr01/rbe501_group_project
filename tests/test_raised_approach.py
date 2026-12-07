@@ -23,11 +23,11 @@ def test_alignment_correction_is_bounded_and_opposes_measured_error():
 
 def test_disabled_acquisition_options_reproduce_old_actions():
     """The experiment must preserve the previous baseline byte-for-byte in intent."""
-    from rbe_501_so101.legacy.control.raised_approach import RaisedApproach
+    from rbe_501_so101.envs.pick_lift_env import SO101PickLiftEnv
     from rbe_501_so101.legacy.control.aligned_pick_lift import AlignedPickLift
+    from rbe_501_so101.legacy.control.raised_approach import RaisedApproach
     from rbe_501_so101.legacy.rl.calibrated_pick_lift import outer_wrist_motion
     from scripts.sim2real.analyze.pick_lift_calibration import make_config
-    from rbe_501_so101.envs.pick_lift_env import SO101PickLiftEnv
 
     env = SO101PickLiftEnv(cfg=make_config(.01, True))
     try:
@@ -46,9 +46,9 @@ def test_disabled_acquisition_options_reproduce_old_actions():
 
 def test_acquisition_abort_keeps_jaw_open_despite_lift_guard():
     """An alignment rejection must not be overridden by the old guard's closing command."""
-    from rbe_501_so101.legacy.control.raised_approach import RaisedApproach, AcquisitionGuard
-    from scripts.sim2real.analyze.pick_lift_calibration import make_config
     from rbe_501_so101.envs.pick_lift_env import SO101PickLiftEnv
+    from rbe_501_so101.legacy.control.raised_approach import AcquisitionGuard, RaisedApproach
+    from scripts.sim2real.analyze.pick_lift_calibration import make_config
 
     raw = SO101PickLiftEnv(cfg=make_config(.01, True))
     controller = RaisedApproach.for_env(raw)

@@ -4,6 +4,10 @@ import numpy as np
 import pytest
 
 from rbe_501_so101.config import HardwareConfig, JointMappingEntry, SimConfig
+from rbe_501_so101.hardware.joint_mapping import JointMap
+from rbe_501_so101.hardware.pose_check import PoseCheckResult
+from rbe_501_so101.hardware.sag import JointComplianceFit, SagSample, SagSession
+from rbe_501_so101.kinematics.gravity import GravityTorqueModel
 from rbe_501_so101.legacy.hardware.direction_errors import (
     DirectionalError,
     directional_errors,
@@ -18,10 +22,6 @@ from rbe_501_so101.legacy.hardware.figures import (
     plot_gain_sweep,
     plot_stiffness,
 )
-from rbe_501_so101.hardware.joint_mapping import JointMap
-from rbe_501_so101.hardware.pose_check import PoseCheckResult
-from rbe_501_so101.hardware.sag import JointComplianceFit, SagSample, SagSession
-from rbe_501_so101.kinematics.gravity import GravityTorqueModel
 
 SIM = SimConfig()
 IDENTITY_HW = HardwareConfig(joint_map=tuple(JointMappingEntry() for _ in SIM.arm_joints))

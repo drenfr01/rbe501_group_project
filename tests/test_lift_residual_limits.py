@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from rbe_501_so101.legacy.rl.lift_residual_limits import ResidualLimits, limited_residual, accept_prediction
+from rbe_501_so101.legacy.rl.lift_residual_limits import ResidualLimits, accept_prediction, limited_residual
 
 
 def test_acquisition_and_gripper_are_protected():
@@ -26,8 +26,8 @@ def test_clearance_and_holding_reject_unsafe_predictions():
 
 def test_zero_residual_preserves_script_and_prediction_does_not_mutate_physics():
     """The opt-in envelope must leave the reference motion exactly reproducible."""
-    from rbe_501_so101.legacy.rl.limited_lift_training import LimitedLiftPreset, make_env
     from rbe_501_so101.legacy.rl.calibrated_pick_lift import make_env as legacy_env
+    from rbe_501_so101.legacy.rl.limited_lift_training import LimitedLiftPreset, make_env
 
     preset = LimitedLiftPreset()
     env, baseline = make_env(preset), legacy_env(preset.base)
@@ -49,6 +49,7 @@ def test_zero_residual_preserves_script_and_prediction_does_not_mutate_physics()
 def test_v2_repository_round_trip_and_old_policy_still_loads(tmp_path):
     """New serialization must not invalidate the failed v1 experiment."""
     from pathlib import Path
+
     from rbe_501_so101.config import TrainConfig
     from rbe_501_so101.legacy.rl.calibrated_pick_lift import LiftPresetRepository
     from rbe_501_so101.legacy.rl.limited_lift_training import LimitedLiftPreset, LimitedLiftRepository
@@ -64,8 +65,9 @@ def test_v2_repository_round_trip_and_old_policy_still_loads(tmp_path):
 def test_predicted_height_drop_falls_back_to_script():
     """The holding check must actually filter a proposal, not only report it."""
     from unittest.mock import patch
-    from rbe_501_so101.legacy.rl.limited_lift_training import LimitedLiftPreset, make_env
+
     from rbe_501_so101.legacy.rl.lift_residual_limits import PosePrediction
+    from rbe_501_so101.legacy.rl.limited_lift_training import LimitedLiftPreset, make_env
 
     env = make_env(LimitedLiftPreset())
     try:

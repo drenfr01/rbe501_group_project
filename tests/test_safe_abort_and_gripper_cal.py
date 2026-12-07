@@ -20,7 +20,6 @@ from rbe_501_so101.config import (
     SimConfig,
 )
 from rbe_501_so101.envs.grasp_model import build_grasp_model
-from rbe_501_so101.kinematics.model_indices import ModelIndices
 from rbe_501_so101.hardware.bus import FakeJointBus
 from rbe_501_so101.hardware.clock import FakeClock
 from rbe_501_so101.hardware.gripper_calibration import (
@@ -34,10 +33,11 @@ from rbe_501_so101.hardware.gripper_calibration import (
 )
 from rbe_501_so101.hardware.joint_mapping import JointMap
 from rbe_501_so101.hardware.real_backend import LeRobotSo101Backend
-from rbe_501_so101.safety.monitor import SafetyAbort, SafetyAbortSeverity, SafetyMonitor
 from rbe_501_so101.hardware.types import MotorStatus
 from rbe_501_so101.kinematics import PositionIKSolver
+from rbe_501_so101.kinematics.model_indices import ModelIndices
 from rbe_501_so101.kinematics.pinch_ik import PinchIKSolver
+from rbe_501_so101.safety.monitor import SafetyAbort, SafetyAbortSeverity, SafetyMonitor
 
 
 def _phys_grasp_setup():
@@ -120,7 +120,6 @@ def test_soft_abort_from_low_grasp_pose_lifts_vertically_before_folding_to_rest(
         bus, jmap, safety, kin, model, sim_cfg, hw, FakeClock(), home_deg=tuple(np.rad2deg(q_low))
     )
     backend.reset(np.random.default_rng(0))
-    start_z = float(kin.forward(q_low)[2])
     sent_before = len(bus.sent)
 
     backend.close()

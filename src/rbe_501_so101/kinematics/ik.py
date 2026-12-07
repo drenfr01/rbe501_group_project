@@ -9,7 +9,8 @@ import numpy as np
 
 from rbe_501_so101.core.config import SimConfig
 from rbe_501_so101.core.types import JointLimits
-from rbe_501_so101.kinematics.config import IKConfig, PAN_PROBE_RAD as PAN_PROBE_RAD
+from rbe_501_so101.kinematics.config import PAN_PROBE_RAD as PAN_PROBE_RAD
+from rbe_501_so101.kinematics.config import IKConfig
 from rbe_501_so101.kinematics.model_indices import ModelIndices
 
 CARTESIAN_DIM = 3

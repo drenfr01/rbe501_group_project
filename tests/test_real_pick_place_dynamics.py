@@ -9,7 +9,6 @@ import numpy as np
 import pytest
 
 from rbe_501_so101.config import (
-    DEFAULT_CALIBRATION_FILE,
     PhysicalEnvironmentConfig,
     RealPickPlaceDynamicsConfig,
     resolve_project_path,

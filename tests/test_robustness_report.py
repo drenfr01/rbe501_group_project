@@ -3,8 +3,8 @@
 import json
 
 from rbe_501_so101.config import RobustnessConfig
-from rbe_501_so101.rl.robustness import TRAINED, SweepResult, classify_correction, transfer_decision
 from rbe_501_so101.legacy.rl.robustness_report import RobustnessReport, robustness_readme, write_plots
+from rbe_501_so101.rl.robustness import TRAINED, SweepResult, classify_correction, transfer_decision
 
 
 def _result(controller: str, parameter: str, value: float, mean_mm: float, sat: float | None = None) -> SweepResult:

@@ -11,8 +11,14 @@ import numpy as np
 
 from rbe_501_so101.backends.sim.config import (
     DEFAULT_MAX_GRIPPER_STEP_RAD as DEFAULT_MAX_GRIPPER_STEP_RAD,
+)
+from rbe_501_so101.backends.sim.config import (
     FREE_DOF_DIM as FREE_DOF_DIM,
+)
+from rbe_501_so101.backends.sim.config import (
     FREE_QPOS_DIM as FREE_QPOS_DIM,
+)
+from rbe_501_so101.backends.sim.config import (
     SOLID_CUBE_INERTIA_DIVISOR as SOLID_CUBE_INERTIA_DIVISOR,
 )
 from rbe_501_so101.backends.sim.grasp_model import FIXED_PAD_GEOM, MOVING_PAD_GEOM, build_multi_cube_grasp_model

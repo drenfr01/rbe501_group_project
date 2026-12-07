@@ -9,16 +9,15 @@ import pytest
 
 from rbe_501_so101.app.wiring import build_physical_planner
 from rbe_501_so101.config import (
+    SIM_PAN_AXIS_XY,
     PhysicalEnvironmentConfig,
     PhysicalPickPlaceConfig,
-    SIM_PAN_AXIS_XY,
 )
 from rbe_501_so101.envs.types import JointLimits
 from rbe_501_so101.perception.geometry import Pose
 from rbe_501_so101.planning import (
     LinearTimeScaler,
     MinimumJerkTimeScaler,
-    PhysicalTrajectoryPlanner,
     PlanningError,
     TimeScaler,
     TrapezoidalTimeScaler,

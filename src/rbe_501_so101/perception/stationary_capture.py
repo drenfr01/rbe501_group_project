@@ -15,7 +15,6 @@ from rbe_501_so101.config import (
     CubeCvConfig,
     CubeDetectorMode,
     PhysicalEnvironmentConfig,
-    PhysicalPickPlaceConfig,
 )
 from rbe_501_so101.core.config import StationaryCaptureConfig as StationaryCaptureConfig
 from rbe_501_so101.core.geometry import FrameId, FramePose

@@ -142,6 +142,7 @@ def test_stationary_capturer_flushes_source_before_each_capture_batch() -> None:
 def test_save_annotated_capture_writes_and_overwrites_jpeg(tmp_path) -> None:
     """Debug park-photo saver creates parent dirs, draws tag overlays, and overwrites cleanly."""
     import cv2
+
     from rbe_501_so101.perception.detection import Detection
 
     out_path = tmp_path / "nested" / "latest_park_photo.jpg"
@@ -244,6 +245,7 @@ def test_stationary_capturer_selects_dominant_pure_source_on_mixed_burst() -> No
 def test_usb_estimate_source_saves_snapshot_on_failure_and_skips_tag1_in_cv_only(tmp_path) -> None:
     """`UsbEstimateSource` always writes snapshot via `try/finally` and omits Tag 1 in `cv_only` mode."""
     from pathlib import Path
+
     from rbe_501_so101.config import CubeDetectorMode
     from rbe_501_so101.perception.camera import CameraFrame, intrinsics
     from rbe_501_so101.perception.stationary_capture import UsbEstimateSource

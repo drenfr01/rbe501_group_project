@@ -1,6 +1,5 @@
 """Measured setup parsing and camera-only UI without hardware or simulated truth fallback."""
 
-from dataclasses import replace
 import json
 from pathlib import Path
 
@@ -9,14 +8,14 @@ import pytest
 
 cv2 = pytest.importorskip("cv2")
 
-from scripts.perception.usb_camera import cli_parser, overlay_rgb, save_capture
 from rbe_501_so101.perception.calibration import Calibration, CalibrationRepository
 from rbe_501_so101.perception.camera import CameraFrame, intrinsics
 from rbe_501_so101.perception.detection import Detection, TagDetector, square_corners, tag_image
 from rbe_501_so101.perception.geometry import Pose
-from rbe_501_so101.perception.localization import LocalizationConfig, LocalizationError
-from rbe_501_so101.perception.physical_setup import PhysicalSetup, MEASURED_STATUS
-from rbe_501_so101.perception.planar import PlaneConfig, PlanarLocalizer
+from rbe_501_so101.perception.localization import LocalizationConfig
+from rbe_501_so101.perception.physical_setup import MEASURED_STATUS, PhysicalSetup
+from rbe_501_so101.perception.planar import PlanarLocalizer, PlaneConfig
+from scripts.perception.usb_camera import cli_parser, overlay_rgb, save_capture
 
 
 def setup_file(folder):

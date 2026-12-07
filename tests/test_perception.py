@@ -6,9 +6,9 @@ import pytest
 pytest.importorskip("cv2")
 
 from rbe_501_so101.perception.camera import CameraConfig, intrinsics, look_at
-from rbe_501_so101.perception.geometry import Pose, cube_tags
 from rbe_501_so101.perception.detection import TagDetector, tag_image
-from rbe_501_so101.perception.localization import Localizer, LocalizationError
+from rbe_501_so101.perception.geometry import Pose, cube_tags
+from rbe_501_so101.perception.localization import LocalizationError, Localizer
 
 
 def test_intrinsics_and_camera_axes():
@@ -49,6 +49,7 @@ def test_missing_anchor_does_not_fallback():
 def test_tag_detector_recovers_small_foreshortened_tag_via_upscaled_fallback():
     """Small obliquely viewed 15 mm cube tags missed at 1x APRILTAG are recovered by 2x SUBPIX fallback."""
     import cv2
+
     from rbe_501_so101.perception.camera import CameraFrame
 
     tag = tag_image(1, 256)

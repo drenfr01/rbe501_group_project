@@ -123,25 +123,45 @@ class JawIKSolver(PinchIKSolver):
         """Preserve free-position raising/lifting; apply the oracle objective to acquisition."""
         if not top_down:
             return super().solve(goal, q_init, False)
-        if self.desired_axis is not None:
-            seeded = self._oriented_from(goal, q_init)
-            if seeded.converged() and seeded.tilt_rad <= self._cfg.tilt_tolerance_rad:
-                self.last_result = seeded
-                return seeded
+        seeded = self._try_seeded_oriented(goal, q_init)
+        if seeded is not None:
+            self.last_result = seeded
+            return seeded
         nominal = super().solve(goal, q_init, True)
-        if self.desired_axis is None:
-            _, rotation = self.tcp_pose(nominal.q)
-            bearing = float(np.arctan2(rotation[1, 0], rotation[0, 0]))
-            self.desired_axis = nearest_face_axis(self.cube_yaw(), bearing)
+        self._ensure_desired_axis(nominal.q)
         candidates = [nominal.q, q_init.copy(), *self._restarts(goal, q_init)]
-        best = self._oriented_from(goal, candidates[0])
-        def _score(res: JawIKResult) -> float:
-            return res.error_m / self._cfg.tolerance_m + res.axis_error_rad / self.jaw_cfg.axis_tolerance_rad
+        best = self._best_oriented_candidate(goal, candidates)
+        self.last_result = best
+        return best
 
+    def _try_seeded_oriented(self, goal: np.ndarray, q_init: np.ndarray) -> JawIKResult | None:
+        """Return an immediately converged oriented solution from `q_init` when an axis is cached."""
+        if self.desired_axis is None:
+            return None
+        seeded = self._oriented_from(goal, q_init)
+        if seeded.converged() and seeded.tilt_rad <= self._cfg.tilt_tolerance_rad:
+            return seeded
+        return None
+
+    def _ensure_desired_axis(self, q_nominal: np.ndarray) -> None:
+        """Lazily align `desired_axis` to the cube face nearest the nominal jaw heading."""
+        if self.desired_axis is not None:
+            return
+        _, rotation = self.tcp_pose(q_nominal)
+        bearing = float(np.arctan2(rotation[1, 0], rotation[0, 0]))
+        self.desired_axis = nearest_face_axis(self.cube_yaw(), bearing)
+
+    def _best_oriented_candidate(self, goal: np.ndarray, candidates: list[np.ndarray]) -> JawIKResult:
+        """Evaluate candidate seed postures until convergence or lowest normalized error."""
+        best = self._oriented_from(goal, candidates[0])
         for start in candidates[1:]:
             if best.converged():
                 break
             result = self._oriented_from(goal, start)
-            best = result if _score(result) < _score(best) else best
-        self.last_result = best
+            if self._candidate_score(result) < self._candidate_score(best):
+                best = result
         return best
+
+    def _candidate_score(self, res: JawIKResult) -> float:
+        """Dimensionless weighted sum of Cartesian position and jaw-axis errors."""
+        return res.error_m / self._cfg.tolerance_m + res.axis_error_rad / self.jaw_cfg.axis_tolerance_rad

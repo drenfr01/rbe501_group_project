@@ -5,11 +5,11 @@ import pytest
 
 cv2 = pytest.importorskip("cv2")
 
-from scripts.perception import camera_demo
+from rbe_501_so101.legacy.perception import visualization as viz
 from rbe_501_so101.perception.camera import CameraFrame
 from rbe_501_so101.perception.geometry import Pose
 from rbe_501_so101.perception.localization import SceneEstimate
-from rbe_501_so101.legacy.perception import visualization as viz
+from scripts.perception import camera_demo
 
 
 def setup_overlay():
