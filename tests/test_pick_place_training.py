@@ -5,8 +5,8 @@ from dataclasses import replace
 import pytest
 
 from rbe_501_so101.config import TrainConfig
-from rbe_501_so101.envs.pick_place_config import PickPlaceConfig
-from rbe_501_so101.rl.pick_place_training import PickPlaceRepository
+from rbe_501_so101.legacy.envs.pick_place_config import PickPlaceConfig
+from rbe_501_so101.legacy.rl.pick_place_training import PickPlaceRepository
 
 
 def test_full_task_preset_roundtrip_and_no_overwrite(tmp_path) -> None:

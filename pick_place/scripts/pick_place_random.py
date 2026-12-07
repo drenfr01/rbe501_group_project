@@ -8,7 +8,7 @@ Same range as the fixed-mass run's heaviest cube, so the two runs differ only in
 """
 
 from rbe_501_so101.config import ObjectMassConfig
-from rbe_501_so101.pick_place.env import PlaceRun, run_cli
+from rbe_501_so101.legacy.pick_place.env import PlaceRun, run_cli
 
 MIN_KG, MAX_KG = 0.05, 1.0
 

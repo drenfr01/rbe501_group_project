@@ -134,11 +134,13 @@ class JawIKSolver(PinchIKSolver):
             self.desired_axis = nearest_face_axis(self.cube_yaw(), bearing)
         candidates = [nominal.q, q_init.copy(), *self._restarts(goal, q_init)]
         best = self._oriented_from(goal, candidates[0])
+        def _score(res: JawIKResult) -> float:
+            return res.error_m / self._cfg.tolerance_m + res.axis_error_rad / self.jaw_cfg.axis_tolerance_rad
+
         for start in candidates[1:]:
             if best.converged():
                 break
             result = self._oriented_from(goal, start)
-            score = lambda r: r.error_m / self._cfg.tolerance_m + r.axis_error_rad / self.jaw_cfg.axis_tolerance_rad
-            best = result if score(result) < score(best) else best
+            best = result if _score(result) < _score(best) else best
         self.last_result = best
         return best

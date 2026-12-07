@@ -2,8 +2,8 @@
 
 import numpy as np
 
-from rbe_501_so101.control.scripted_pick_lift import Phase
-from rbe_501_so101.control.timed_oracle_acquisition import TimingConfig, make_timed_env, settling_phase
+from rbe_501_so101.legacy.control.scripted_pick_lift import Phase
+from rbe_501_so101.legacy.control.timed_oracle_acquisition import TimingConfig, make_timed_env, settling_phase
 
 
 def test_settling_has_a_deadline_and_preserves_real_time_dwell() -> None:
@@ -20,7 +20,7 @@ def test_settling_has_a_deadline_and_preserves_real_time_dwell() -> None:
 def test_recorded_grid_timeout_is_repaired_without_relaxing_gates() -> None:
     """The arm must keep settling after step 100 and lift within the original horizon."""
     from dataclasses import replace
-    from rbe_501_so101.rl.cartesian_zero_training import CartesianZeroPreset
+    from rbe_501_so101.legacy.rl.cartesian_zero_training import CartesianZeroPreset
     from scripts.sim2real.analyze.pick_lift_coverage import DiagnosticPlacer, PoseCase
 
     preset = CartesianZeroPreset()
@@ -48,7 +48,7 @@ def test_recorded_grid_timeout_is_repaired_without_relaxing_gates() -> None:
 
 def test_alignment_failure_aborts_open_at_deadline() -> None:
     """Extra settling time must not bypass failed measured alignment or freeze real time."""
-    from rbe_501_so101.rl.cartesian_zero_training import CartesianZeroPreset
+    from rbe_501_so101.legacy.rl.cartesian_zero_training import CartesianZeroPreset
 
     env = make_timed_env(CartesianZeroPreset())
     try:
@@ -71,7 +71,7 @@ def test_alignment_failure_aborts_open_at_deadline() -> None:
 def test_missing_contacts_cannot_release_lift() -> None:
     """A closing command cannot substitute for sensed stable two-pad contact."""
     from dataclasses import replace
-    from rbe_501_so101.rl.cartesian_zero_training import CartesianZeroPreset
+    from rbe_501_so101.legacy.rl.cartesian_zero_training import CartesianZeroPreset
 
     env = make_timed_env(CartesianZeroPreset())
     backend = env.unwrapped.backend

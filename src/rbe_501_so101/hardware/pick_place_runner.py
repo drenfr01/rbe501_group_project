@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
-from enum import StrEnum
 import json
 import math
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -26,12 +26,6 @@ from rbe_501_so101.envs.real_pick_place_obs import (
     RealPickPlaceObservationBuilder,
     ResidualPolicy,
 )
-from rbe_501_so101.planning import (
-    PhysicalTrajectoryPlanner,
-    PlannedPickPlace,
-    PlannedSegment,
-    PlanningError,
-)
 from rbe_501_so101.envs.types import RobotState
 from rbe_501_so101.hardware.gripper_calibration import GripperCalibration
 from rbe_501_so101.hardware.pick_place_guards import (
@@ -46,6 +40,12 @@ from rbe_501_so101.hardware.protocols import GraspHardwareBackend
 from rbe_501_so101.hardware.safety import SafetyAbort
 from rbe_501_so101.perception.localization import LocalizationError
 from rbe_501_so101.perception.stationary_capture import StationarySceneCapturer, StationarySceneResult
+from rbe_501_so101.planning import (
+    PhysicalTrajectoryPlanner,
+    PlannedPickPlace,
+    PlannedSegment,
+    PlanningError,
+)
 
 
 class RungMode(StrEnum):
@@ -156,7 +156,7 @@ class TrialArtifactRepository:
 
     def save(self, result: PhysicalTrialResult, tag: str = "") -> Path:
         """Persist `result` under a timestamped directory and return the JSON path."""
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        stamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
         suffix = f"_{tag}" if tag else ""
         folder = self.base_dir / f"{stamp}_{result.rung}{suffix}"
         folder.mkdir(parents=True, exist_ok=True)

@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from rbe_501_so101.config import TrainConfig
-from rbe_501_so101.rl.cartesian_zero_training import CartesianZeroPreset, CartesianZeroRepository, make_env
+from rbe_501_so101.legacy.rl.cartesian_zero_training import CartesianZeroPreset, CartesianZeroRepository, make_env
 
 
 def test_preset_round_trip_and_new_directory_only(tmp_path):
@@ -25,7 +25,7 @@ def test_preset_round_trip_and_new_directory_only(tmp_path):
 @pytest.mark.parametrize("mass", [.005, .01])
 def test_zero_residual_matches_validated_sequence(mass):
     """Every observation must match the original 200-step scripted replay."""
-    from rbe_501_so101.control.gripper_closing import ClosingProfile
+    from rbe_501_so101.legacy.control.gripper_closing import ClosingProfile
     from scripts.sim2real.analyze.gripper_closing_check import build_end_to_end
 
     preset = CartesianZeroPreset()

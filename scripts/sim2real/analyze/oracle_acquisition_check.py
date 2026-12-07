@@ -8,9 +8,9 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from rbe_501_so101.control.oracle_acquisition import make_oracle_env
+from rbe_501_so101.legacy.control.oracle_acquisition import make_oracle_env
 from rbe_501_so101.kinematics.oracle_jaw_ik import JawIKConfig
-from rbe_501_so101.rl.cartesian_zero_training import CartesianZeroRepository, make_env, snapshot
+from rbe_501_so101.legacy.rl.cartesian_zero_training import CartesianZeroRepository, make_env, snapshot
 from scripts.sim2real.analyze.calibrated_lift_pilot import ZeroResidual, write
 from scripts.sim2real.analyze.cartesian_disturbance import fingerprints, interval, RobustnessProtocol
 from scripts.sim2real.analyze.pick_lift_coverage import CoverageProtocol, DiagnosticPlacer, PoseCase, cases, measure

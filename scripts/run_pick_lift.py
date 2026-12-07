@@ -7,8 +7,8 @@ from pathlib import Path
 import gymnasium as gym
 
 from rbe_501_so101.config import ObjectMassConfig, PickLiftEvalConfig, TrainConfig
-from rbe_501_so101.control import ScriptedPickLift
-from rbe_501_so101.rl.pick_lift import EpisodePolicy, load_policy, load_run, make_pick_lift_env
+from rbe_501_so101.legacy.control.scripted_pick_lift import ScriptedPickLift
+from rbe_501_so101.legacy.rl.pick_lift import EpisodePolicy, load_policy, load_run, make_pick_lift_env
 
 M_TO_CM = 100.0
 

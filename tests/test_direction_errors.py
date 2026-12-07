@@ -4,14 +4,14 @@ import numpy as np
 import pytest
 
 from rbe_501_so101.config import HardwareConfig, JointMappingEntry, SimConfig
-from rbe_501_so101.hardware.direction_errors import (
+from rbe_501_so101.legacy.hardware.direction_errors import (
     DirectionalError,
     directional_errors,
     opposite_arrival_bands,
     pull_sign,
     visit_errors,
 )
-from rbe_501_so101.hardware.figures import (
+from rbe_501_so101.legacy.hardware.figures import (
     BandSeries,
     plot_direction_errors,
     plot_friction_bands,

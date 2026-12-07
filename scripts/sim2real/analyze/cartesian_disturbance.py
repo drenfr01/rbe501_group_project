@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from rbe_501_so101.rl.cartesian_zero_training import CartesianZeroRepository, load_policy, make_env
+from rbe_501_so101.legacy.rl.cartesian_zero_training import CartesianZeroRepository, load_policy, make_env
 from scripts.sim2real.analyze.acquisition_holding_checks import (
     HoldingProtocol, Pulse, force_at, holding_metrics, physical_state, temporary_force,
 )

@@ -9,6 +9,18 @@ from rbe_501_so101.config import SimConfig
 from rbe_501_so101.envs.model_indices import ModelIndices
 
 
+def compensate(
+    q: np.ndarray,
+    gravity_torque: np.ndarray,
+    kp: np.ndarray,
+    limits: np.ndarray,
+    maximum: float,
+) -> np.ndarray:
+    """Bound ``q_cmd = q_ideal + gravity_torque / kp`` to correction and joint limits."""
+    correction = np.clip(gravity_torque / kp, -maximum, maximum)
+    return np.clip(q + correction, limits[:, 0], limits[:, 1])
+
+
 class GravityTorqueModel:
     """`qfrc_bias` at a pose with zero velocity: the torque each actuator must supply to hold it.
 

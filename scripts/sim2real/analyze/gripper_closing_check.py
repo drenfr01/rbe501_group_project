@@ -10,11 +10,11 @@ import numpy as np
 import torch
 
 from rbe_501_so101.config import PickLiftEvalConfig
-from rbe_501_so101.control.cartesian_descent import CartesianDescent, CartesianGuard, DescentConfig
-from rbe_501_so101.control.gripper_closing import ClosingLatch, ClosingProfile, closing_action
-from rbe_501_so101.control.scripted_pick_lift import PhaseTarget
+from rbe_501_so101.legacy.control.cartesian_descent import CartesianDescent, CartesianGuard, DescentConfig
+from rbe_501_so101.legacy.control.gripper_closing import ClosingLatch, ClosingProfile, closing_action
+from rbe_501_so101.legacy.control.scripted_pick_lift import PhaseTarget
 from rbe_501_so101.envs.grasp_model import FIXED_PAD_GEOM, MOVING_PAD_GEOM
-from rbe_501_so101.envs.grasp_servo_backend import GraspServoBackend
+from rbe_501_so101.legacy.envs.grasp_servo_backend import GraspServoBackend
 from rbe_501_so101.envs.model_indices import descendant_body_ids
 from rbe_501_so101.envs.pick_lift_env import SO101PickLiftEnv
 from scripts.sim2real.analyze.acquisition_holding_checks import pad_record, physical_state

@@ -15,12 +15,12 @@ import numpy as np
 import torch
 
 from rbe_501_so101.config import PickLiftEvalConfig, ScriptedPickLiftConfig, TrainConfig
-from rbe_501_so101.control import ScriptedPickLift
-from rbe_501_so101.control.guarded_pick_lift import GuardedLift
-from rbe_501_so101.envs.grasp_servo_backend import GraspServoBackend
+from rbe_501_so101.legacy.control.scripted_pick_lift import ScriptedPickLift
+from rbe_501_so101.legacy.control.guarded_pick_lift import GuardedLift
+from rbe_501_so101.legacy.envs.grasp_servo_backend import GraspServoBackend
 from rbe_501_so101.envs.pick_lift_env import SO101PickLiftEnv
-from rbe_501_so101.rl.pick_lift import load_policy, load_run
-from rbe_501_so101.rl.residual import ResidualPickLift
+from rbe_501_so101.legacy.rl.pick_lift import load_policy, load_run
+from rbe_501_so101.legacy.rl.residual import ResidualPickLift
 from scripts.sim2real.analyze.pick_lift_calibration import (
     CONTROLLERS, evaluate_episode, input_hashes, make_config, summarize,
 )

@@ -28,7 +28,7 @@ from rbe_501_so101.hardware.sag import SagRepository
 from rbe_501_so101.hardware.sag_analysis import SagAnalysis, analyze_session, calibration_from_analysis, sag_readme
 from rbe_501_so101.provenance import begin_run, experiment_dir
 from rbe_501_so101.reports import publish_figure
-from rbe_501_so101.rl.plots import plot_real_sag
+from rbe_501_so101.hardware.sag_plots import plot_real_sag
 
 PLOT_NAME = "real_sag.png"
 

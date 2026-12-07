@@ -37,12 +37,12 @@ from rbe_501_so101.config import (
     SimConfig,
     resolve_project_path,
 )
-from rbe_501_so101.hardware.direction_errors import VisitError, directional_errors, visit_errors
-from rbe_501_so101.hardware.figures import plot_gate
+from rbe_501_so101.legacy.hardware.direction_errors import VisitError, directional_errors, visit_errors
+from rbe_501_so101.legacy.hardware.figures import plot_gate
 from rbe_501_so101.hardware.joint_mapping import JointMap
 from rbe_501_so101.hardware.pose_check import PoseCheckRepository, PoseCheckResult
 from rbe_501_so101.hardware.sag import SagRepository, smallest_approach_deg
-from rbe_501_so101.hardware.sim_gate import GateResult, GateRow, directional_rows, visit_rows
+from rbe_501_so101.legacy.hardware.sim_gate import GateResult, GateRow, directional_rows, visit_rows
 from rbe_501_so101.hardware.sim_replay import ReplaySetup, replay_pose_check, replay_sag_session
 from rbe_501_so101.kinematics.gravity import GravityTorqueModel
 from rbe_501_so101.provenance import begin_run, experiment_dir

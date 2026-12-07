@@ -18,7 +18,7 @@ register(
     id=PICK_LIFT_ENV_ID,
     entry_point="rbe_501_so101.envs.pick_lift_env:SO101PickLiftEnv",
 )
-register(id=PICK_PLACE_ENV_ID, entry_point="rbe_501_so101.envs.pick_place_env:SO101PickPlaceEnv")
+register(id=PICK_PLACE_ENV_ID, entry_point="rbe_501_so101.legacy.envs.pick_place_env:SO101PickPlaceEnv")
 register(id=PICK_PLACE_REAL_ENV_ID, entry_point="rbe_501_so101.envs.pick_place_real_env:SO101PickPlaceRealEnv")
 
 __all__ = [

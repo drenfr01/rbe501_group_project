@@ -9,7 +9,7 @@ import numpy as np
 import torch
 
 from rbe_501_so101.envs.protocols import ObjectPlacer
-from rbe_501_so101.rl.cartesian_zero_training import CartesianZeroRepository, load_policy, make_env
+from rbe_501_so101.legacy.rl.cartesian_zero_training import CartesianZeroRepository, load_policy, make_env
 from scripts.sim2real.analyze.calibrated_lift_pilot import ZeroResidual, write
 from scripts.sim2real.analyze.cartesian_disturbance import fingerprints
 from scripts.sim2real.analyze.cartesian_zero_pilot import PilotEpisode, episode

@@ -9,7 +9,7 @@ import pytest
 pytest.importorskip("cv2")
 
 from rbe_501_so101.envs.types import GraspState, ObjectState
-from rbe_501_so101.perception.vision_control import InitialPoseFeedback
+from rbe_501_so101.legacy.perception.vision_control import InitialPoseFeedback
 
 
 def test_feedback_never_uses_hidden_cube_position():

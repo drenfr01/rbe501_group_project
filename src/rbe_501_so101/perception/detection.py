@@ -96,7 +96,7 @@ class TagDetector:
         if ids is None:
             return []
         result: list[Detection] = []
-        for tag_id, points in zip(ids.ravel(), corners):
+        for tag_id, points in zip(ids.ravel(), corners, strict=True):
             tid = int(tag_id)
             if tid not in sizes:
                 continue
@@ -112,7 +112,7 @@ class TagDetector:
         _, rotations, translations, _ = cv2.solvePnPGeneric(
             objects, corners, frame.intrinsic, frame.distortion, flags=cv2.SOLVEPNP_IPPE_SQUARE)
         candidates = []
-        for rvec, tvec in zip(rotations, translations):
+        for rvec, tvec in zip(rotations, translations, strict=True):
             rotation = cv2.Rodrigues(rvec)[0]
             if np.min((objects @ rotation.T + tvec.ravel())[:, 2]) <= 0:
                 continue

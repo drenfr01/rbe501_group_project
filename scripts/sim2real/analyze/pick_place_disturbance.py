@@ -8,8 +8,8 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from rbe_501_so101.envs.pick_place_env import SO101PickPlaceEnv
-from rbe_501_so101.rl.pick_place_training import PickPlaceRepository, load_policy
+from rbe_501_so101.legacy.envs.pick_place_env import SO101PickPlaceEnv
+from rbe_501_so101.legacy.rl.pick_place_training import PickPlaceRepository, load_policy
 from scripts.sim2real.analyze.acquisition_holding_checks import temporary_force
 from scripts.sim2real.analyze.calibrated_lift_pilot import write
 from scripts.sim2real.analyze.pick_place_pilot import ZeroPolicy
@@ -235,7 +235,7 @@ def assess(rows: list[CarryOutcome], pairs: list[dict], cfg: CarryProtocol) -> d
 def fingerprints(repo: PickPlaceRepository) -> dict[str, str]:
     """Protect exact full-task weights/statistics/config and runtime/model/calibration snapshot."""
     repo.load()
-    from rbe_501_so101.rl.pick_place_training import input_manifest
+    from rbe_501_so101.legacy.rl.pick_place_training import input_manifest
     hashes = input_manifest(repo.load())
     for path in (repo.path, repo.root / "seed_0/model.zip", repo.root / "seed_0/vecnormalize.pkl"):
         hashes[str(path)] = hashlib.sha256(path.read_bytes()).hexdigest()

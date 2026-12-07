@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from rbe_501_so101.control.aligned_pick_lift import MotionOptions
+from rbe_501_so101.legacy.control.aligned_pick_lift import MotionOptions
 from scripts.sim2real.analyze.pick_lift_calibration import input_hashes
 from scripts.sim2real.analyze.pick_lift_motion_ablation import VARIANTS, choose, evaluate, metrics, write, motion_options
 

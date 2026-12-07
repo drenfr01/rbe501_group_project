@@ -63,7 +63,7 @@ def test_zero_force_rollout_matches_existing_baseline():
     from scripts.sim2real.analyze.acquisition_holding_checks import holding_episode, HoldingProtocol, fixed_env
     from scripts.sim2real.analyze.calibrated_lift_pilot import ZeroResidual
     from scripts.sim2real.analyze.pick_lift_calibration import evaluate_episode
-    from rbe_501_so101.rl.limited_lift_training import LimitedLiftPreset
+    from rbe_501_so101.legacy.rl.limited_lift_training import LimitedLiftPreset
 
     env, baseline = fixed_env(LimitedLiftPreset(), .01), fixed_env(LimitedLiftPreset(), .01)
     try:

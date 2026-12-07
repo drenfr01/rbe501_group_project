@@ -11,7 +11,7 @@ from stable_baselines3 import SAC
 from stable_baselines3.common.env_checker import check_env
 
 from rbe_501_so101.config import PickLiftEvalConfig, TrainConfig
-from rbe_501_so101.rl.limited_lift_training import (
+from rbe_501_so101.legacy.rl.limited_lift_training import (
     LimitedLiftPreset, LimitedLiftRepository, factory, load_policy, make_env,
 )
 from rbe_501_so101.rl.training import train_with_factory

@@ -9,7 +9,7 @@ from scripts.perception import camera_demo
 from rbe_501_so101.perception.camera import CameraFrame
 from rbe_501_so101.perception.geometry import Pose
 from rbe_501_so101.perception.localization import SceneEstimate
-from rbe_501_so101.perception import visualization as viz
+from rbe_501_so101.legacy.perception import visualization as viz
 
 
 def setup_overlay():
@@ -49,7 +49,7 @@ def test_workspace_uses_explicit_table_height(monkeypatch, center_height):
         captured.append(np.asarray(points).copy())
         return original(points, *args, **kwargs)
     monkeypatch.setattr(viz.cv2, "projectPoints", capture)
-    from rbe_501_so101.perception.workspace import WorkspaceConfig
+    from rbe_501_so101.legacy.perception.workspace import WorkspaceConfig
     cfg = WorkspaceConfig(center_z_m=center_height)
     viz.draw_workspace(frame.image.copy(), frame, estimate, Pose.euler_z(0, [0, 0, 0]),
                        table_z_m=.42, workspace=cfg)

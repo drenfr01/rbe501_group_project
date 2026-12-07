@@ -16,7 +16,7 @@ from rbe_501_so101.config import (
 )
 from rbe_501_so101.envs import PICK_PLACE_REAL_ENV_ID
 from rbe_501_so101.envs.pick_place_real_env import SO101PickPlaceRealEnv
-from rbe_501_so101.rl.real_pick_place_obs import (
+from rbe_501_so101.legacy.rl.real_pick_place_obs import (
     OBS_SCALE_CART_ERR,
     OBS_SCALE_GFF,
     OBS_SCALE_LAG,

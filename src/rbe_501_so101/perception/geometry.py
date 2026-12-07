@@ -70,7 +70,7 @@ class TagSpec:
 def cube_tags(side_m: float = .025) -> tuple[TagSpec, ...]:
     """Cube +Z,+X,+Y,-X,-Y tags; side-tag y points up along cube +Z."""
     result = [TagSpec(1, .020, Pose.of(np.eye(3), [0, 0, side_m / 2]))]
-    for tag_id, normal in zip(range(2, 6), ([1, 0, 0], [0, 1, 0], [-1, 0, 0], [0, -1, 0])):
+    for tag_id, normal in zip(range(2, 6), ([1, 0, 0], [0, 1, 0], [-1, 0, 0], [0, -1, 0]), strict=True):
         z = np.asarray(normal, dtype=float)
         y = np.array([0., 0., 1.])
         rotation = np.column_stack([np.cross(y, z), y, z])

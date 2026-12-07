@@ -2,27 +2,27 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
 import math
+from dataclasses import asdict, dataclass
 from typing import Any
 
 import gymnasium as gym
-from gymnasium import spaces
 import numpy as np
+from gymnasium import spaces
 
 from rbe_501_so101.config import (
+    SIM_PAN_AXIS_XY,
     GripperConfig,
     PhysicalEnvironmentConfig,
     PhysicalPickPlaceConfig,
     RealPickPlaceRLConfig,
-    SIM_PAN_AXIS_XY,
 )
 from rbe_501_so101.envs.real_pick_place_backend import RealisticPickPlaceBackend
+from rbe_501_so101.envs.real_pick_place_obs import ACTIVE_PHASES, ARM_DOF, RealPickPlaceObservationBuilder
 from rbe_501_so101.envs.types import RobotState
 from rbe_501_so101.hardware.safety import SafetyAbort, SafetyMonitor
 from rbe_501_so101.perception.geometry import Pose
 from rbe_501_so101.planning import PhysicalTrajectoryPlanner, PlannedPickPlace, PlannedSegment, PlanningError
-from rbe_501_so101.envs.real_pick_place_obs import ACTIVE_PHASES, ARM_DOF, RealPickPlaceObservationBuilder
 
 
 @dataclass(frozen=True)

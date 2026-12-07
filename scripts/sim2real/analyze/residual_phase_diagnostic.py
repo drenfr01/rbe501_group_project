@@ -8,7 +8,7 @@ import numpy as np
 import torch
 
 from rbe_501_so101.config import PickLiftEvalConfig
-from rbe_501_so101.rl.calibrated_pick_lift import LiftPresetRepository, load_policy, make_env
+from rbe_501_so101.legacy.rl.calibrated_pick_lift import LiftPresetRepository, load_policy, make_env
 from scripts.sim2real.analyze.calibrated_lift_pilot import write
 from scripts.sim2real.analyze.replay_pick_lift import phase_at
 

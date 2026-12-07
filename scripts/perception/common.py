@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from rbe_501_so101.perception.camera import CameraConfig
-from rbe_501_so101.perception.scene import SceneConfig
+from rbe_501_so101.legacy.perception.scene import SceneConfig
 
 
 def parser(description: str) -> argparse.ArgumentParser:

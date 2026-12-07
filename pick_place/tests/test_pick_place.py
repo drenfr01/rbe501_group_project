@@ -9,7 +9,7 @@ from gymnasium.utils.env_checker import check_env
 
 from rbe_501_so101.config import ObjectMassConfig, TrainConfig
 from rbe_501_so101.envs.types import GraspState, ObjectState, RobotState
-from rbe_501_so101.pick_place.env import (
+from rbe_501_so101.legacy.pick_place.env import (
     MassResult,
     PickPlaceReward,
     PlaceConfig,
@@ -27,7 +27,7 @@ from rbe_501_so101.pick_place.env import (
     trained_runs,
     train,
 )
-from rbe_501_so101.rl.pick_lift import RunInfo
+from rbe_501_so101.legacy.rl.pick_lift import RunInfo
 
 LIGHT_KG, HEAVY_KG = 0.05, 0.3
 FIXED_1KG = ObjectMassConfig(mode="fixed", fixed_kg=1.0)

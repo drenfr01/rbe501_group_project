@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import math
+from dataclasses import dataclass
 
 import cv2
 import numpy as np
 
-from rbe_501_so101.config import CubeCvConfig, PhysicalEnvironmentConfig, SIM_PAN_AXIS_XY
+from rbe_501_so101.config import SIM_PAN_AXIS_XY, CubeCvConfig, PhysicalEnvironmentConfig
 from rbe_501_so101.perception.camera import CameraFrame
 from rbe_501_so101.perception.cube_localizer import CubeLocalizationContext, CubePoseEstimate
 from rbe_501_so101.perception.geometry import Pose

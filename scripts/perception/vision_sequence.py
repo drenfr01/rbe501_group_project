@@ -10,12 +10,12 @@ import numpy as np
 
 from scripts.perception.common import create_output, parser, save_json, scene_config
 from scripts.perception.stationary_benchmark import set_destination, provenance
-from rbe_501_so101.control.scripted_pick_lift import Phase
+from rbe_501_so101.legacy.control.scripted_pick_lift import Phase
 from rbe_501_so101.perception.localization import LocalizationError
-from rbe_501_so101.perception.observation import ObservationConfig, validate_observation
-from rbe_501_so101.perception.session import VisionSession
-from rbe_501_so101.perception.vision_control import move_configuration, prepare_acquisition
-from rbe_501_so101.perception.workspace import WorkspaceConfig, sample_transfer
+from rbe_501_so101.legacy.perception.observation import ObservationConfig, validate_observation
+from rbe_501_so101.legacy.perception.session import VisionSession
+from rbe_501_so101.legacy.perception.vision_control import move_configuration, prepare_acquisition
+from rbe_501_so101.legacy.perception.workspace import WorkspaceConfig, sample_transfer
 
 
 def require_validation(path: Path) -> None:

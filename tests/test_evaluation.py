@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from rbe_501_so101.config import EnvOptions, RobustnessConfig, TrainConfig
-from rbe_501_so101.rl.cli import parse_args
+from rbe_501_so101.legacy.rl.cli import parse_args
 from rbe_501_so101.rl.evaluation import (
     EpisodeStats,
     EvalOverrides,

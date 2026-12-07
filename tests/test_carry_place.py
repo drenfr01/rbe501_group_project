@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from rbe_501_so101.control.carry_place import TransferConfig, destination, release_ready
+from rbe_501_so101.legacy.control.carry_place import TransferConfig, destination, release_ready
 
 
 def test_destination_is_distinct_and_preserves_reachable_radius() -> None:
@@ -28,9 +28,9 @@ def test_release_requires_support_position_and_low_speed() -> None:
 def test_recorded_cube_is_carried_released_and_left_on_table() -> None:
     """Require physical placement after retreat, not merely moving while still grasped."""
     from dataclasses import replace
-    from rbe_501_so101.control.carry_place import CarryPlace
-    from rbe_501_so101.control.timed_oracle_acquisition import make_timed_env
-    from rbe_501_so101.rl.cartesian_zero_training import CartesianZeroPreset
+    from rbe_501_so101.legacy.control.carry_place import CarryPlace
+    from rbe_501_so101.legacy.control.timed_oracle_acquisition import make_timed_env
+    from rbe_501_so101.legacy.rl.cartesian_zero_training import CartesianZeroPreset
 
     preset = CartesianZeroPreset()
     preset = replace(preset, base=replace(preset.base, mass=replace(preset.base.mass, mode="fixed", fixed_kg=.01)))
@@ -48,9 +48,9 @@ def test_recorded_cube_is_carried_released_and_left_on_table() -> None:
 
 def test_unsupported_release_is_rejected_without_opening() -> None:
     """An acquired airborne cube cannot trigger the intentional-release phase."""
-    from rbe_501_so101.control.carry_place import CarryPlace
-    from rbe_501_so101.control.timed_oracle_acquisition import make_timed_env
-    from rbe_501_so101.rl.cartesian_zero_training import CartesianZeroPreset
+    from rbe_501_so101.legacy.control.carry_place import CarryPlace
+    from rbe_501_so101.legacy.control.timed_oracle_acquisition import make_timed_env
+    from rbe_501_so101.legacy.rl.cartesian_zero_training import CartesianZeroPreset
 
     env = make_timed_env(CartesianZeroPreset())
     sequence = CarryPlace(env)

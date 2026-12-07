@@ -49,7 +49,7 @@ from rbe_501_so101.rl.robustness import (
     transfer_decision,
     working_range,
 )
-from rbe_501_so101.rl.robustness_report import RobustnessReport, robustness_readme, write_plots
+from rbe_501_so101.legacy.rl.robustness_report import RobustnessReport, robustness_readme, write_plots
 
 DEFAULT_MODEL_DIR = Path("checkpoints/reach_1m_residual_ik")
 SPEED = "speed_scale"

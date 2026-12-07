@@ -16,10 +16,10 @@ from stable_baselines3.common.env_checker import check_env
 
 from rbe_501_so101.config import TrainConfig
 from rbe_501_so101.envs import PICK_PLACE_ENV_ID
-from rbe_501_so101.envs.pick_place_config import PickPlaceConfig
-from rbe_501_so101.envs.pick_place_env import SO101PickPlaceEnv
-from rbe_501_so101.rl.pick_place_training import PickPlaceRepository, factory, load_policy, snapshot
-from rbe_501_so101.rl.cartesian_zero_training import CartesianZeroRepository
+from rbe_501_so101.legacy.envs.pick_place_config import PickPlaceConfig
+from rbe_501_so101.legacy.envs.pick_place_env import SO101PickPlaceEnv
+from rbe_501_so101.legacy.rl.pick_place_training import PickPlaceRepository, factory, load_policy, snapshot
+from rbe_501_so101.legacy.rl.cartesian_zero_training import CartesianZeroRepository
 from rbe_501_so101.rl.training import train_with_factory
 from scripts.sim2real.analyze.calibrated_lift_pilot import artifact_hashes, training_history, write
 from scripts.sim2real.analyze.cartesian_disturbance import fingerprints

@@ -16,11 +16,11 @@ from scripts.perception.common import create_output, parser, save_json, scene_co
 from rbe_501_so101.perception.detection import square_corners
 from rbe_501_so101.perception.geometry import Pose, rotation_error
 from rbe_501_so101.perception.localization import LocalizationError
-from rbe_501_so101.perception.observation import ObservationConfig, validate_observation
-from rbe_501_so101.perception.scene import STICKER_OFFSET_M, body_pose, opencv_camera_pose
-from rbe_501_so101.perception.session import VisionSession
-from rbe_501_so101.perception.visualization import annotate
-from rbe_501_so101.perception.workspace import TransferSample, WorkspaceConfig, sample_transfer
+from rbe_501_so101.legacy.perception.observation import ObservationConfig, validate_observation
+from rbe_501_so101.legacy.perception.scene import STICKER_OFFSET_M, body_pose, opencv_camera_pose
+from rbe_501_so101.legacy.perception.session import VisionSession
+from rbe_501_so101.legacy.perception.visualization import annotate
+from rbe_501_so101.legacy.perception.workspace import TransferSample, WorkspaceConfig, sample_transfer
 
 
 def set_destination(session: VisionSession, target: np.ndarray) -> None:

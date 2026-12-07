@@ -2,8 +2,8 @@
 
 import numpy as np
 
-from rbe_501_so101.control.aligned_pick_lift import AlignedPickLift, MotionOptions, quarter_turn_error, compensate
-from rbe_501_so101.control import ScriptedPickLift
+from rbe_501_so101.legacy.control.aligned_pick_lift import AlignedPickLift, MotionOptions, quarter_turn_error, compensate
+from rbe_501_so101.legacy.control.scripted_pick_lift import ScriptedPickLift
 from rbe_501_so101.envs.pick_lift_env import SO101PickLiftEnv
 
 

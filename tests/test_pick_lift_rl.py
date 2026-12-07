@@ -15,8 +15,8 @@ from rbe_501_so101.config import (
     ResidualConfig,
     TrainConfig,
 )
-from rbe_501_so101.control import ScriptedPickLift
-from rbe_501_so101.rl.pick_lift import (
+from rbe_501_so101.legacy.control.scripted_pick_lift import ScriptedPickLift
+from rbe_501_so101.legacy.rl.pick_lift import (
     MassResult,
     ResidualPickLift,
     RunInfo,
@@ -27,7 +27,7 @@ from rbe_501_so101.rl.pick_lift import (
     pick_lift_factory,
     train_pick_lift_seed,
 )
-from rbe_501_so101.rl.pick_lift_cli import parse_args
+from rbe_501_so101.legacy.rl.pick_lift_cli import parse_args
 from rbe_501_so101.rl.checkpoint import TrainingCheckpoint
 
 LIGHT = ObjectMassConfig(mode="fixed", fixed_kg=0.05)

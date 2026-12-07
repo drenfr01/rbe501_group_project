@@ -35,7 +35,7 @@ from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 
 from rbe_501_so101.config import ObjectMassConfig, SimConfig  # noqa: E402
 from rbe_501_so101.envs.model_indices import descendant_body_ids  # noqa: E402
-from rbe_501_so101.pick_place.env import (  # noqa: E402
+from rbe_501_so101.legacy.pick_place.env import (  # noqa: E402
     CHECKPOINTS,
     PlaceConfig,
     PlaceRun,
@@ -44,8 +44,8 @@ from rbe_501_so101.pick_place.env import (  # noqa: E402
     make_env,
     trained_runs,
 )
-from rbe_501_so101.pick_place.torque import ELBOW, HOLDING_PHASES, LIFT, RATED_NM, STALL_NM, ArmStatics  # noqa: E402
-from rbe_501_so101.pick_place.torque import FeedforwardPickPlace  # noqa: E402
+from rbe_501_so101.legacy.pick_place.torque import ELBOW, HOLDING_PHASES, LIFT, RATED_NM, STALL_NM, ArmStatics  # noqa: E402
+from rbe_501_so101.legacy.pick_place.torque import FeedforwardPickPlace  # noqa: E402
 
 OUT = CHECKPOINTS / "videos"
 WIDTH, HEIGHT = 640, 480

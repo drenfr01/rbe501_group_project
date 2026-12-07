@@ -45,7 +45,7 @@ def test_ineligible_acquisition_is_not_a_disturbance_win() -> None:
 
 def test_zero_force_probe_preserves_v3_physics_exactly() -> None:
     """Evaluation instrumentation must reproduce the original unforced trajectory."""
-    from rbe_501_so101.rl.cartesian_zero_training import CartesianZeroPreset, make_env
+    from rbe_501_so101.legacy.rl.cartesian_zero_training import CartesianZeroPreset, make_env
     from scripts.sim2real.analyze.calibrated_lift_pilot import ZeroResidual
 
     env, reference = make_env(CartesianZeroPreset()), make_env(CartesianZeroPreset())

@@ -19,7 +19,7 @@ from rbe_501_so101.perception.localization import LocalizationError
 from rbe_501_so101.perception.physical_setup import PhysicalSetup
 from rbe_501_so101.perception.planar import PlanarLocalizer
 from rbe_501_so101.perception.usb_camera import UsbCamera, enumerate_cameras
-from rbe_501_so101.perception.visualization import draw_cube_center, draw_tag, text_panel
+from rbe_501_so101.perception.overlay import draw_cube_center, draw_tag, text_panel
 
 BACKENDS = {"auto": cv2.CAP_ANY, "dshow": cv2.CAP_DSHOW, "msmf": cv2.CAP_MSMF, "v4l2": cv2.CAP_V4L2}
 

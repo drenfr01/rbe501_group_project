@@ -26,14 +26,14 @@ import mujoco
 import numpy as np
 
 from rbe_501_so101.config import HardwareConfig, ReachTaskConfig, SagFitConfig, SimConfig, resolve_project_path
-from rbe_501_so101.hardware.direction_errors import (
+from rbe_501_so101.legacy.hardware.direction_errors import (
     DirectionalError,
     VisitError,
     directional_errors,
     opposite_arrival_bands,
     visit_errors,
 )
-from rbe_501_so101.hardware.figures import (
+from rbe_501_so101.legacy.hardware.figures import (
     BandSeries,
     plot_direction_errors,
     plot_friction_bands,
