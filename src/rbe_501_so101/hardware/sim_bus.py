@@ -95,8 +95,10 @@ class SimJointBus:
         """Model joint limits converted to LeRobot units."""
         limits = self._backend.joint_limits()
         n = self._n_arm
-        low = self._map.to_lerobot(np.append(limits.lower, self._backend.command[n]))
-        high = self._map.to_lerobot(np.append(limits.upper, self._backend.command[n]))
+        grip_fn = getattr(self._backend, "gripper_limits_rad", None)
+        g_low, g_high = grip_fn() if callable(grip_fn) else (self._backend.command[n], self._backend.command[n])
+        low = self._map.to_lerobot(np.append(limits.lower, g_low))
+        high = self._map.to_lerobot(np.append(limits.upper, g_high))
         return {k.removesuffix(".pos"): (min(low[k], high[k]), max(low[k], high[k])) for k in low}
 
     def close(self) -> None:

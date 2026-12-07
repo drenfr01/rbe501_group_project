@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any
+
+from rbe_501_so101.app.envs import make_pick_place_env
+from rbe_501_so101.config import RealPickPlaceRLConfig
 from rbe_501_so101.core.protocols import TaskPlugin
+from rbe_501_so101.tasks.pick_place.task import PickPlaceTask
+from rbe_501_so101.tasks.skills.kit import SkillKit
 
 
 class TaskRegistry:
@@ -27,3 +34,32 @@ class TaskRegistry:
     def list_tasks(self) -> tuple[str, ...]:
         """Return registered task names in sorted order."""
         return tuple(sorted(self._plugins))
+
+
+def _build_pick_place_task(
+    *,
+    skills: SkillKit | None = None,
+    calibration_provenance: dict[str, Any] | None = None,
+    policy_info: dict[str, Any] | None = None,
+) -> PickPlaceTask:
+    """Factory creating `PickPlaceTask` with injected shared `SkillKit`."""
+    return PickPlaceTask(
+        skills=skills or SkillKit.default(),
+        calibration_provenance=calibration_provenance,
+        policy_info=policy_info,
+    )
+
+
+def default_task_registry() -> TaskRegistry:
+    """Return a `TaskRegistry` populated with all built-in SO-101 manipulation tasks."""
+    registry = TaskRegistry()
+    registry.register(
+        TaskPlugin(
+            name="pick_place",
+            default_rl_config=RealPickPlaceRLConfig,
+            build_env_factory=make_pick_place_env,
+            build_task=_build_pick_place_task,
+            default_trials_dir=Path("data/trials"),
+        )
+    )
+    return registry
