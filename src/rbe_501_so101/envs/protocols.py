@@ -4,32 +4,28 @@ from typing import Protocol, runtime_checkable
 
 import numpy as np
 
-from rbe_501_so101.envs.types import GraspState, JointLimits, PickLiftRewardTerms, RewardTerms, RobotState
+from rbe_501_so101.core.protocols import (
+    ForwardKinematics,
+    GraspBackend,
+    JointGoalSolver,
+    RobotBackend,
+)
+from rbe_501_so101.core.types import GraspState, RobotState
+from rbe_501_so101.envs.types import PickLiftRewardTerms, RewardTerms
 
-
-@runtime_checkable
-class RobotBackend(Protocol):
-    """Interface for any SO-101 (simulated or physical) driven by joint commands."""
-
-    def reset(self, rng: np.random.Generator) -> RobotState:
-        """Return the robot to its home pose and report the resulting state."""
-        ...
-
-    def apply_delta(self, delta_arm_rad: np.ndarray) -> None:
-        """Add a relative change to the commanded arm joint angles."""
-        ...
-
-    def step(self) -> RobotState:
-        """Advance one control period under the current command."""
-        ...
-
-    def joint_limits(self) -> JointLimits:
-        """Return the arm joint position limits."""
-        ...
-
-    def close(self) -> None:
-        """Release all resources held by the backend."""
-        ...
+__all__ = [
+    "ActionMapper",
+    "ForwardKinematics",
+    "GraspBackend",
+    "JointGoalSolver",
+    "ObjectPlacer",
+    "PickLiftRewardFunction",
+    "Renderable",
+    "RewardFunction",
+    "RobotBackend",
+    "TargetMarker",
+    "TargetSampler",
+]
 
 
 @runtime_checkable
@@ -51,23 +47,6 @@ class Renderable(Protocol):
 
     def is_open(self) -> bool:
         """Return False once a human viewer window has been closed."""
-        ...
-
-
-class ForwardKinematics(Protocol):
-    """Maps a full joint vector (arm joints, then gripper) to the gripper-site position."""
-
-    def forward(self, q: np.ndarray) -> np.ndarray:
-        """World-frame gripper-site XYZ (m)."""
-        ...
-
-
-@runtime_checkable
-class JointGoalSolver(Protocol):
-    """Maps a Cartesian target to arm joint angles (e.g. inverse kinematics)."""
-
-    def joint_goal(self, target: np.ndarray, q_init: np.ndarray) -> np.ndarray:
-        """Return arm joint angles (rad) that place the gripper site at `target`."""
         ...
 
 
@@ -102,23 +81,6 @@ class RewardFunction(Protocol):
         prev_action: np.ndarray,
     ) -> RewardTerms:
         """Return the decomposed reward for one step."""
-        ...
-
-
-@runtime_checkable
-class GraspBackend(RobotBackend, Protocol):
-    """A robot backend that can also place an object, drive the gripper, and sense the grasp."""
-
-    def place_object(self, p_s: np.ndarray, yaw_rad: float, mass_kg: float) -> None:
-        """Put the object at rest at p_s with the given yaw and mass."""
-        ...
-
-    def apply_gripper_delta(self, delta_rad: float) -> None:
-        """Add a relative change to the commanded gripper angle."""
-        ...
-
-    def grasp_state(self) -> GraspState:
-        """Robot, pinch point, object, and whether both finger pads touch the object."""
         ...
 
 

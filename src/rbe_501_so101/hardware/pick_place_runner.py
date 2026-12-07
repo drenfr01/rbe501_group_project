@@ -37,7 +37,6 @@ from rbe_501_so101.hardware.pick_place_guards import (
     RuntimeAnomalyDetector,
 )
 from rbe_501_so101.hardware.protocols import GraspHardwareBackend
-from rbe_501_so101.hardware.safety import SafetyAbort
 from rbe_501_so101.perception.localization import LocalizationError
 from rbe_501_so101.perception.stationary_capture import StationarySceneCapturer, StationarySceneResult
 from rbe_501_so101.planning import (
@@ -46,6 +45,7 @@ from rbe_501_so101.planning import (
     PlannedSegment,
     PlanningError,
 )
+from rbe_501_so101.safety.monitor import SafetyAbort
 
 
 class RungMode(StrEnum):
@@ -370,7 +370,7 @@ class PhysicalPickPlaceRunner:
         """Execute Guarded Move lowering inside the 8 mm guard window until touchdown or floor + relax."""
         ctrl = GuardedLoweringController(plan.dest_world_m[2], self._cfg)
         q_wp = plan.lower_approach.waypoints_q[-1].copy()
-        _, rot = self._planner._solver.tcp_pose(q_wp)
+        _, rot = self._planner.tcp_pose(q_wp)
         jaw_axis = np.array([rot[0, 0], rot[1, 0], 0.0], dtype=float)
         jaw_axis /= max(float(np.linalg.norm(jaw_axis)), 1e-9)
         z_cmd = float(plan.lower_approach.waypoints_xyz[-1][2])

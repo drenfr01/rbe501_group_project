@@ -6,7 +6,7 @@ import mujoco
 import numpy as np
 
 from rbe_501_so101.config import SimConfig
-from rbe_501_so101.envs.model_indices import ModelIndices
+from rbe_501_so101.kinematics.model_indices import ModelIndices
 
 
 def compensate(

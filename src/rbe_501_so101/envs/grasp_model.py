@@ -6,7 +6,7 @@ import mujoco
 import numpy as np
 
 from rbe_501_so101.config import ContactSolverConfig, GripperConfig, ObjectConfig, SimConfig
-from rbe_501_so101.envs.model_indices import apply_table_z_to_spec
+from rbe_501_so101.kinematics.model_indices import apply_table_z_to_spec
 
 FIXED_PAD_GEOM = "fixed_finger_pad"
 MOVING_PAD_GEOM = "moving_finger_pad"

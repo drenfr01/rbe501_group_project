@@ -20,13 +20,13 @@ from rbe_501_so101.config import (
     resolve_project_path,
 )
 from rbe_501_so101.envs.calibration import ActuatorCalibration
-from rbe_501_so101.envs.model_indices import table_clearance_z
 from rbe_501_so101.envs.perturbed_backend import PerturbedBackend
 from rbe_501_so101.envs.pick_lift_backend import MujocoPickLiftBackend
 from rbe_501_so101.envs.servo_effects import ServoEffectsBackend, StictionParams
 from rbe_501_so101.envs.types import GraspState, JointLimits, RobotState
 from rbe_501_so101.kinematics import PositionIKSolver
 from rbe_501_so101.kinematics.gravity import GravityTorqueModel
+from rbe_501_so101.kinematics.model_indices import table_clearance_z
 
 
 @dataclass(frozen=True)
@@ -132,24 +132,7 @@ class RealisticPickPlaceBackend:
 
     def sync_to_pose(self, q_full: np.ndarray) -> RobotState:
         """Teleport MuJoCo and servo/delay queues cleanly to `q_full` (for replay or hover-start resets)."""
-        q = np.asarray(q_full, dtype=float).copy()
-        n = self.inner.ids.n_arm
-        self.inner.data.qpos[self.inner.ids.qpos_adr] = q
-        self.inner.data.qvel[self.inner.ids.dof_adr] = 0.0
-        self.inner.data.ctrl[self.inner.ids.actuator_ids] = q
-        self.inner._q_cmd = q.copy()
-        mujoco.mj_forward(self.inner.model, self.inner.data)
-        self._servo._command = q[:n].copy()
-        self._servo._goal = q[:n].copy()
-        self._servo._target = q[:n].copy()
-        self._servo._inner_cmd = q.copy()
-        self._servo._q = q.copy()
-        self._arm._queue.clear()
-        for _ in range(self._arm.delay_steps):
-            self._arm._queue.append(np.zeros(n))
-        self._arm._pending = np.zeros(n)
-        self._arm._prev_q = q.copy()
-        self._state = RobotState(qpos=q, qvel=np.zeros_like(q), q_cmd=q.copy(), tcp_pos=self._arm._fk.forward(q))
+        self._state = self._arm.sync_to_pose(q_full)
         return self._state
 
     def joint_limits(self) -> JointLimits:

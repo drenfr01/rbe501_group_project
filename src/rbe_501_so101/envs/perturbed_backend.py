@@ -45,6 +45,16 @@ class PerturbedBackend(BackendWrapper):
         self._prev_q = None
         return self._perturb(state)
 
+    def sync_to_pose(self, q_full: np.ndarray) -> RobotState:
+        """Teleport inner backend and flush command-delay queues cleanly to `q_full`."""
+        state = self.inner.sync_to_pose(q_full)
+        q = np.asarray(state.qpos, dtype=float).copy()
+        n_arm = len(self.inner.joint_limits().lower)
+        self._queue = deque(np.zeros(n_arm) for _ in range(self.delay_steps))
+        self._pending = np.zeros(n_arm)
+        self._prev_q = q.copy()
+        return RobotState(qpos=q, qvel=np.zeros_like(q), q_cmd=state.q_cmd.copy(), tcp_pos=self._fk.forward(q))
+
     def apply_delta(self, delta_arm_rad: np.ndarray) -> None:
         """Accumulate this step's command change."""
         self._pending = self._pending + np.asarray(delta_arm_rad, dtype=float)

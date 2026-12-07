@@ -5,7 +5,7 @@ import pytest
 
 from rbe_501_so101.config import GripperConfig, ObjectConfig, PinchIKConfig, SimConfig
 from rbe_501_so101.envs.grasp_model import build_grasp_model
-from rbe_501_so101.envs.model_indices import ModelIndices
+from rbe_501_so101.kinematics.model_indices import ModelIndices
 from rbe_501_so101.kinematics.pinch_ik import PinchIKSolver, skew
 
 SIM = SimConfig(parked_bodies=())

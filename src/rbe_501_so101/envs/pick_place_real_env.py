@@ -17,12 +17,13 @@ from rbe_501_so101.config import (
     PhysicalPickPlaceConfig,
     RealPickPlaceRLConfig,
 )
+from rbe_501_so101.core.geometry import Pose
+from rbe_501_so101.core.types import RobotState
 from rbe_501_so101.envs.real_pick_place_backend import RealisticPickPlaceBackend
 from rbe_501_so101.envs.real_pick_place_obs import ACTIVE_PHASES, ARM_DOF, RealPickPlaceObservationBuilder
-from rbe_501_so101.envs.types import RobotState
-from rbe_501_so101.hardware.safety import SafetyAbort, SafetyMonitor
-from rbe_501_so101.perception.geometry import Pose
+from rbe_501_so101.kinematics.model_indices import ModelIndices, load_sim_model
 from rbe_501_so101.planning import PhysicalTrajectoryPlanner, PlannedPickPlace, PlannedSegment, PlanningError
+from rbe_501_so101.safety.monitor import SafetyAbort, SafetyMonitor
 
 
 @dataclass(frozen=True)
@@ -61,11 +62,15 @@ class SO101PickPlaceRealEnv(gym.Env[np.ndarray, np.ndarray]):
         self._pan_base_x = float(SIM_PAN_AXIS_XY[0] - env_cfg.robot_mount_pos_m[0])
 
         self._backend = RealisticPickPlaceBackend(env_cfg, rl_cfg.dynamics, gripper_cfg, render_mode=render_mode)
+        sim_cfg = env_cfg.sim_config()
+        planner_model = load_sim_model(sim_cfg)
+        planner_ids = ModelIndices.from_model(planner_model, sim_cfg)
+        planner_safety = SafetyMonitor(planner_model, planner_ids, sim_cfg, env_cfg.safety_config(manipulation=True))
         self._planner = PhysicalTrajectoryPlanner.from_environment(
-            env_cfg, pp_cfg, joint_limits=self._backend.joint_limits()
+            env_cfg, pp_cfg, joint_limits=self._backend.joint_limits(), safety=planner_safety
         )
         self._safety = SafetyMonitor(
-            self._backend.model, self._backend.ids, env_cfg.sim_config(), env_cfg.safety_config(manipulation=True)
+            self._backend.model, self._backend.ids, sim_cfg, env_cfg.safety_config(manipulation=True)
         )
         self._obs_builder = RealPickPlaceObservationBuilder(rl_cfg.history_len)
         self.action_space = spaces.Box(-1.0, 1.0, shape=(ARM_DOF,), dtype=np.float32)

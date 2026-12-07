@@ -31,13 +31,13 @@ from rbe_501_so101.config import (
     SimConfig,
     resolve_project_path,
 )
-from rbe_501_so101.envs.model_indices import load_sim_model
+from rbe_501_so101.kinematics.model_indices import load_sim_model
 from rbe_501_so101.hardware.bus import JointBus, LeRobotJointBus
 from rbe_501_so101.hardware.clock import Clock
 from rbe_501_so101.hardware.joint_mapping import JointMap, pos_key
 from rbe_501_so101.hardware.operator import ABORT_KEY, TerminalKeys, redraw
-from rbe_501_so101.hardware.path_safety import MM_PER_M, preflight
-from rbe_501_so101.hardware.safety import SafetyAbort, SafetyMonitor
+from rbe_501_so101.safety.path_safety import MM_PER_M, preflight
+from rbe_501_so101.safety.monitor import SafetyAbort, SafetyMonitor
 from rbe_501_so101.hardware.sag import RecordedPose, SagRepository, SagSession
 from rbe_501_so101.hardware.sag_procedure import (
     GravityAwareOffsets,

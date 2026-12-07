@@ -81,7 +81,7 @@ def test_oracle_controller_preserves_model_and_acquisition_guard() -> None:
 def test_planar_axis_jaw_ik_reaches_extended_rotated_pose() -> None:
     """With `planar_axis=True`, 5-DOF IK reaches r=290 mm at 45 deg cube yaw within tilt & XY yaw bounds."""
     from rbe_501_so101.config import GripperConfig, PhysicalEnvironmentConfig, PinchIKConfig, SIM_PAN_AXIS_XY
-    from rbe_501_so101.envs.model_indices import ModelIndices, load_sim_model
+    from rbe_501_so101.kinematics.model_indices import ModelIndices, load_sim_model
 
     env_cfg = PhysicalEnvironmentConfig()
     model = load_sim_model(env_cfg.sim_config())

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import json
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -10,9 +11,13 @@ import numpy as np
 
 from rbe_501_so101.config import PhysicalEnvironmentConfig, RealPickPlaceDynamicsConfig
 from rbe_501_so101.envs.real_pick_place_backend import RealisticPickPlaceBackend
-from rbe_501_so101.hardware.pick_place_runner import TrialArtifactRepository
 
 INITIAL_CLAMP_FILTER_DEG = 10.0
+
+
+def _load_trial_json(path: Path) -> dict:
+    """Read a persisted trial JSON artifact directly without coupling to hardware runners."""
+    return dict(json.loads(path.read_text(encoding="utf-8")))
 
 
 @dataclass(frozen=True)
@@ -31,6 +36,7 @@ def evaluate_trial_replay(
     env_cfg: PhysicalEnvironmentConfig = PhysicalEnvironmentConfig(),
     dyn_cfg: RealPickPlaceDynamicsConfig = RealPickPlaceDynamicsConfig().for_nominal(),
     seed: int = 0,
+    trial_loader: Callable[[Path], dict] = _load_trial_json,
 ) -> ReplaySummary:
     """Replay recorded `q_cmd` traces through `RealisticPickPlaceBackend` and score against real `qpos`."""
     backend = RealisticPickPlaceBackend(env_cfg, dyn_cfg)
@@ -40,7 +46,7 @@ def evaluate_trial_replay(
     used_trials = 0
     try:
         for path in trial_paths:
-            trial = TrialArtifactRepository(path.parent).load(path)
+            trial = trial_loader(path)
             errs = _replay_one_trial(backend, trial, rng, phase_errs)
             if errs:
                 all_errs.extend(errs)

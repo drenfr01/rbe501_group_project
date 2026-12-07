@@ -1,0 +1,29 @@
+"""Task plugin registry mapping task names (e.g., `pick_place`, `stacking`) to `TaskPlugin`."""
+
+from __future__ import annotations
+
+from rbe_501_so101.core.protocols import TaskPlugin
+
+
+class TaskRegistry:
+    """In-memory registry of manipulation tasks sharing the SO-101 stack."""
+
+    def __init__(self) -> None:
+        self._plugins: dict[str, TaskPlugin] = {}
+
+    def register(self, plugin: TaskPlugin) -> None:
+        """Register one `TaskPlugin` under its unique `plugin.name`."""
+        if plugin.name in self._plugins:
+            raise ValueError(f"Task '{plugin.name}' is already registered")
+        self._plugins[plugin.name] = plugin
+
+    def get(self, name: str) -> TaskPlugin:
+        """Look up a registered task plugin by `name`, raising `KeyError` if absent."""
+        if name not in self._plugins:
+            known = ", ".join(sorted(self._plugins)) or "<none>"
+            raise KeyError(f"Unknown task '{name}'. Registered tasks: {known}")
+        return self._plugins[name]
+
+    def list_tasks(self) -> tuple[str, ...]:
+        """Return registered task names in sorted order."""
+        return tuple(sorted(self._plugins))

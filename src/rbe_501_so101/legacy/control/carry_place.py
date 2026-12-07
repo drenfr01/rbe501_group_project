@@ -8,7 +8,7 @@ import numpy as np
 from rbe_501_so101.config import PinchIKConfig
 from rbe_501_so101.legacy.control.aligned_pick_lift import compensate
 from rbe_501_so101.legacy.envs.grasp_servo_backend import GraspServoBackend
-from rbe_501_so101.envs.model_indices import descendant_body_ids
+from rbe_501_so101.kinematics.model_indices import descendant_body_ids
 from rbe_501_so101.kinematics.oracle_jaw_ik import JawIKSolver
 
 

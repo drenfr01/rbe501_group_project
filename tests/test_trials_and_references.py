@@ -12,7 +12,7 @@ from rbe_501_so101.hardware.clock import FakeClock
 from rbe_501_so101.hardware.joint_mapping import JointMap, pos_key
 from rbe_501_so101.hardware.real_backend import LeRobotSo101Backend
 from rbe_501_so101.hardware.references import ReferenceReading, ReferenceRepository, offset_from_reference
-from rbe_501_so101.hardware.safety import SafetyMonitor
+from rbe_501_so101.safety.monitor import SafetyMonitor
 from rbe_501_so101.legacy.hardware.trials import (
     RepeatabilityStats,
     TargetSummary,

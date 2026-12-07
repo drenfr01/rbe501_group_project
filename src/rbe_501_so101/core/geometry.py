@@ -1,0 +1,147 @@
+"""Rigid transforms and explicit coordinate-frame conversions (Layer 0, NumPy only)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import StrEnum
+
+import numpy as np
+
+
+class FrameId(StrEnum):
+    """Canonical coordinate frames used across perception, planning, and control."""
+
+    WORLD = "world"
+    ROBOT_MOUNT = "robot_mount"
+    CAMERA = "camera"
+
+
+@dataclass(frozen=True)
+class Pose:
+    """A homogeneous transform ``A_T_B`` mapping coordinates from frame B into frame A."""
+
+    matrix: np.ndarray
+
+    def __post_init__(self) -> None:
+        """Reject malformed or non-SE(3) transforms at construction time."""
+        value = np.asarray(self.matrix, dtype=float).copy()
+        if value.shape != (4, 4) or not np.all(np.isfinite(value)):
+            raise ValueError("Expected finite 4x4 pose")
+        if not np.allclose(value[3], [0, 0, 0, 1]):
+            raise ValueError("Invalid homogeneous row")
+        if not np.allclose(value[:3, :3].T @ value[:3, :3], np.eye(3), atol=1e-6):
+            raise ValueError("Rotation must be orthogonal")
+        if not np.isclose(np.linalg.det(value[:3, :3]), 1.0):
+            raise ValueError("Rotation must have positive determinant")
+        value.setflags(write=False)
+        object.__setattr__(self, "matrix", value)
+
+    @classmethod
+    def of(cls, rotation: np.ndarray, translation: object) -> Pose:
+        """Build ``A_T_B`` from rotation matrix ``R_AB`` and origin of B in A."""
+        value = np.eye(4)
+        value[:3, :3], value[:3, 3] = rotation, translation
+        return cls(value)
+
+    @classmethod
+    def euler_z(cls, yaw: float, translation: object) -> Pose:
+        """Build an upright SE(3) pose with Z-axis rotation `yaw` (radians)."""
+        c, s = np.cos(yaw), np.sin(yaw)
+        return cls.of(np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]), translation)
+
+    @property
+    def position(self) -> np.ndarray:
+        """Translation vector (m) in the destination frame."""
+        return self.matrix[:3, 3]
+
+    @property
+    def yaw(self) -> float:
+        """Yaw (rad) of the local X axis projected onto the destination XY plane."""
+        return float(np.arctan2(self.matrix[1, 0], self.matrix[0, 0]))
+
+    def inverse(self) -> Pose:
+        """Return the rigid inverse ``B_T_A`` without general matrix inversion."""
+        rotation = self.matrix[:3, :3].T
+        return Pose.of(rotation, -rotation @ self.position)
+
+    def __matmul__(self, other: Pose) -> Pose:
+        """Compose ``A_T_B @ B_T_C`` into ``A_T_C``."""
+        return Pose(self.matrix @ other.matrix)
+
+
+@dataclass(frozen=True)
+class FramePose:
+    """Rigid pose tagged with the coordinate frame in which it is expressed."""
+
+    frame: FrameId
+    pose: Pose
+
+    @property
+    def position(self) -> np.ndarray:
+        """Translation vector (m) in `self.frame`."""
+        return self.pose.position
+
+    @property
+    def yaw(self) -> float:
+        """Planar yaw (rad) in `self.frame`."""
+        return self.pose.yaw
+
+    @property
+    def matrix(self) -> np.ndarray:
+        """Underlying immutable 4x4 homogeneous transform."""
+        return self.pose.matrix
+
+
+class FrameConverter:
+    """Explicit converter between `FrameId.WORLD` and `FrameId.ROBOT_MOUNT`."""
+
+    def __init__(self, world_from_mount: Pose) -> None:
+        self._world_from_mount = world_from_mount
+        self._mount_from_world = world_from_mount.inverse()
+
+    @classmethod
+    def from_mount_position(cls, robot_mount_pos_m: tuple[float, float, float]) -> FrameConverter:
+        """Create a translation-only converter from the MuJoCo `robot_mount` origin."""
+        return cls(Pose.of(np.eye(3), robot_mount_pos_m))
+
+    def to_world(self, frame_pose: FramePose) -> FramePose:
+        """Express a `WORLD` or `ROBOT_MOUNT` pose in `FrameId.WORLD`."""
+        if frame_pose.frame is FrameId.WORLD:
+            return frame_pose
+        if frame_pose.frame is FrameId.ROBOT_MOUNT:
+            return FramePose(FrameId.WORLD, self._world_from_mount @ frame_pose.pose)
+        raise ValueError(f"Cannot convert pose in frame '{frame_pose.frame}' directly to WORLD")
+
+    def to_mount(self, frame_pose: FramePose) -> FramePose:
+        """Express a `WORLD` or `ROBOT_MOUNT` pose in `FrameId.ROBOT_MOUNT`."""
+        if frame_pose.frame is FrameId.ROBOT_MOUNT:
+            return frame_pose
+        if frame_pose.frame is FrameId.WORLD:
+            return FramePose(FrameId.ROBOT_MOUNT, self._mount_from_world @ frame_pose.pose)
+        raise ValueError(f"Cannot convert pose in frame '{frame_pose.frame}' directly to ROBOT_MOUNT")
+
+
+@dataclass(frozen=True)
+class TagSpec:
+    """Known fiducial tag mounting; tag +X right, +Y up, +Z outward from the printed face."""
+
+    tag_id: int
+    black_size_m: float
+    parent_from_tag: Pose
+
+
+def cube_tags(side_m: float = 0.025) -> tuple[TagSpec, ...]:
+    """Return canonical +Z, +X, +Y, -X, -Y cube face tag specs."""
+    result = [TagSpec(1, 0.020, Pose.of(np.eye(3), [0.0, 0.0, side_m / 2.0]))]
+    for tag_id, normal in zip(range(2, 6), ([1, 0, 0], [0, 1, 0], [-1, 0, 0], [0, -1, 0]), strict=True):
+        z = np.asarray(normal, dtype=float)
+        y = np.array([0.0, 0.0, 1.0])
+        rotation = np.column_stack([np.cross(y, z), y, z])
+        result.append(TagSpec(tag_id, 0.020, Pose.of(rotation, z * side_m / 2.0)))
+    return tuple(result)
+
+
+def rotation_error(a: Pose, b: Pose) -> float:
+    """Return full SO(3) geodesic rotation discrepancy (radians) between `a` and `b`."""
+    cosine = (np.trace(a.matrix[:3, :3].T @ b.matrix[:3, :3]) - 1.0) / 2.0
+    return float(np.arccos(np.clip(cosine, -1.0, 1.0)))

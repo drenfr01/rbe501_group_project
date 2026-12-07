@@ -38,7 +38,7 @@ from rbe_501_so101.envs.reach_env import SO101ReachEnv, task_home_deg
 from rbe_501_so101.envs.targets import SequenceTargetSampler
 from rbe_501_so101.envs.types import ObservationLayout
 from rbe_501_so101.hardware.operator import KeySource, OperatorAbortPolicy, ScriptedKeys, TerminalKeys
-from rbe_501_so101.hardware.safety import SafetyAbort
+from rbe_501_so101.safety.monitor import SafetyAbort
 from rbe_501_so101.hardware.session import build_real_backend, open_bus, robot_id_for
 from rbe_501_so101.legacy.hardware.trials import (
     EpisodeRecord,

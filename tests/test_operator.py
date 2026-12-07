@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from rbe_501_so101.hardware.operator import OperatorAbortPolicy, ScriptedKeys, TerminalKeys, redraw_text
-from rbe_501_so101.hardware.safety import SafetyAbort
+from rbe_501_so101.safety.monitor import SafetyAbort
 
 
 def test_terminal_keys_explain_windows_limitation(monkeypatch):

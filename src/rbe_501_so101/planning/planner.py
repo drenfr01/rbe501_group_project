@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 from typing import Self
 
@@ -17,13 +18,12 @@ from rbe_501_so101.config import (
     PinchIKConfig,
     resolve_project_path,
 )
-from rbe_501_so101.envs.calibration import ActuatorCalibration
-from rbe_501_so101.envs.model_indices import ModelIndices, load_sim_model
-from rbe_501_so101.envs.types import JointLimits
-from rbe_501_so101.hardware.safety import SafetyAbort, SafetyMonitor
+from rbe_501_so101.core.geometry import Pose
+from rbe_501_so101.core.protocols import SafetyChecker, TimeScaler
+from rbe_501_so101.core.types import JointLimits, PlannedPickPlace, PlannedSegment, PlanningError, SafetyAbort
 from rbe_501_so101.kinematics.gravity import GravityTorqueModel, compensate
+from rbe_501_so101.kinematics.model_indices import ModelIndices, load_sim_model
 from rbe_501_so101.kinematics.oracle_jaw_ik import JawIKConfig, JawIKSolver, nearest_face_axis
-from rbe_501_so101.perception.geometry import Pose
 from rbe_501_so101.planning.paths import (
     base_to_world_rest,
     cylindrical_arc_points,
@@ -31,9 +31,7 @@ from rbe_501_so101.planning.paths import (
     polar_around_pan,
     validate_workspace_point,
 )
-from rbe_501_so101.planning.protocols import TimeScaler
 from rbe_501_so101.planning.time_scaling import make_time_scaler, resample_joint_trajectory
-from rbe_501_so101.planning.types import PlannedPickPlace, PlannedSegment, PlanningError
 
 WRIST_ROLL_INDEX = 4
 SYMMETRIC_BRANCH_OFFSETS_RAD: tuple[float, ...] = (0.0, math.pi / 2.0, math.pi, -math.pi / 2.0)
@@ -46,7 +44,7 @@ class PhysicalTrajectoryPlanner:
         self,
         model: mujoco.MjModel,
         ids: ModelIndices,
-        safety: SafetyMonitor,
+        safety: SafetyChecker,
         env_cfg: PhysicalEnvironmentConfig,
         cfg: PhysicalPickPlaceConfig = PhysicalPickPlaceConfig(),
         kp: np.ndarray | None = None,
@@ -63,10 +61,14 @@ class PhysicalTrajectoryPlanner:
         self._kp = np.asarray(kp, dtype=float) if kp is not None else self._gravity.actuator_kp()
         self._p_b = np.array(GripperConfig().pinch_point_b(env_cfg.cube_side_m), dtype=float)
         self._solver = JawIKSolver(
-            model, ids, PinchIKConfig(), self._p_b, lambda: 0.0, JawIKConfig(planar_axis=True)
+            model,
+            ids,
+            PinchIKConfig(),
+            self._p_b,
+            lambda: 0.0,
+            JawIKConfig(planar_axis=True),
+            joint_limits=joint_limits,
         )
-        if joint_limits is not None:
-            self._solver._arm_range = np.column_stack([joint_limits.lower, joint_limits.upper])
         self._pan_axis_xy = np.array(SIM_PAN_AXIS_XY, dtype=float)
 
     @classmethod
@@ -77,12 +79,17 @@ class PhysicalTrajectoryPlanner:
         calibration_path: str | None = DEFAULT_CALIBRATION_FILE,
         joint_limits: JointLimits | None = None,
         scaler: TimeScaler | None = None,
+        safety: SafetyChecker | None = None,
     ) -> Self:
-        """Build planner on a shifted-table MuJoCo model with manipulation geom clearance."""
+        """Build planner on a shifted-table MuJoCo model using an injected `SafetyChecker`."""
+        if safety is None:
+            raise ValueError(
+                "safety (`SafetyChecker`) must be injected; use `rbe_501_so101.app.wiring.build_physical_planner` "
+                "for default SafetyMonitor wiring."
+            )
         sim_cfg = env_cfg.sim_config()
         model = load_sim_model(sim_cfg)
         ids = ModelIndices.from_model(model, sim_cfg)
-        safety = SafetyMonitor(model, ids, sim_cfg, env_cfg.safety_config(manipulation=True))
         default_kp = GravityTorqueModel(model, ids).actuator_kp()
         kp = _load_calibrated_kp(calibration_path, sim_cfg.arm_joints, default_kp)
         return cls(model, ids, safety, env_cfg, cfg, kp=kp, joint_limits=joint_limits, scaler=scaler)
@@ -91,6 +98,10 @@ class PhysicalTrajectoryPlanner:
         """World-frame pinch-point XYZ (m) for joint configuration `q`."""
         return self._solver.forward(q)
 
+    def tcp_pose(self, q: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """World-frame `(position_m, rotation_3x3)` of the gripper TCP site."""
+        return self._solver.tcp_pose(q)
+
     def apply_gravity_ff(self, q_ref: np.ndarray) -> np.ndarray:
         """Add bounded static gravity feedforward (`torque / kp`) to the 5 arm joints."""
         out = np.asarray(q_ref, dtype=float).copy()
@@ -98,7 +109,7 @@ class PhysicalTrajectoryPlanner:
             out[: self._ids.n_arm],
             self._gravity.torque(out),
             self._kp,
-            self._solver._arm_range,
+            self._solver.arm_range,
             self._cfg.gravity_correction_limit_rad,
         )
         return out
@@ -297,7 +308,7 @@ class PhysicalTrajectoryPlanner:
 
     def _wrist_roll_margin(self, plan: PlannedPickPlace) -> float:
         """Minimum distance (rad) from `wrist_roll` joint limits across all planned segments."""
-        low, high = (float(v) for v in self._solver._arm_range[WRIST_ROLL_INDEX])
+        low, high = (float(v) for v in self._solver.arm_range[WRIST_ROLL_INDEX])
         all_qs = (
             *plan.hover_cube.waypoints_q,
             *plan.descend.waypoints_q,
@@ -317,7 +328,7 @@ def _select_initial_axis(
     branch_offset: float,
 ) -> np.ndarray:
     """Choose the nearest cube-face jaw normal and optionally flip it by `branch_offset` (pi)."""
-    nominal = super(JawIKSolver, solver).solve(hover_xyz, q_seed, True)
+    nominal = solver.solve_nominal(hover_xyz, q_seed, True)
     _, rot = solver.tcp_pose(nominal.q)
     bearing = float(math.atan2(rot[1, 0], rot[0, 0]))
     axis = nearest_face_axis(cube_yaw, bearing)
@@ -338,4 +349,11 @@ def _load_calibrated_kp(
     resolved = resolve_project_path(calibration_path)
     if not resolved.exists():
         return default_kp
-    return ActuatorCalibration.load(resolved).kp_for(arm_joints, default_kp)
+    raw = json.loads(resolved.read_text(encoding="utf-8"))
+    by_joint = {entry["joint"]: entry.get("kp_nm_per_rad") for entry in raw.get("joints", ())}
+    out = np.asarray(default_kp, dtype=float).copy()
+    for i, name in enumerate(arm_joints):
+        kp_val = by_joint.get(name)
+        if kp_val is not None:
+            out[i] = float(kp_val)
+    return out

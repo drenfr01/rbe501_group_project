@@ -15,7 +15,7 @@ from scripts.sim2real.analyze.acquisition_holding_checks import (
 from scripts.sim2real.analyze.calibrated_lift_pilot import ZeroResidual, write
 from scripts.sim2real.analyze.cartesian_zero_pilot import protected_inputs
 from scripts.sim2real.analyze.raised_approach_check import touches_cube
-from rbe_501_so101.envs.model_indices import descendant_body_ids
+from rbe_501_so101.kinematics.model_indices import descendant_body_ids
 
 
 @dataclass(frozen=True)

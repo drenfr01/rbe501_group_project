@@ -12,9 +12,9 @@ from rbe_501_so101.config import (
     SimConfig,
 )
 from rbe_501_so101.envs.grasp_model import FIXED_PAD_GEOM, MOVING_PAD_GEOM, build_grasp_model
-from rbe_501_so101.envs.model_indices import table_clearance_z
 from rbe_501_so101.envs.mujoco_backend import MujocoSo101Backend, RenderMode
 from rbe_501_so101.envs.types import GraspState, ObjectState
+from rbe_501_so101.kinematics.model_indices import table_clearance_z
 
 FREE_QPOS_DIM = 7
 FREE_DOF_DIM = 6
