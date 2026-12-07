@@ -5,9 +5,9 @@ import numpy as np
 import pytest
 
 from rbe_501_so101.config import HardwareConfig, JointMappingEntry, SimConfig
-from rbe_501_so101.envs.model_indices import table_clearance_z
+from rbe_501_so101.kinematics.model_indices import table_clearance_z
 from rbe_501_so101.hardware.joint_mapping import JointMap
-from rbe_501_so101.hardware.safety import SafetyMonitor
+from rbe_501_so101.safety.monitor import SafetyMonitor
 
 SIM = SimConfig()
 GRIPPER_RANGE_RAD = (-0.17, 1.75)

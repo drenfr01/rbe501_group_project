@@ -33,13 +33,13 @@ from rbe_501_so101.config import (
     SimConfig,
     resolve_project_path,
 )
-from rbe_501_so101.envs.model_indices import load_sim_model
+from rbe_501_so101.kinematics.model_indices import load_sim_model
 from rbe_501_so101.hardware.bus import JointBus
 from rbe_501_so101.hardware.joint_mapping import JointMap
 from rbe_501_so101.hardware.operator import TerminalKeys
-from rbe_501_so101.hardware.path_safety import MM_PER_M, plan_path, preflight
+from rbe_501_so101.safety.path_safety import MM_PER_M, plan_path, preflight
 from rbe_501_so101.hardware.pose_check import PoseCheckRepository, PoseCheckResult, PoseCheckRunner
-from rbe_501_so101.hardware.safety import SafetyAbort, SafetyMonitor
+from rbe_501_so101.safety.monitor import SafetyAbort, SafetyMonitor
 from rbe_501_so101.hardware.session import open_bus, robot_id_for
 from rbe_501_so101.provenance import begin_run, experiment_dir, require_clean_tree, timestamped_suffix
 

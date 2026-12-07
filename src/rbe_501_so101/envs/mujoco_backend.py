@@ -9,8 +9,8 @@ import numpy as np
 
 from rbe_501_so101.config import DynamicsRandomizationConfig, RenderConfig, SimConfig
 from rbe_501_so101.envs.calibration import ActuatorCalibration
-from rbe_501_so101.envs.model_indices import ModelIndices, disable_body_collisions, load_sim_model, park_body
 from rbe_501_so101.envs.types import JointLimits, RobotState
+from rbe_501_so101.kinematics.model_indices import ModelIndices, disable_body_collisions, load_sim_model, park_body
 
 RenderMode = Literal["human", "rgb_array"]
 VIEWER_JOIN_TIMEOUT_S = 5.0
@@ -94,6 +94,16 @@ class MujocoSo101Backend:
         self._q_cmd = self._home.copy()
         self.data.qpos[self._ids.qpos_adr] = self._q_cmd
         self.data.ctrl[self._ids.actuator_ids] = self._q_cmd
+        mujoco.mj_forward(self.model, self.data)
+        return self._state()
+
+    def sync_to_pose(self, q_full: np.ndarray) -> RobotState:
+        """Teleport joints, commands, and zero velocities cleanly to `q_full`."""
+        q = np.asarray(q_full, dtype=float).copy()
+        self.data.qpos[self._ids.qpos_adr] = q
+        self.data.qvel[self._ids.dof_adr] = 0.0
+        self.data.ctrl[self._ids.actuator_ids] = q
+        self._q_cmd = q.copy()
         mujoco.mj_forward(self.model, self.data)
         return self._state()
 

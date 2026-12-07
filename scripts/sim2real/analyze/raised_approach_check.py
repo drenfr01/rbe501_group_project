@@ -11,7 +11,7 @@ import torch
 from rbe_501_so101.config import PickLiftEvalConfig
 from rbe_501_so101.legacy.control.raised_approach import AcquisitionGuard, ApproachConfig, RaisedApproach
 from rbe_501_so101.legacy.envs.grasp_servo_backend import GraspServoBackend
-from rbe_501_so101.envs.model_indices import descendant_body_ids
+from rbe_501_so101.kinematics.model_indices import descendant_body_ids
 from rbe_501_so101.envs.pick_lift_env import SO101PickLiftEnv
 from scripts.sim2real.analyze.acquisition_holding_checks import physical_state
 from scripts.sim2real.analyze.calibrated_lift_pilot import write

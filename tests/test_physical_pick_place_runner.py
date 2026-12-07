@@ -14,8 +14,9 @@ from rbe_501_so101.config import (
     PhysicalEnvironmentConfig,
     PhysicalPickPlaceConfig,
 )
+from rbe_501_so101.app.wiring import build_physical_planner
 from rbe_501_so101.planning import PhysicalTrajectoryPlanner
-from rbe_501_so101.envs.model_indices import ModelIndices, load_sim_model
+from rbe_501_so101.kinematics.model_indices import ModelIndices, load_sim_model
 from rbe_501_so101.hardware.bus import FakeJointBus
 from rbe_501_so101.hardware.clock import FakeClock
 from rbe_501_so101.hardware.gripper_calibration import (
@@ -31,7 +32,7 @@ from rbe_501_so101.hardware.pick_place_runner import (
     TrialArtifactRepository,
 )
 from rbe_501_so101.hardware.real_backend import LeRobotSo101Backend
-from rbe_501_so101.hardware.safety import SafetyMonitor
+from rbe_501_so101.safety.monitor import SafetyMonitor
 from rbe_501_so101.kinematics import PositionIKSolver
 from rbe_501_so101.perception.geometry import Pose
 from rbe_501_so101.perception.localization import SceneEstimate
@@ -124,7 +125,7 @@ def _make_runner(
         cube_hold_pct=cube_hold_pct,
     )
     backend = LeRobotSo101Backend(bus, jmap, safety, fk, model, sim_cfg, hw, FakeClock(), home_deg=pp_cfg.observation_deg)
-    planner = PhysicalTrajectoryPlanner.from_environment(
+    planner = build_physical_planner(
         env_cfg, pp_cfg, calibration_path=None, joint_limits=backend.joint_limits()
     )
     capturer = StationarySceneCapturer(_CannedEstimateSource(estimates), StationaryCaptureConfig.from_pick_place(pp_cfg))

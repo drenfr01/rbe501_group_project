@@ -12,7 +12,7 @@ import numpy as np
 
 from scripts.perception.stationary_benchmark import workspace_plot
 from rbe_501_so101.config import SimConfig
-from rbe_501_so101.envs.model_indices import descendant_body_ids
+from rbe_501_so101.kinematics.model_indices import descendant_body_ids
 from rbe_501_so101.perception.camera import CameraConfig
 from rbe_501_so101.legacy.perception.scene import SceneConfig
 

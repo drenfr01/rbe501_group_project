@@ -29,12 +29,12 @@ from rbe_501_so101.config import (
     SimConfig,
     resolve_project_path,
 )
-from rbe_501_so101.envs.model_indices import ModelIndices, load_sim_model, table_clearance_z
+from rbe_501_so101.kinematics.model_indices import ModelIndices, load_sim_model, table_clearance_z
 from rbe_501_so101.hardware.bus import LeRobotJointBus
 from rbe_501_so101.hardware.joint_mapping import JointMap, pos_key
 from rbe_501_so101.hardware.operator import ABORT_KEY, TerminalKeys, redraw
 from rbe_501_so101.hardware.references import ReferenceReading, ReferenceRepository
-from rbe_501_so101.hardware.safety import SafetyMonitor
+from rbe_501_so101.safety.monitor import SafetyMonitor
 from rbe_501_so101.provenance import begin_run, experiment_dir, require_clean_tree
 
 RECORD_KEY = "r"

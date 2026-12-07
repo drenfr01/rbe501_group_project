@@ -1,11 +1,14 @@
-"""Pre-flight table check of a joint-space path, run before any hardware script enables torque."""
+"""Pre-flight table check of a joint-space path, run before enabling hardware torque."""
+
+from __future__ import annotations
 
 import math
 
 import numpy as np
 
 from rbe_501_so101.config import PathCheckConfig
-from rbe_501_so101.hardware.safety import SafetyAbort, SafetyMonitor
+from rbe_501_so101.core.protocols import SafetyChecker
+from rbe_501_so101.core.types import SafetyAbort
 
 MM_PER_M = 1000.0
 
@@ -17,16 +20,12 @@ def segment_points(start: np.ndarray, end: np.ndarray, step_rad: float) -> np.nd
 
 
 def plan_path(start: np.ndarray, poses: tuple[np.ndarray, ...]) -> list[np.ndarray]:
-    """Waypoints: the start, every pose in order, then the start again."""
+    """Waypoints: start, every pose in order, then start again."""
     return [start, *poses, start]
 
 
-def preflight(safety: SafetyMonitor, path: list[np.ndarray], cfg: PathCheckConfig) -> float:
-    """Smallest table margin (m) along the path, with and without sag; raise if it goes too low.
-
-    A start already inside the clearance (an arm resting low) is allowed, but
-    nothing on the path may go lower than the start does.
-    """
+def preflight(safety: SafetyChecker, path: list[np.ndarray], cfg: PathCheckConfig) -> float:
+    """Smallest table margin (m) along `path` with and without sag; raise `SafetyAbort` if too low."""
     sag = np.deg2rad(np.append(cfg.sag_allowance_deg, 0.0))
     floor = min(0.0, safety.clearance_margin(path[0]), safety.clearance_margin(path[0] + sag))
     worst = math.inf

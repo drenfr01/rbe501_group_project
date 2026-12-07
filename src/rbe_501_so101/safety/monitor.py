@@ -1,37 +1,28 @@
-"""Abort checks run on every hardware control step: table clearance, motor status, loop timing."""
+"""Geometric, telemetry, and live collision-scene safety monitor (Layer 2)."""
 
-from enum import StrEnum
+from __future__ import annotations
+
 from typing import Self
 
 import mujoco
 import numpy as np
 
 from rbe_501_so101.config import SafetyConfig, SimConfig
-from rbe_501_so101.envs.model_indices import ModelIndices, descendant_body_ids, table_clearance_z
-from rbe_501_so101.hardware.types import MotorStatus
+from rbe_501_so101.core.types import (
+    CollisionScene,
+    MotorStatus,
+    SafetyAbort,
+    SafetyAbortSeverity,
+)
+from rbe_501_so101.kinematics.model_indices import ModelIndices, descendant_body_ids, table_clearance_z
 
-
-class SafetyAbortSeverity(StrEnum):
-    """Distinguish recoverable soft aborts from hard faults that must hold in place."""
-
-    SOFT = "soft"
-    HARD = "hard"
-
-
-class SafetyAbort(RuntimeError):
-    """Raised when a hardware run must stop; carries the violated rule and abort severity."""
-
-    def __init__(self, message: str, *, severity: SafetyAbortSeverity = SafetyAbortSeverity.SOFT) -> None:
-        super().__init__(message)
-        self.severity = severity
+__all__ = ["SafetyAbort", "SafetyAbortSeverity", "SafetyMonitor"]
 
 
 class SafetyMonitor:
-    """Stateful safety checks for one hardware session.
+    """Stateful geometric and motor-telemetry safety checks for one session.
 
-    Clearance uses the body origins below `clearance_root_body` plus the
-    gripper site, against the table-top height treated as an infinite plane
-    (conservative where the arm hangs past the table edge).
+    Implements both `core.protocols.SafetyChecker` and `core.protocols.CollisionScenePort`.
     """
 
     def __init__(self, model: mujoco.MjModel, ids: ModelIndices, sim_cfg: SimConfig, cfg: SafetyConfig) -> None:
@@ -47,16 +38,26 @@ class SafetyMonitor:
         )
         self._z_min = table_clearance_z(model, sim_cfg.table_top_geom, cfg.table_clearance_m)
         self._consecutive_overruns = 0
+        self._collision_scene = CollisionScene()
 
     @classmethod
     def from_model(cls, model: mujoco.MjModel, sim_cfg: SimConfig, cfg: SafetyConfig = SafetyConfig()) -> Self:
-        """Monitor sharing an existing model (it keeps its own `MjData`)."""
+        """Build a monitor sharing an existing model while keeping its own `MjData`."""
         return cls(model, ModelIndices.from_model(model, sim_cfg), sim_cfg, cfg)
 
     @property
     def status_check_every_steps(self) -> int:
         """Control steps between motor status reads."""
         return self._cfg.status_check_every_steps
+
+    @property
+    def collision_scene(self) -> CollisionScene:
+        """Currently active `CollisionScene` snapshot."""
+        return self._collision_scene
+
+    def set_collision_scene(self, scene: CollisionScene) -> None:
+        """Replace active static obstacles, held object geometry, and exempted object IDs."""
+        self._collision_scene = scene
 
     def _collides_with_table(self, geom: int) -> bool:
         """True when `geom` has active collision masks against `table_top_geom`."""
@@ -83,13 +84,13 @@ class SafetyMonitor:
         )
 
     def clearance_margin(self, q: np.ndarray) -> float:
-        """Metres above the configured table clearance (negative: violation)."""
+        """Meters above the configured table clearance (negative means violation)."""
         if self._cfg.use_geom_clearance:
             return self.geom_clearance_m(q) - self._cfg.table_clearance_m
         return self.lowest_point_z(q) - self._z_min
 
     def check_command(self, q: np.ndarray) -> None:
-        """Reject a commanded pose that brings the arm within the table clearance."""
+        """Reject a commanded pose that violates table clearance."""
         if self._cfg.use_geom_clearance:
             dist = self.geom_clearance_m(q)
             if dist < self._cfg.table_clearance_m:
@@ -116,7 +117,7 @@ class SafetyMonitor:
                 )
 
     def record_timing(self, overran: bool) -> None:
-        """Count consecutive control-loop overruns; abort at the configured limit."""
+        """Count consecutive control-loop overruns and abort at the configured limit."""
         self._consecutive_overruns = self._consecutive_overruns + 1 if overran else 0
         if self._consecutive_overruns >= self._cfg.max_consecutive_overruns:
             raise SafetyAbort(f"{self._consecutive_overruns} consecutive control-loop overruns")

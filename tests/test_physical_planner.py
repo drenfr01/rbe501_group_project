@@ -7,6 +7,7 @@ import math
 import numpy as np
 import pytest
 
+from rbe_501_so101.app.wiring import build_physical_planner
 from rbe_501_so101.config import (
     PhysicalEnvironmentConfig,
     PhysicalPickPlaceConfig,
@@ -128,7 +129,7 @@ def test_planner_reaches_widened_inner_outer_and_azimuth_workspace() -> None:
     """Default config reaches r=120..295 mm (including rotated cubes) and azimuth=+/-55 deg safely."""
     env_cfg = PhysicalEnvironmentConfig()
     cfg = PhysicalPickPlaceConfig()
-    planner = PhysicalTrajectoryPlanner.from_environment(env_cfg, cfg)
+    planner = build_physical_planner(env_cfg, cfg)
     pan_base_x = SIM_PAN_AXIS_XY[0] - env_cfg.robot_mount_pos_m[0]
     dest_base = Pose.euler_z(0.0, [0.20212, 0.07857, 0.01761])
     q_start = np.deg2rad(cfg.observation_deg)
@@ -165,7 +166,7 @@ def test_planner_builds_time_scaled_safe_wide_sweep_plan_for_real_desk_poses() -
     """Planner solves real 2026-11-29 55-deg transfer with minimum-jerk time-scaling and clearance."""
     env_cfg = PhysicalEnvironmentConfig()
     cfg = PhysicalPickPlaceConfig()
-    planner = PhysicalTrajectoryPlanner.from_environment(env_cfg, cfg)
+    planner = build_physical_planner(env_cfg, cfg)
 
     cube_base = Pose.euler_z(math.radians(-91.5), [0.22618, -0.10467, 0.01761])
     dest_base = Pose.euler_z(0.0, [0.20212, 0.07857, 0.01761])
@@ -194,7 +195,7 @@ def test_planner_rejects_pose_below_shifted_physical_table() -> None:
     """Asking the planner to descend below the physical tabletop must fail up-front clearance verification."""
     env_cfg = PhysicalEnvironmentConfig()
     cfg = PhysicalPickPlaceConfig(grasp_z_offset_m=-0.040)
-    planner = PhysicalTrajectoryPlanner.from_environment(env_cfg, cfg)
+    planner = build_physical_planner(env_cfg, cfg)
 
     cube_base = Pose.euler_z(0.0, [0.20, -0.05, 0.01761])
     dest_base = Pose.euler_z(0.0, [0.20, 0.05, 0.01761])
@@ -210,7 +211,7 @@ def test_planner_respects_backend_joint_limits_and_fails_fast_when_clipped() -> 
         lower=np.deg2rad([-90.0, -90.0, -90.0, -45.0, -140.0]),
         upper=np.deg2rad([90.0, 80.0, 80.0, 45.0, 140.0]),
     )
-    planner = PhysicalTrajectoryPlanner.from_environment(
+    planner = build_physical_planner(
         env_cfg, cfg, calibration_path=None, joint_limits=tight_limits
     )
     cube_base = Pose.euler_z(0.0, [0.22618, -0.10467, 0.01761])

@@ -25,7 +25,7 @@ from rbe_501_so101.config import (
     PickLiftConfig, PickLiftEvalConfig, TrainConfig, resolve_project_path,
 )
 from rbe_501_so101.legacy.control.scripted_pick_lift import ScriptedPickLift
-from rbe_501_so101.envs.model_indices import descendant_body_ids
+from rbe_501_so101.kinematics.model_indices import descendant_body_ids
 from rbe_501_so101.envs.pick_lift_env import SO101PickLiftEnv
 from rbe_501_so101.legacy.rl.pick_lift import EpisodePolicy, load_policy, load_run
 from rbe_501_so101.legacy.rl.residual import ResidualPickLift

@@ -16,10 +16,10 @@ import mujoco
 import numpy as np
 
 from rbe_501_so101.config import SagCheckConfig, SagFitConfig, SimConfig
-from rbe_501_so101.envs.model_indices import ModelIndices
 from rbe_501_so101.hardware.joint_mapping import JointMap, pos_key
 from rbe_501_so101.hardware.types import MotorSettings, MotorStatus
 from rbe_501_so101.kinematics.gravity import GravityTorqueModel
+from rbe_501_so101.kinematics.model_indices import ModelIndices
 from rbe_501_so101.stats import student_t_ppf
 
 Approach = Literal["above", "below"]

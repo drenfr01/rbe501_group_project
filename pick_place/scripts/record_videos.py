@@ -34,7 +34,7 @@ import numpy as np  # noqa: E402
 from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 
 from rbe_501_so101.config import ObjectMassConfig, SimConfig  # noqa: E402
-from rbe_501_so101.envs.model_indices import descendant_body_ids  # noqa: E402
+from rbe_501_so101.kinematics.model_indices import descendant_body_ids  # noqa: E402
 from rbe_501_so101.legacy.pick_place.env import (  # noqa: E402
     CHECKPOINTS,
     PlaceConfig,

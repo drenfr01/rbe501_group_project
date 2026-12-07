@@ -14,7 +14,7 @@ from rbe_501_so101.hardware.bus import FakeJointBus
 from rbe_501_so101.hardware.clock import FakeClock
 from rbe_501_so101.hardware.joint_mapping import JointMap
 from rbe_501_so101.hardware.real_backend import LeRobotSo101Backend
-from rbe_501_so101.hardware.safety import SafetyAbort, SafetyMonitor
+from rbe_501_so101.safety.monitor import SafetyAbort, SafetyMonitor
 from rbe_501_so101.hardware.types import MotorStatus
 from rbe_501_so101.kinematics import PositionIKSolver
 from rbe_501_so101.rl.evaluation import run_episode

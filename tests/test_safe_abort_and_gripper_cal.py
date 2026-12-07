@@ -20,7 +20,7 @@ from rbe_501_so101.config import (
     SimConfig,
 )
 from rbe_501_so101.envs.grasp_model import build_grasp_model
-from rbe_501_so101.envs.model_indices import ModelIndices
+from rbe_501_so101.kinematics.model_indices import ModelIndices
 from rbe_501_so101.hardware.bus import FakeJointBus
 from rbe_501_so101.hardware.clock import FakeClock
 from rbe_501_so101.hardware.gripper_calibration import (
@@ -34,7 +34,7 @@ from rbe_501_so101.hardware.gripper_calibration import (
 )
 from rbe_501_so101.hardware.joint_mapping import JointMap
 from rbe_501_so101.hardware.real_backend import LeRobotSo101Backend
-from rbe_501_so101.hardware.safety import SafetyAbort, SafetyAbortSeverity, SafetyMonitor
+from rbe_501_so101.safety.monitor import SafetyAbort, SafetyAbortSeverity, SafetyMonitor
 from rbe_501_so101.hardware.types import MotorStatus
 from rbe_501_so101.kinematics import PositionIKSolver
 from rbe_501_so101.kinematics.pinch_ik import PinchIKSolver

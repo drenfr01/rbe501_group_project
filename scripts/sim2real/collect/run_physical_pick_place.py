@@ -26,8 +26,8 @@ from rbe_501_so101.config import (
     RealPickPlaceRLConfig,
     resolve_project_path,
 )
+from rbe_501_so101.app.wiring import build_physical_planner
 from rbe_501_so101.envs.real_pick_place_obs import ResidualPolicy
-from rbe_501_so101.planning import PhysicalTrajectoryPlanner
 from rbe_501_so101.rl.real_pick_place_train import RealPickPlacePolicyRepository
 from rbe_501_so101.hardware.bus import LeRobotJointBus
 from rbe_501_so101.hardware.clock import SystemClock
@@ -243,7 +243,7 @@ def main(argv: list[str] | None = None) -> int:
         bus, clock, hw=hw_cfg, sim_cfg=env_cfg.sim_config(),
         safety_cfg=env_cfg.safety_config(manipulation=True), home_deg=pp_cfg.observation_deg,
     )
-    planner = PhysicalTrajectoryPlanner.from_environment(env_cfg, pp_cfg, joint_limits=backend.joint_limits())
+    planner = build_physical_planner(env_cfg, pp_cfg, joint_limits=backend.joint_limits())
     capturer = StationarySceneCapturer(source, StationaryCaptureConfig.from_pick_place(pp_cfg))
     runner = PhysicalPickPlaceRunner(
         backend, capturer, planner, gripper_cal, env_cfg, pp_cfg,

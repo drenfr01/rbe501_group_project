@@ -8,7 +8,8 @@ import mujoco
 import numpy as np
 
 from rbe_501_so101.config import IKConfig, SimConfig
-from rbe_501_so101.envs.model_indices import ModelIndices
+from rbe_501_so101.core.types import JointLimits
+from rbe_501_so101.kinematics.model_indices import ModelIndices
 
 CARTESIAN_DIM = 3
 PAN_INDEX = 0
@@ -48,16 +49,30 @@ class PositionIKSolver:
     """
 
     def __init__(
-        self, model: mujoco.MjModel, ids: ModelIndices, sim_cfg: SimConfig, cfg: IKConfig
+        self,
+        model: mujoco.MjModel,
+        ids: ModelIndices,
+        sim_cfg: SimConfig,
+        cfg: IKConfig,
+        joint_limits: JointLimits | None = None,
     ) -> None:
         self._model = model
         self._ids = ids
         self._cfg = cfg
         self._data = mujoco.MjData(model)
-        self._arm_range = model.jnt_range[ids.arm_joint_ids]
+        self._arm_range = (
+            np.column_stack([joint_limits.lower, joint_limits.upper])
+            if joint_limits is not None
+            else model.jnt_range[ids.arm_joint_ids].copy()
+        )
         self._jac = np.zeros((CARTESIAN_DIM, model.nv))
         self._axis_xy = self._pan_axis_xy(sim_cfg.radial_axis_joint)
         self._pan_sign = self._measure_pan_sign(np.deg2rad(sim_cfg.initial_deg))
+
+    @property
+    def arm_range(self) -> np.ndarray:
+        """Arm joint lower/upper bounds `(n_arm, 2)` in radians."""
+        return self._arm_range.copy()
 
     @classmethod
     def from_config(cls, sim_cfg: SimConfig, cfg: IKConfig) -> Self:

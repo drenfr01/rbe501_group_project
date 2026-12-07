@@ -131,6 +131,15 @@ class ServoEffectsBackend(BackendWrapper):
         self._target = self._command.copy()
         return self._observe(state)
 
+    def sync_to_pose(self, q_full: np.ndarray) -> RobotState:
+        """Teleport inner backend and reset servo command/hysteresis state cleanly to `q_full`."""
+        state = self.inner.sync_to_pose(q_full)
+        n = len(self.inner.joint_limits().lower)
+        self._command = state.q_cmd[:n].copy()
+        self._goal = self._command.copy()
+        self._target = self._command.copy()
+        return self._observe(state)
+
     def joint_limits(self) -> JointLimits:
         """Inner limits, tightened to the command window if one was given (as the real backend's are)."""
         return self._limits

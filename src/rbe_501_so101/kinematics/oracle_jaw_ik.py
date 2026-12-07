@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from rbe_501_so101.core.types import JointLimits
 from rbe_501_so101.kinematics.pinch_ik import PinchIKResult, PinchIKSolver, skew
 
 
@@ -45,12 +46,25 @@ class JawIKResult(PinchIKResult):
 class JawIKSolver(PinchIKSolver):
     """Use three position and two jaw-axis constraints, with a weak approach preference."""
 
-    def __init__(self, model, ids, cfg, p_b, cube_yaw: Callable[[], float], jaw_cfg=JawIKConfig()) -> None:
+    def __init__(
+        self,
+        model,
+        ids,
+        cfg,
+        p_b,
+        cube_yaw: Callable[[], float],
+        jaw_cfg: JawIKConfig = JawIKConfig(),
+        joint_limits: JointLimits | None = None,
+    ) -> None:
         """Keep an independent MuJoCo scratch state and an explicit oracle callback."""
-        super().__init__(model, ids, cfg, p_b)
+        super().__init__(model, ids, cfg, p_b, joint_limits=joint_limits)
         self.cube_yaw, self.jaw_cfg = cube_yaw, jaw_cfg
         self.desired_axis: np.ndarray | None = None
         self.last_result: JawIKResult | None = None
+
+    def solve_nominal(self, goal: np.ndarray, q_init: np.ndarray, top_down: bool = True) -> PinchIKResult:
+        """Solve nominal pinch-point IK without jaw-axis orientation constraints."""
+        return super().solve(goal, q_init, top_down)
 
     def reset_axis(self) -> None:
         """Read the initial cube orientation once for the next acquisition."""

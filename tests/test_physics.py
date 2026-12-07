@@ -4,7 +4,7 @@ import mujoco
 import numpy as np
 
 from rbe_501_so101.config import ReachTaskConfig, SimConfig
-from rbe_501_so101.envs.model_indices import descendant_body_ids
+from rbe_501_so101.kinematics.model_indices import descendant_body_ids
 from rbe_501_so101.envs.mujoco_backend import MujocoSo101Backend
 
 ROBOT_BODIES = (

@@ -6,7 +6,8 @@ import mujoco
 import numpy as np
 
 from rbe_501_so101.config import PinchIKConfig
-from rbe_501_so101.envs.model_indices import ModelIndices
+from rbe_501_so101.core.types import JointLimits
+from rbe_501_so101.kinematics.model_indices import ModelIndices
 
 CARTESIAN_DIM = 3
 TWIST_DIM = 6
@@ -43,16 +44,32 @@ class PinchIKResult:
 class PinchIKSolver:
     """Solve pinch-point position with optional top-down orientation."""
 
-    def __init__(self, model: mujoco.MjModel, ids: ModelIndices, cfg: PinchIKConfig, p_b: np.ndarray) -> None:
+    def __init__(
+        self,
+        model: mujoco.MjModel,
+        ids: ModelIndices,
+        cfg: PinchIKConfig,
+        p_b: np.ndarray,
+        joint_limits: JointLimits | None = None,
+    ) -> None:
         self._model = model
         self._ids = ids
         self._cfg = cfg
         self._p_b = np.asarray(p_b, dtype=float)
         self._data = mujoco.MjData(model)
-        self._arm_range = model.jnt_range[ids.arm_joint_ids]
+        self._arm_range = (
+            np.column_stack([joint_limits.lower, joint_limits.upper])
+            if joint_limits is not None
+            else model.jnt_range[ids.arm_joint_ids].copy()
+        )
         self._jac_v = np.zeros((CARTESIAN_DIM, model.nv))
         self._jac_w = np.zeros((CARTESIAN_DIM, model.nv))
         self._pan_axis_xy = self._pan_axis()
+
+    @property
+    def arm_range(self) -> np.ndarray:
+        """Arm joint lower/upper bounds `(n_arm, 2)` in radians."""
+        return self._arm_range.copy()
 
     def tcp_pose(self, q: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """(p_sb, R_sb) of the gripper site for a full joint vector."""

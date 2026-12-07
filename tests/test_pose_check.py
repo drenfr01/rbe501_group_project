@@ -7,9 +7,9 @@ from rbe_501_so101.config import CheckPose, HardwareConfig, PoseCheckConfig, Sim
 from rbe_501_so101.hardware.bus import FakeJointBus
 from rbe_501_so101.hardware.clock import FakeClock
 from rbe_501_so101.hardware.joint_mapping import JointMap, pos_key
-from rbe_501_so101.hardware.path_safety import plan_path, preflight, segment_points
+from rbe_501_so101.safety.path_safety import plan_path, preflight, segment_points
 from rbe_501_so101.hardware.pose_check import PoseCheckRepository, PoseCheckRunner
-from rbe_501_so101.hardware.safety import SafetyAbort, SafetyMonitor
+from rbe_501_so101.safety.monitor import SafetyAbort, SafetyMonitor
 
 SIM = SimConfig()
 HW = HardwareConfig()

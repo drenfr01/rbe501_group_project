@@ -7,7 +7,7 @@ import pytest
 
 from rbe_501_so101.config import HardwareConfig, JointMappingEntry, SagCheckConfig, SagFitConfig, SimConfig
 from rbe_501_so101.kinematics.gravity import GravityTorqueModel
-from rbe_501_so101.rl.plots import plot_real_sag
+from rbe_501_so101.hardware.sag_plots import plot_real_sag
 from rbe_501_so101.hardware.joint_mapping import JointMap
 from rbe_501_so101.hardware.sag import SagSample, SagSession
 from rbe_501_so101.hardware.sag_analysis import (

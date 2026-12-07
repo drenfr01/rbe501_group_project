@@ -8,7 +8,7 @@ import mujoco
 import numpy as np
 
 from rbe_501_so101.config import ReachTaskConfig, SimConfig, TargetSamplerConfig
-from rbe_501_so101.envs.model_indices import (
+from rbe_501_so101.kinematics.model_indices import (
     ModelIndices,
     descendant_body_ids,
     disable_body_collisions,

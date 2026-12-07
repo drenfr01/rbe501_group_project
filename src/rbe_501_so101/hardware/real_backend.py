@@ -12,8 +12,8 @@ from rbe_501_so101.envs.types import JointLimits, RobotState
 from rbe_501_so101.hardware.bus import JointBus
 from rbe_501_so101.hardware.clock import Clock, SystemClock
 from rbe_501_so101.hardware.joint_mapping import JointMap
-from rbe_501_so101.hardware.safety import SafetyAbort, SafetyAbortSeverity, SafetyMonitor
 from rbe_501_so101.hardware.types import MotorStatus
+from rbe_501_so101.safety.monitor import SafetyAbort, SafetyAbortSeverity, SafetyMonitor
 
 log = logging.getLogger(__name__)
 

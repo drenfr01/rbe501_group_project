@@ -7,7 +7,7 @@ import math
 import numpy as np
 
 from rbe_501_so101.config import PhysicalEnvironmentConfig, PhysicalPickPlaceConfig
-from rbe_501_so101.perception.geometry import Pose
+from rbe_501_so101.core.geometry import Pose
 from rbe_501_so101.planning.types import PlanningError
 
 
