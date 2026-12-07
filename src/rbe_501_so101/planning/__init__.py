@@ -3,7 +3,27 @@
 from __future__ import annotations
 
 from importlib import import_module
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from rbe_501_so101.planning.config import PhysicalPickPlaceConfig, PlannerConfig
+    from rbe_501_so101.planning.paths import (
+        base_to_world_rest,
+        cylindrical_arc_points,
+        linear_points,
+        polar_around_pan,
+        validate_workspace_point,
+    )
+    from rbe_501_so101.planning.planner import PhysicalTrajectoryPlanner
+    from rbe_501_so101.planning.protocols import TimeScaler, TrajectoryPlanner
+    from rbe_501_so101.planning.time_scaling import (
+        LinearTimeScaler,
+        MinimumJerkTimeScaler,
+        TrapezoidalTimeScaler,
+        make_time_scaler,
+        resample_joint_trajectory,
+    )
+    from rbe_501_so101.planning.types import PlannedPickPlace, PlannedSegment, PlanningError
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "PhysicalPickPlaceConfig": ("rbe_501_so101.planning.config", "PhysicalPickPlaceConfig"),
@@ -26,7 +46,26 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "PlanningError": ("rbe_501_so101.planning.types", "PlanningError"),
 }
 
-__all__ = sorted(_LAZY_EXPORTS)
+__all__ = [
+    "LinearTimeScaler",
+    "MinimumJerkTimeScaler",
+    "PhysicalPickPlaceConfig",
+    "PhysicalTrajectoryPlanner",
+    "PlannedPickPlace",
+    "PlannedSegment",
+    "PlannerConfig",
+    "PlanningError",
+    "TimeScaler",
+    "TrajectoryPlanner",
+    "TrapezoidalTimeScaler",
+    "base_to_world_rest",
+    "cylindrical_arc_points",
+    "linear_points",
+    "make_time_scaler",
+    "polar_around_pan",
+    "resample_joint_trajectory",
+    "validate_workspace_point",
+]
 
 
 def __getattr__(name: str) -> Any:

@@ -11,9 +11,11 @@ import numpy as np
 
 from rbe_501_so101.core.geometry import FramePose, Pose
 from rbe_501_so101.core.types import (
+    AnomalyStepInput,
     CollisionScene,
     GraspState,
     JointLimits,
+    LoweringDecision,
     MotorSettings,
     MotorStatus,
     ObjectState,
@@ -32,14 +34,10 @@ from rbe_501_so101.core.types import (
 
 @runtime_checkable
 class JointBus(Protocol):
-    """Low-level motor bus transport in native LeRobot units."""
+    """Low-level motor bus transport in native LeRobot units (`<joint>.pos`, deg / 0-100)."""
 
     def read_positions(self) -> dict[str, float]:
         """Read current joint positions keyed by `<joint>.pos`."""
-        ...
-
-    def write_goals(self, goals: dict[str, float]) -> None:
-        """Write joint goal positions keyed by `<joint>.pos`."""
         ...
 
     def read_status(self) -> tuple[MotorStatus, ...]:
@@ -48,6 +46,18 @@ class JointBus(Protocol):
 
     def read_settings(self) -> tuple[MotorSettings, ...]:
         """Read servo PID/torque register settings."""
+        ...
+
+    def send_positions(self, goal: dict[str, float]) -> dict[str, float]:
+        """Send a joint goal keyed by `<joint>.pos`; return what was actually sent (possibly clipped)."""
+        ...
+
+    def set_torque(self, enabled: bool) -> None:
+        """Enable or disable torque on every motor."""
+        ...
+
+    def limits_deg(self) -> dict[str, tuple[float, float]]:
+        """Calibrated position range of every joint in LeRobot units."""
         ...
 
     def close(self) -> None:
@@ -59,7 +69,7 @@ class JointBus(Protocol):
 class Clock(Protocol):
     """Wall or simulated time source used by hardware controllers and loops."""
 
-    def now(self) -> float:
+    def monotonic(self) -> float:
         """Monotonic timestamp in seconds."""
         ...
 
@@ -303,14 +313,24 @@ class AnomalyDetector(Protocol):
         """Reset step-to-step jump baseline after a park or ramp."""
         ...
 
-    def record_step(
-        self,
-        q_cmd: np.ndarray,
-        q_pos: np.ndarray,
-        status: tuple[MotorStatus, ...],
-        loop_dt_s: float,
-    ) -> None:
+    def record_step(self, step_input: AnomalyStepInput) -> Any:
         """Inspect one control step for command/position/load/timing anomalies."""
+        ...
+
+
+@runtime_checkable
+class LoweringController(Protocol):
+    """Proprioceptive Guarded Move controller for controlled object lowering."""
+
+    def step(
+        self,
+        z_cmd_m: float,
+        z_actual_m: float,
+        max_arm_speed_rad_s: float,
+        *,
+        z_eff_cmd_m: float | None = None,
+    ) -> LoweringDecision:
+        """Advance one guarded-lowering tick and return the next lowering decision."""
         ...
 
 

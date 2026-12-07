@@ -110,7 +110,7 @@ def test_charuco_calibrator_recovers_synthetic_intrinsics() -> None:
     result = calibrator.calibrate(detections, img_size, focus=25, exposure=120, device_name="synthetic")
     recovered_k = result.intrinsics.k_matrix()
     assert result.intrinsics.reprojection_rmse_px < 0.5
-    assert result.intrinsics.dist_coeffs == (0.0, 0.0, 0.0, 0.0, 0.0)
+    np.testing.assert_array_equal(result.intrinsics.dist_array(), np.zeros(5))
     assert np.allclose(recovered_k[0, 0], true_k[0, 0], rtol=0.015)
     assert np.allclose(recovered_k[1, 1], true_k[1, 1], rtol=0.015)
     assert abs(recovered_k[0, 2] - true_k[0, 2]) < 10.0

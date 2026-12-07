@@ -128,6 +128,46 @@ class CameraIntrinsicsModel:
     device_name: str = ""
     schema: int = CALIBRATION_SCHEMA_VERSION
 
+    def __post_init__(self) -> None:
+        """Validate matrix dimensions and store immutable float64 NumPy arrays."""
+        if self.width <= 0 or self.height <= 0:
+            raise ValueError("Intrinsics width and height must be positive")
+        k_mat = np.asarray(self.camera_matrix, dtype=np.float64).copy()
+        if k_mat.shape != (3, 3):
+            raise ValueError(f"camera_matrix must be 3x3, got shape {k_mat.shape}")
+        dist = np.asarray(self.dist_coeffs, dtype=np.float64).reshape(-1).copy()
+        if dist.size < 4:
+            raise ValueError("dist_coeffs must contain at least 4 distortion coefficients")
+        k_mat.setflags(write=False)
+        dist.setflags(write=False)
+        object.__setattr__(self, "camera_matrix", k_mat)
+        object.__setattr__(self, "dist_coeffs", dist)
+
+    def k_matrix(self) -> np.ndarray:
+        """Return the 3x3 float64 pinhole camera matrix K."""
+        return self.camera_matrix.copy()
+
+    def dist_array(self) -> np.ndarray:
+        """Return the 1D float64 OpenCV distortion coefficient vector."""
+        return self.dist_coeffs.copy()
+
+    def __eq__(self, other: object) -> bool:
+        """Value equality supporting NumPy array fields."""
+        if not isinstance(other, CameraIntrinsicsModel):
+            return NotImplemented
+        return (
+            self.width == other.width
+            and self.height == other.height
+            and np.array_equal(self.camera_matrix, other.camera_matrix)
+            and np.array_equal(self.dist_coeffs, other.dist_coeffs)
+            and self.reprojection_rmse_px == other.reprojection_rmse_px
+            and self.num_frames == other.num_frames
+            and self.focus == other.focus
+            and self.exposure == other.exposure
+            and self.device_name == other.device_name
+            and self.schema == other.schema
+        )
+
 
 @dataclass(frozen=True)
 class PhysicalSetupConfig:

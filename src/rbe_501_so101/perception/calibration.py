@@ -195,8 +195,8 @@ class CharucoCalibrator:
         intrinsics = CameraIntrinsics(
             width=int(image_size[0]),
             height=int(image_size[1]),
-            camera_matrix=tuple(tuple(float(v) for v in row) for row in k_mat),
-            dist_coeffs=tuple(float(v) for v in dist.ravel()),
+            camera_matrix=np.asarray(k_mat, dtype=np.float64),
+            dist_coeffs=np.asarray(dist, dtype=np.float64).ravel(),
             reprojection_rmse_px=float(rmse),
             num_frames=len(detections),
             focus=focus,
@@ -297,7 +297,17 @@ class CameraCalibrationRepository:
         """Save calibrated intrinsics while preserving any existing extra sections."""
         payload = self._read_raw() if self.path.exists() else {"schema": CALIBRATION_SCHEMA_VERSION}
         payload["schema"] = CALIBRATION_SCHEMA_VERSION
-        payload["intrinsics"] = asdict(intrinsics)
+        payload["intrinsics"] = {
+            "width": int(intrinsics.width),
+            "height": int(intrinsics.height),
+            "camera_matrix": intrinsics.k_matrix().tolist(),
+            "dist_coeffs": intrinsics.dist_array().tolist(),
+            "reprojection_rmse_px": float(intrinsics.reprojection_rmse_px),
+            "num_frames": int(intrinsics.num_frames),
+            "focus": intrinsics.focus,
+            "exposure": intrinsics.exposure,
+            "device_name": intrinsics.device_name,
+        }
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         return self.path
@@ -311,8 +321,8 @@ class CameraCalibrationRepository:
         return CameraIntrinsics(
             width=int(raw["width"]),
             height=int(raw["height"]),
-            camera_matrix=tuple(tuple(float(v) for v in row) for row in raw["camera_matrix"]),
-            dist_coeffs=tuple(float(v) for v in raw["dist_coeffs"]),
+            camera_matrix=np.asarray(raw["camera_matrix"], dtype=np.float64),
+            dist_coeffs=np.asarray(raw["dist_coeffs"], dtype=np.float64).ravel(),
             reprojection_rmse_px=float(raw["reprojection_rmse_px"]),
             num_frames=int(raw["num_frames"]),
             focus=None if raw.get("focus") is None else int(raw["focus"]),

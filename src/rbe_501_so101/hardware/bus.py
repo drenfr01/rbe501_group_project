@@ -1,9 +1,10 @@
 """The `JointBus` boundary to the physical arm, its LeRobot adapter, and a test fake."""
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Protocol, Self, runtime_checkable
+from typing import TYPE_CHECKING, Self
 
 from rbe_501_so101.config import HardwareConfig
+from rbe_501_so101.core.protocols import JointBus
 from rbe_501_so101.hardware.joint_mapping import pos_key
 from rbe_501_so101.hardware.types import MotorSettings, MotorStatus
 
@@ -48,40 +49,18 @@ def follower_config_kwargs(cfg: HardwareConfig) -> dict[str, object]:
     )
 
 
-@runtime_checkable
-class JointBus(Protocol):
-    """Minimal physical-arm interface the rest of the code depends on.
-
-    Positions use LeRobot units (`"<joint>.pos"` keys, degrees, gripper 0-100).
-    """
-
-    def read_positions(self) -> dict[str, float]:
-        """Present joint positions."""
-        ...
-
-    def read_status(self) -> tuple[MotorStatus, ...]:
-        """Temperature, voltage, and load of every motor."""
-        ...
-
-    def read_settings(self) -> tuple[MotorSettings, ...]:
-        """Servo registers that affect sag."""
-        ...
-
-    def send_positions(self, goal: dict[str, float]) -> dict[str, float]:
-        """Send a goal; return what was actually sent (possibly clipped)."""
-        ...
-
-    def set_torque(self, enabled: bool) -> None:
-        """Enable or disable torque on every motor."""
-        ...
-
-    def limits_deg(self) -> dict[str, tuple[float, float]]:
-        """Calibrated position range of every joint, in LeRobot units."""
-        ...
-
-    def close(self) -> None:
-        """Disconnect from the arm."""
-        ...
+__all__ = [
+    "GRIPPER_PERCENT_LIMITS",
+    "LOAD_FULL_SCALE",
+    "SETTINGS_REGISTERS",
+    "STAGGER_STATUS_REGISTERS",
+    "VOLTAGE_LSB_V",
+    "FakeJointBus",
+    "JointBus",
+    "LeRobotJointBus",
+    "clip_relative",
+    "follower_config_kwargs",
+]
 
 
 class LeRobotJointBus:

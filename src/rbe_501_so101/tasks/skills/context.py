@@ -16,12 +16,14 @@ from rbe_501_so101.core.protocols import (
     CollisionScenePort,
     GraspGuard,
     GraspHardwareBackend,
+    LoweringController,
     MotionPlanner,
     ResidualPolicy,
     SceneObserver,
     SegmentTracker,
 )
 from rbe_501_so101.core.types import (
+    AnomalyStepInput,
     PhaseTransitionRecord,
     PlannedSegment,
     RobotState,
@@ -71,7 +73,7 @@ class SkillContext:
     planner: MotionPlanner
     tracker: SegmentTracker
     grasp_guard: GraspGuard
-    lowering_factory: Callable[[float], Any]
+    lowering_factory: Callable[[float], LoweringController]
     anomaly: AnomalyDetector
     observer: SceneObserver
     collision_scene: CollisionScenePort
@@ -116,6 +118,8 @@ class SkillContext:
         phase_step: int,
         is_grasped: bool,
         residual_rad: np.ndarray | None = None,
+        phase_budget: int = 0,
+        expect_empty_jaw: bool = False,
     ) -> RobotState:
         """Check abort, advance the backend one tick, log telemetry, and check anomalies."""
         self.abort.check()
@@ -125,9 +129,24 @@ class SkillContext:
         self.is_parked = False
         dt_s = float(self.backend.last_loop_dt_s)
         self.elapsed_s += dt_s if dt_s > 0.0 else self.config.control_dt_s
-        self.anomaly.record_step(state.q_cmd, state.qpos, self.backend.latest_status(), dt_s)
-        pinch = self.planner.pinch_forward(state.qpos)
         jaw_pct = float(self.backend.gripper_pct_from_rad(float(state.qpos[5])))
+        jaw_cmd_pct = float(self.backend.gripper_pct_from_rad(float(state.q_cmd[5])))
+        self.anomaly.record_step(
+            AnomalyStepInput(
+                q_cmd=state.q_cmd,
+                q_pos=state.qpos,
+                q_vel=state.qvel,
+                status=self.backend.latest_status(),
+                loop_dt_s=dt_s,
+                phase=self.phase,
+                phase_step=phase_step,
+                phase_budget=phase_budget,
+                jaw_pct=jaw_pct,
+                jaw_cmd_pct=jaw_cmd_pct,
+                expect_empty_jaw=expect_empty_jaw,
+            )
+        )
+        pinch = self.planner.pinch_forward(state.qpos)
         res_deg = (
             tuple(0.0 for _ in range(5))
             if residual_rad is None
@@ -188,6 +207,7 @@ class SkillContext:
             self.backend.set_gripper_rad(float(q_ref[5]))
             state = self.step_and_trace(
                 phase_step=idx + 1,
+                phase_budget=n,
                 is_grasped=is_grasped,
                 residual_rad=cmd.applied_residual_rad,
             )
@@ -202,5 +222,9 @@ class SkillContext:
         out: list[dict[str, Any]] = []
         for rec in self.anomaly.records:
             to_dict = getattr(rec, "to_dict", None)
-            out.append(to_dict() if callable(to_dict) else {"detail": str(rec)})
+            if callable(to_dict):
+                raw = to_dict()
+                out.append(dict(raw) if isinstance(raw, dict) else {"detail": str(raw)})
+            else:
+                out.append({"detail": str(rec)})
         return tuple(out)

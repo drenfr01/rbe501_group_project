@@ -10,7 +10,7 @@ from enum import StrEnum
 import numpy as np
 
 from rbe_501_so101.core.config import AnomalyThresholdsConfig
-from rbe_501_so101.core.types import MotorStatus
+from rbe_501_so101.core.types import AnomalyStepInput, MotorStatus
 
 
 class AnomalySeverity(StrEnum):
@@ -62,32 +62,24 @@ class RuntimeAnomalyDetector:
         """All anomalies accumulated via `record_step()`."""
         return tuple(self._records)
 
-    def record_step(
-        self,
-        q_cmd: np.ndarray,
-        q_pos: np.ndarray,
-        status: tuple[MotorStatus, ...],
-        loop_dt_s: float,
-        *,
-        phase: str = "run",
-        qvel: np.ndarray | None = None,
-    ) -> tuple[AnomalyRecord, ...]:
-        """Simplified protocol hook appending any triggered anomalies to `self.records`."""
+    def record_step(self, step_input: AnomalyStepInput) -> tuple[AnomalyRecord, ...]:
+        """Protocol hook forwarding real per-tick telemetry into `observe()` and recording events."""
         self._tick += 1
-        vel = np.zeros_like(q_pos) if qvel is None else qvel
+        phase_step = step_input.phase_step if step_input.phase_step > 0 else self._tick
         events = self.observe(
             step=self._tick,
             t_s=self._tick * self._dt,
-            phase=phase,
-            phase_step=self._tick,
-            phase_budget=10_000,
-            qpos=q_pos,
-            q_cmd=q_cmd,
-            qvel=vel,
-            jaw_pct=50.0,
-            jaw_cmd_pct=50.0,
-            loop_dt_s=loop_dt_s,
-            status=status,
+            phase=step_input.phase,
+            phase_step=phase_step,
+            phase_budget=step_input.phase_budget,
+            qpos=step_input.q_pos,
+            q_cmd=step_input.q_cmd,
+            qvel=step_input.q_vel,
+            jaw_pct=step_input.jaw_pct,
+            jaw_cmd_pct=step_input.jaw_cmd_pct,
+            loop_dt_s=step_input.loop_dt_s,
+            status=step_input.status,
+            expect_empty_jaw=step_input.expect_empty_jaw,
         )
         self._records.extend(events)
         return events

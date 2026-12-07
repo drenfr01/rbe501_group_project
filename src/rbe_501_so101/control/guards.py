@@ -2,31 +2,23 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from enum import StrEnum
 from typing import Protocol
 
 import numpy as np
 
+from rbe_501_so101.core.enums import LoweringStatus, TouchdownTrigger
+from rbe_501_so101.core.types import LoweringDecision
+
 DEFAULT_MAX_SAFE_LOAD_FRACTION = 0.70
 
-
-class LoweringStatus(StrEnum):
-    """State of the proprioceptive Guarded Move during `LOWER`."""
-
-    DESCENDING = "descending"
-    RELAXING = "relaxing"
-    READY_TO_RELEASE = "ready_to_release"
-    TIMEOUT = "timeout"
-
-
-@dataclass(frozen=True)
-class LoweringDecision:
-    """Output of one `GuardedLoweringController.step()` tick."""
-
-    status: LoweringStatus
-    next_z_cmd_m: float
-    trigger_reason: str = ""
+__all__ = [
+    "DEFAULT_MAX_SAFE_LOAD_FRACTION",
+    "GuardedLoweringController",
+    "LoweringDecision",
+    "LoweringStatus",
+    "PhysicalGraspGuard",
+    "TouchdownTrigger",
+]
 
 
 class _GripperThresholds(Protocol):
@@ -129,7 +121,7 @@ class GuardedLoweringController:
         self._stall_streak = 0
         self._relax_ticks = 0
         self._relaxing = False
-        self._trigger_reason = ""
+        self._trigger_reason: TouchdownTrigger = TouchdownTrigger.NONE
 
     def step(
         self,
@@ -142,14 +134,14 @@ class GuardedLoweringController:
         """Advance one guarded-lowering tick and report whether to descend, relax, or release."""
         self._steps += 1
         if self._steps > self._cfg.lower_max_steps:
-            return LoweringDecision(LoweringStatus.TIMEOUT, z_cmd_m, "lower_timeout")
+            return LoweringDecision(LoweringStatus.TIMEOUT, z_cmd_m, TouchdownTrigger.LOWER_TIMEOUT)
         if self._relaxing:
             return self._step_relax(z_actual_m)
         eff_cmd = float(z_cmd_m if z_eff_cmd_m is None else z_eff_cmd_m)
         ff_offset = max(0.0, eff_cmd - float(z_cmd_m))
         if z_actual_m <= self._guard_top_z + ff_offset:
             trigger = self._check_touchdown(z_cmd_m, eff_cmd, z_actual_m, max_arm_speed_rad_s)
-            if trigger:
+            if trigger is not TouchdownTrigger.NONE:
                 self._relaxing = True
                 self._relax_ticks = 1
                 self._trigger_reason = trigger
@@ -178,7 +170,7 @@ class GuardedLoweringController:
 
     def _check_touchdown(
         self, z_cmd_m: float, z_eff_cmd_m: float, z_actual_m: float, max_arm_speed_rad_s: float
-    ) -> str:
+    ) -> TouchdownTrigger:
         """Detect proprioceptive Z-stall or hard calibrated floor arrival inside the guard window."""
         slow = max_arm_speed_rad_s <= self._cfg.touchdown_speed_rad_s
         if (z_actual_m - z_eff_cmd_m) > self._cfg.touchdown_stall_z_m and slow:
@@ -186,7 +178,7 @@ class GuardedLoweringController:
         else:
             self._stall_streak = 0
         if self._stall_streak >= self._cfg.touchdown_stall_steps:
-            return "proprioceptive_z_stall"
+            return TouchdownTrigger.PROPRIOCEPTIVE_Z_STALL
         if z_cmd_m <= self._floor_z + 1e-6 and slow:
-            return "calibrated_floor"
-        return ""
+            return TouchdownTrigger.CALIBRATED_FLOOR
+        return TouchdownTrigger.NONE
