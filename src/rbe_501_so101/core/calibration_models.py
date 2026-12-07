@@ -108,6 +108,10 @@ class GripperCalibrationModel:
     powered_steps: tuple[PoweredGraspStep, ...]
     schema: int = CALIBRATION_SCHEMA_VERSION
 
+    def is_cube_grasped(self, measured_pct: float) -> bool:
+        """True when the measured jaw opening lies inside the calibrated held-cube band."""
+        return self.jaw_cube_min_pct <= measured_pct <= self.jaw_cube_max_pct
+
 
 @dataclass(frozen=True)
 class CameraIntrinsicsModel:

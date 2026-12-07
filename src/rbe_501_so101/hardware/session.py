@@ -9,6 +9,7 @@ from rbe_501_so101.config import (
     SafetyConfig,
     SimConfig,
 )
+from rbe_501_so101.core.protocols import AbortToken
 from rbe_501_so101.envs.mujoco_backend import MujocoSo101Backend
 from rbe_501_so101.hardware.bus import JointBus, LeRobotJointBus
 from rbe_501_so101.hardware.clock import Clock, SystemClock
@@ -50,11 +51,15 @@ def build_real_backend(
     safety_cfg: SafetyConfig = SafetyConfig(),
     home_deg: tuple[float, ...] | None = None,
     model: mujoco.MjModel | None = None,
+    safety: SafetyMonitor | None = None,
+    abort: AbortToken | None = None,
 ) -> LeRobotSo101Backend:
     """Real backend over `bus` with the configured joint map, safety monitor, and kinematics model."""
     resolved_model = model if model is not None else load_sim_model(sim_cfg)
     ids = ModelIndices.from_model(resolved_model, sim_cfg)
     joint_map = JointMap.from_model(resolved_model, sim_cfg, hw)
-    safety = SafetyMonitor(resolved_model, ids, sim_cfg, safety_cfg)
+    resolved_safety = safety if safety is not None else SafetyMonitor(resolved_model, ids, sim_cfg, safety_cfg)
     kinematics = PositionIKSolver(resolved_model, ids, sim_cfg, IKConfig())
-    return LeRobotSo101Backend(bus, joint_map, safety, kinematics, resolved_model, sim_cfg, hw, clock, home_deg)
+    return LeRobotSo101Backend(
+        bus, joint_map, resolved_safety, kinematics, resolved_model, sim_cfg, hw, clock, home_deg, abort=abort
+    )

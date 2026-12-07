@@ -7,12 +7,14 @@ import mujoco
 import numpy as np
 
 from rbe_501_so101.config import HardwareConfig, SimConfig
+from rbe_501_so101.core.protocols import AbortToken
 from rbe_501_so101.envs.protocols import ForwardKinematics
 from rbe_501_so101.envs.types import JointLimits, RobotState
 from rbe_501_so101.hardware.bus import JointBus
 from rbe_501_so101.hardware.clock import Clock, SystemClock
 from rbe_501_so101.hardware.joint_mapping import JointMap
 from rbe_501_so101.hardware.types import MotorStatus
+from rbe_501_so101.safety.abort import NoOpAbortToken
 from rbe_501_so101.safety.monitor import SafetyAbort, SafetyAbortSeverity, SafetyMonitor
 
 log = logging.getLogger(__name__)
@@ -40,6 +42,7 @@ class LeRobotSo101Backend:
         hw_cfg: HardwareConfig = HardwareConfig(),
         clock: Clock | None = None,
         home_deg: tuple[float, ...] | None = None,
+        abort: AbortToken | None = None,
     ) -> None:
         self._bus = bus
         self._map = joint_map
@@ -47,6 +50,7 @@ class LeRobotSo101Backend:
         self._fk = kinematics
         self._hw = hw_cfg
         self._clock = clock or SystemClock()
+        self._abort: AbortToken = abort if abort is not None else NoOpAbortToken()
         self._dt = sim_cfg.control_dt
         self._n_arm = len(sim_cfg.arm_joints)
         self._home = np.deg2rad(home_deg or sim_cfg.initial_deg)
@@ -155,6 +159,7 @@ class LeRobotSo101Backend:
 
     def _step_unguarded(self) -> RobotState:
         """One control period; raises `SafetyAbort` without cleaning up."""
+        self._abort.check()
         t0 = self._clock.monotonic()
         self._send(self._q_cmd)
         self._wait_for_deadline()
@@ -204,11 +209,13 @@ class LeRobotSo101Backend:
             self._shutdown(exc.severity)
             raise
 
-    def _ramp(self, goal: np.ndarray, duration_s: float) -> None:
+    def _ramp(self, goal: np.ndarray, duration_s: float, *, check_abort: bool = True) -> None:
         """Linearly interpolate the full command to `goal` over `duration_s`."""
         start = self._q_cmd.copy()
         n = max(1, math.ceil(duration_s / self._dt))
         for k in range(1, n + 1):
+            if check_abort:
+                self._abort.check()
             self._q_cmd = start + (goal - start) * k / n
             self._send(self._q_cmd)
             self._clock.sleep(self._dt)
@@ -259,8 +266,8 @@ class LeRobotSo101Backend:
             if self._should_retreat(self._q_cmd):
                 retreat = self._retreat_pose(self._q_cmd)
                 if retreat is not None:
-                    self._ramp(retreat, self._hw.abort_retreat_ramp_s)
-            self._ramp(self._rest, self._hw.rest_ramp_s)
+                    self._ramp(retreat, self._hw.abort_retreat_ramp_s, check_abort=False)
+            self._ramp(self._rest, self._hw.rest_ramp_s, check_abort=False)
         except SafetyAbort as exc:
             log.error("shutdown ramp stopped (%s); torque left ON, support the arm before cutting power", exc)
             return

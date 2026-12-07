@@ -50,12 +50,14 @@ class RealisticPickPlaceBackend:
         gripper_cfg: GripperConfig = GripperConfig(),
         contact_cfg: ContactSolverConfig = ContactSolverConfig(),
         render_mode: str | None = None,
+        max_gripper_step_rad: float = 0.030,
     ) -> None:
         """Build the shifted-table MuJoCo model and wrap its arm with servo and sensing effects."""
         self._env_cfg = env_cfg
         self._dyn_cfg = dyn_cfg
         self._sim_cfg = env_cfg.sim_config(parked_bodies=())
         self._gripper_cfg = gripper_cfg
+        self._max_gripper_step_rad = float(max_gripper_step_rad)
         self._obj_cfg = ObjectConfig(side_m=env_cfg.cube_side_m)
         self.inner = MujocoPickLiftBackend(self._sim_cfg, gripper_cfg, self._obj_cfg, contact_cfg, render_mode=render_mode)
         self._table_geom_id = self.inner.model.geom(self._sim_cfg.table_top_geom).id
@@ -143,14 +145,27 @@ class RealisticPickPlaceBackend:
         """Queue one arm command increment through delay and stiction effects."""
         self._arm.apply_delta(delta_arm_rad)
 
+    @property
+    def max_gripper_step_rad(self) -> float:
+        """Maximum gripper command change allowed per control step (rad)."""
+        return self._max_gripper_step_rad
+
+    def gripper_limits_rad(self) -> tuple[float, float]:
+        """Safe `(lower, upper)` gripper limits in sim radians."""
+        low, high = self.inner._gripper_range
+        return (float(low), float(high))
+
     def apply_gripper_delta(self, delta_rad: float) -> None:
         """Advance the moving jaw directly on the underlying MuJoCo backend."""
         self.inner.apply_gripper_delta(delta_rad)
 
-    def set_gripper_rad(self, target_rad: float, max_step_rad: float) -> None:
-        """Move the gripper command toward `target_rad` within `max_step_rad`."""
-        current = float(self.inner._q_cmd[self.inner.ids.n_arm])
-        delta = float(np.clip(target_rad - current, -max_step_rad, max_step_rad))
+    def set_gripper_rad(self, target_rad: float, max_step_rad: float | None = None) -> None:
+        """Move the gripper command toward `target_rad` within `max_step_rad` (defaulting to backend cap)."""
+        cap = self._max_gripper_step_rad if max_step_rad is None else float(max_step_rad)
+        low, high = self.gripper_limits_rad()
+        clamped = float(np.clip(target_rad, low, high))
+        current = float(self.inner.command[self.inner.ids.n_arm])
+        delta = float(np.clip(clamped - current, -cap, cap))
         self.inner.apply_gripper_delta(delta)
 
     def step(self) -> RobotState:
