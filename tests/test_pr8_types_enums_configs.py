@@ -351,3 +351,86 @@ def test_real_committed_json_fixtures_round_trip() -> None:
         raw = json.loads(cal_path.read_text(encoding="utf-8"))
         assert isinstance(raw, dict)
         assert to_json_value(raw) == raw
+
+
+def test_domain_local_strenums_and_deduplicated_runner_dtos() -> None:
+    """Domain-local StrEnums must exist and `hardware/pick_place_runner.py` must reuse core DTOs."""
+    from rbe_501_so101.app.wiring import RunnerMode
+    from rbe_501_so101.control.residual_tracker import ACTIVE_PHASES, OBS_SCHEMA_PICK_PLACE_V1
+    from rbe_501_so101.core.config import AnomalyThresholdsConfig
+    from rbe_501_so101.core.enums import (
+        ObsSchema,
+        RlResidualPhase,
+        TaskName,
+        TimeScalingProfile,
+    )
+    from rbe_501_so101.core.types import (
+        AnomalyStepInput,
+        MotorStatus,
+        PhaseTransitionRecord,
+        RungMode,
+        StepTraceRecord,
+    )
+    from rbe_501_so101.hardware.pick_place_runner import (
+        PhaseTransitionRecord as RunnerTransition,
+    )
+    from rbe_501_so101.hardware.pick_place_runner import (
+        RungMode as RunnerRungMode,
+    )
+    from rbe_501_so101.hardware.pick_place_runner import (
+        StepTraceRecord as RunnerStepTrace,
+    )
+    from rbe_501_so101.hardware.sag import APPROACHES, SagApproach
+    from rbe_501_so101.planning.config import PhysicalPickPlaceConfig
+    from rbe_501_so101.rl.config import BaselineName, CheckpointTag, CorrectionKind, RlAlgorithm
+    from rbe_501_so101.safety.anomalies import AnomalyKind, RuntimeAnomalyDetector
+    from rbe_501_so101.tasks.pick_place.task import TASK_NAME as PICK_PLACE_TASK_NAME
+    from rbe_501_so101.tasks.stacking.config import StackingRLConfig
+    from rbe_501_so101.tasks.stacking.task import TASK_NAME as STACKING_TASK_NAME
+
+    # Deduplicated runner DTOs
+    assert RunnerRungMode is RungMode
+    assert RunnerTransition is PhaseTransitionRecord
+    assert RunnerStepTrace is StepTraceRecord
+
+    # Domain-local StrEnums
+    assert len(AnomalyKind) == 12
+    assert AnomalyKind.ENCODER_JUMP == "encoder_jump"
+    assert AnomalyKind.PHASE_NEAR_TIMEOUT == "phase_near_timeout"
+    assert RlAlgorithm.SAC == "sac" and RlAlgorithm.PPO == "ppo"
+    assert BaselineName.IK_HOLD == "ik_hold" and BaselineName.GRAVITY_COMP == "gravity_comp"
+    assert CorrectionKind.FEEDBACK == "feedback" and CorrectionKind.FEEDFORWARD == "feedforward"
+    assert CheckpointTag.BEST == "best" and CheckpointTag.FINAL == "final"
+    assert SagApproach.ABOVE == "above" and SagApproach.BELOW == "below"
+    assert APPROACHES == (SagApproach.ABOVE, SagApproach.BELOW)
+    assert RunnerMode.SIM == "sim" and RunnerMode.LIVE == "live"
+
+    # Active module enum adoption
+    assert ACTIVE_PHASES == (
+        RlResidualPhase.DESCEND,
+        RlResidualPhase.LIFT,
+        RlResidualPhase.CARRY,
+        RlResidualPhase.LOWER,
+    )
+    assert OBS_SCHEMA_PICK_PLACE_V1 is ObsSchema.REAL_PICK_PLACE_V1
+    assert PICK_PLACE_TASK_NAME is TaskName.PICK_PLACE
+    assert STACKING_TASK_NAME is TaskName.STACKING
+    assert StackingRLConfig().obs_schema is ObsSchema.REAL_PICK_PLACE_V1
+    assert PhysicalPickPlaceConfig().time_scaling is TimeScalingProfile.MINIMUM_JERK
+
+    # RuntimeAnomalyDetector emits AnomalyKind instances
+    det = RuntimeAnomalyDetector(AnomalyThresholdsConfig(jaw_tracking_error_pct=5.0), 1.0 / 30.0)
+    events = det.record_step(
+        AnomalyStepInput(
+            q_cmd=np.zeros(6),
+            q_pos=np.zeros(6),
+            q_vel=np.zeros(6),
+            status=(MotorStatus("gripper", 30.0, 12.0, 0.1),),
+            loop_dt_s=1.0 / 30.0,
+            jaw_pct=10.0,
+            jaw_cmd_pct=40.0,
+        )
+    )
+    assert events and isinstance(events[0].kind, AnomalyKind)
+    assert events[0].kind is AnomalyKind.JAW_TRACKING_ERROR
+

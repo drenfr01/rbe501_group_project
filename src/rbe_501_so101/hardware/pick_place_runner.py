@@ -5,9 +5,8 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +25,13 @@ from rbe_501_so101.control.residual_tracker import (
     RealPickPlaceObservationBuilder,
     ResidualSegmentTracker,
 )
+from rbe_501_so101.core.primitives import to_json_value
 from rbe_501_so101.core.protocols import ResidualPolicy
+from rbe_501_so101.core.types import (
+    PhaseTransitionRecord,
+    RungMode,
+    StepTraceRecord,
+)
 from rbe_501_so101.envs.types import RobotState
 from rbe_501_so101.hardware.gripper_calibration import GripperCalibration
 from rbe_501_so101.hardware.pick_place_guards import (
@@ -48,44 +53,6 @@ from rbe_501_so101.planning import (
 )
 from rbe_501_so101.safety.monitor import SafetyAbort
 from rbe_501_so101.safety.shield import ResidualSafetyShield
-
-
-class RungMode(StrEnum):
-    """Hardware-ladder execution stages for the scripted physical baseline."""
-
-    HOVER = "rung_a_hover"
-    PICK_LIFT = "rung_b_pick_lift"
-    FULL = "rung_c_full"
-
-
-@dataclass(frozen=True)
-class PhaseTransitionRecord:
-    """One state-machine transition emitted to console and saved in the trial JSON."""
-
-    step: int
-    t_s: float
-    from_phase: str
-    to_phase: str
-    reason: str
-    metrics: dict[str, float]
-
-
-@dataclass(frozen=True)
-class StepTraceRecord:
-    """One 30 Hz control-loop trace sample for sim-vs-real replay and debugging."""
-
-    step: int
-    t_s: float
-    phase: str
-    phase_step: int
-    qpos: tuple[float, ...]
-    q_cmd: tuple[float, ...]
-    qvel: tuple[float, ...]
-    pinch_fk_m: tuple[float, float, float]
-    jaw_pct: float
-    is_cube_grasped: bool
-    loop_dt_ms: float
-    residual_deg: tuple[float, ...] = (0.0, 0.0, 0.0, 0.0, 0.0)
 
 
 @dataclass(frozen=True)
@@ -142,11 +109,11 @@ class PhysicalTrialResult:
             "retries_used": self.retries_used,
             "final_xy_error_mm": self.final_xy_error_mm,
             "policy_info": self.policy_info,
-            "photo1": asdict(self.photo1) if self.photo1 else None,
-            "photo2": asdict(self.photo2) if self.photo2 else None,
-            "transitions": [asdict(t) for t in self.transitions],
+            "photo1": to_json_value(self.photo1) if self.photo1 else None,
+            "photo2": to_json_value(self.photo2) if self.photo2 else None,
+            "transitions": [to_json_value(t) for t in self.transitions],
             "anomalies": [a.to_dict() for a in self.anomalies],
-            "steps": [asdict(s) for s in self.steps],
+            "steps": [to_json_value(s) for s in self.steps],
         }
 
 

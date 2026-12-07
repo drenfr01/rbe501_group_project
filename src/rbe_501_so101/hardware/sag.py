@@ -9,8 +9,9 @@ import json
 import math
 from dataclasses import asdict, dataclass, replace
 from datetime import date
+from enum import StrEnum
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import mujoco
 import numpy as np
@@ -22,8 +23,16 @@ from rbe_501_so101.kinematics.gravity import GravityTorqueModel
 from rbe_501_so101.kinematics.model_indices import ModelIndices
 from rbe_501_so101.stats import student_t_ppf
 
-Approach = Literal["above", "below"]
-APPROACHES: tuple[Approach, Approach] = ("above", "below")
+
+class SagApproach(StrEnum):
+    """Direction from which a sag-check pose is approached."""
+
+    ABOVE = "above"
+    BELOW = "below"
+
+
+Approach = SagApproach | str
+APPROACHES: tuple[SagApproach, SagApproach] = (SagApproach.ABOVE, SagApproach.BELOW)
 
 
 @dataclass(frozen=True)

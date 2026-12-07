@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -248,10 +249,17 @@ def _load_optional_policy(
     return policy, info
 
 
+class RunnerMode(StrEnum):
+    """Execution mode for `build_task_runner()` (`sim` physics SIL vs. `live` hardware)."""
+
+    SIM = "sim"
+    LIVE = "live"
+
+
 def build_task_runner(
     task_name: str,
     *,
-    mode: str = "sim",
+    mode: RunnerMode | str = RunnerMode.SIM,
     seed: int = 0,
     policy_dir: Path | str | None = None,
     allow_transfer: bool = False,
@@ -265,7 +273,8 @@ def build_task_runner(
     reg = registry or default_task_registry()
     plugin = reg.get(task_name)
     policy, policy_info = _load_optional_policy(policy_dir, task_name=task_name, allow_transfer=allow_transfer)
-    if mode == "sim":
+    resolved_mode = RunnerMode(mode) if isinstance(mode, str) and mode in ("sim", "live") else mode
+    if resolved_mode is RunnerMode.SIM:
         return _build_sim_task_runner(
             plugin,
             seed=seed,
@@ -276,7 +285,7 @@ def build_task_runner(
             rl_cfg=rl_cfg,
             gripper_cfg=gripper_cfg,
         )
-    if mode == "live":
+    if resolved_mode is RunnerMode.LIVE:
         return _build_live_task_runner(
             plugin,
             policy=policy,

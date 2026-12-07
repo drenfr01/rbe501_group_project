@@ -24,6 +24,7 @@ from rbe_501_so101.config import (
     RealPickPlaceTrainConfig,
     SimAcceptanceGateConfig,
 )
+from rbe_501_so101.core.primitives import to_json_value
 from rbe_501_so101.envs.pick_place_real_env import SO101PickPlaceRealEnv
 from rbe_501_so101.envs.real_pick_place_obs import (
     ARM_DOF,
@@ -128,8 +129,8 @@ class RealPickPlacePolicyRepository:
             "schema": REPO_SCHEMA_VERSION,
             "obs_dim": obs_dim,
             "action_dim": ARM_DOF,
-            "rl_config": _json_safe(asdict(rl_cfg)),
-            "train_config": _json_safe(asdict(train_cfg)),
+            "rl_config": to_json_value(rl_cfg),
+            "train_config": to_json_value(train_cfg),
         }
         path = self.root / "run_config.json"
         path.write_text(json.dumps(payload, indent=2), encoding="utf-8")

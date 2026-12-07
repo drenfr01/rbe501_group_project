@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from math import radians
-from typing import Literal
 
 from rbe_501_so101.config import RealPickPlaceDynamicsConfig
+from rbe_501_so101.core.enums import ObsSchema
 
-OBS_SCHEMA_PICK_PLACE_V1 = "real_pick_place_v1"
-OBS_SCHEMA_STACK_V1 = "stack_v1"
+OBS_SCHEMA_PICK_PLACE_V1 = ObsSchema.REAL_PICK_PLACE_V1
+OBS_SCHEMA_STACK_V1 = ObsSchema.STACK_V1
 
 
 @dataclass(frozen=True)
@@ -38,7 +38,7 @@ class StackingConfig:
 class StackingRLConfig:
     """RL hyperparameters and reward shaping for `SO101StackReal-v0` (139D default, 141D opt-in)."""
 
-    obs_schema: Literal["real_pick_place_v1", "stack_v1"] = OBS_SCHEMA_PICK_PLACE_V1
+    obs_schema: ObsSchema | str = OBS_SCHEMA_PICK_PLACE_V1
     history_len: int = 6
     max_residual_rad: float = radians(8.0)
     base_radial_range_m: tuple[float, float] = (0.16, 0.25)
