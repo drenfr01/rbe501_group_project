@@ -116,6 +116,7 @@ class RealPickPlaceRLConfig:
     w_action_delta: float = 0.50
     w_action_norm: float = 0.05
     w_table_violation: float = 2.0
+    w_shield_clip: float = 1.0
     grasp_bonus: float = 10.0
     drop_penalty: float = 15.0
     place_exp_scale_m: float = 0.010

@@ -20,12 +20,13 @@ from rbe_501_so101.config import (
     SimConfig,
     resolve_project_path,
 )
-from rbe_501_so101.envs.real_pick_place_obs import (
+from rbe_501_so101.control.residual_tracker import (
     ACTIVE_PHASES,
     ARM_DOF,
     RealPickPlaceObservationBuilder,
-    ResidualPolicy,
+    ResidualSegmentTracker,
 )
+from rbe_501_so101.core.protocols import ResidualPolicy
 from rbe_501_so101.envs.types import RobotState
 from rbe_501_so101.hardware.gripper_calibration import GripperCalibration
 from rbe_501_so101.hardware.pick_place_guards import (
@@ -46,6 +47,7 @@ from rbe_501_so101.planning import (
     PlanningError,
 )
 from rbe_501_so101.safety.monitor import SafetyAbort
+from rbe_501_so101.safety.shield import ResidualSafetyShield
 
 
 class RungMode(StrEnum):
@@ -217,6 +219,15 @@ class PhysicalPickPlaceRunner:
         self._rl_cfg = residual_rl_cfg
         self._policy_info = policy_info
         self._obs_builder = RealPickPlaceObservationBuilder(residual_rl_cfg.history_len)
+        self._shield = ResidualSafetyShield(planner.safety)
+        self._tracker = ResidualSegmentTracker(
+            pinch_fk=planner.pinch_forward,
+            gravity_ff=planner.apply_gravity_ff,
+            shield=self._shield,
+            obs_builder=self._obs_builder,
+            arm_rate_rad=cfg.arm_rate_rad,
+            max_residual_rad=residual_rl_cfg.max_residual_rad,
+        )
         self._last_residual = np.zeros(ARM_DOF, dtype=float)
         self._guard = PhysicalGraspGuard(gripper_cal, cfg)
         self._anomalies = RuntimeAnomalyDetector(cfg.anomalies, self._dt)
@@ -474,55 +485,32 @@ class PhysicalPickPlaceRunner:
             progress = wp_idx / max(n_wp - 1, 1)
             if override_gripper is not None:
                 self._backend.set_gripper_rad(override_gripper)
-            residual = self._compute_residual_rad(state, q_ref, phase, progress, is_grasped=check_grasp)
-            state = self._command_arm_toward(
-                q_ref, state, ctx, phase, k, total, check_grasp=check_grasp, residual_rad=residual
+            cmd = self._tracker.compute_step(
+                state=state,
+                q_ref=q_ref,
+                phase=phase,
+                phase_progress=progress,
+                is_grasped=check_grasp,
+                policy=self._policy,
             )
+            self._last_residual = cmd.applied_residual_rad.copy()
+            self._backend.apply_delta(cmd.delta_arm_rad)
+            state = self._step_and_record(
+                ctx,
+                phase,
+                k,
+                total,
+                expect_empty_jaw=not check_grasp,
+                residual_rad=cmd.applied_residual_rad,
+            )
+            if check_grasp and not self._guard.check_retained(self._backend.gripper_pct_from_rad(state.qpos[-1])):
+                raise _RecoverableAttemptFailure("grasp_lost_during_transport")
         return state
 
     def _reset_residual_state(self, state: RobotState) -> None:
         """Reset policy internals, last residual, and 6-frame encoder buffer at hover before descend."""
         self._last_residual = np.zeros(ARM_DOF, dtype=float)
-        self._obs_builder.reset(state.qpos, state.q_cmd)
-        if self._policy is not None:
-            self._policy.reset()
-
-    def _compute_residual_rad(
-        self, state: RobotState, q_ref: np.ndarray, phase: str, progress: float, *, is_grasped: bool
-    ) -> np.ndarray:
-        """Build 139D hardware-observable obs, query `ResidualPolicy`, validate finiteness, and clamp."""
-        assert self._policy is not None
-        g_ff = self._planner.apply_gravity_ff(q_ref)[:ARM_DOF] - q_ref[:ARM_DOF]
-        cart_err_m = self._planner.pinch_forward(q_ref) - self._planner.pinch_forward(state.qpos)
-        obs = self._obs_builder.build(
-            qpos=state.qpos, qvel=state.qvel, q_cmd=state.q_cmd, last_residual_rad=self._last_residual,
-            q_ref=q_ref, g_ff=g_ff, cart_err_m=cart_err_m, phase=phase,
-            phase_progress=progress, is_cube_grasped=is_grasped,
-        )
-        raw = np.asarray(self._policy.predict(obs), dtype=float).reshape(ARM_DOF)
-        if not np.all(np.isfinite(raw)):
-            raise SafetyAbort(f"Residual policy returned non-finite action in phase '{phase}': {raw}")
-        return np.clip(raw, -1.0, 1.0) * self._rl_cfg.max_residual_rad
-
-    def _project_safe_residual(self, q_ff: np.ndarray, q_cmd: np.ndarray, residual: np.ndarray) -> np.ndarray:
-        """Scale `residual` by the largest `alpha in [0, 1]` whose rate-limited next command clears the table shield."""
-        if not np.any(residual) or self._is_candidate_safe(q_ff, q_cmd, residual):
-            return residual
-        lo, hi = 0.0, 1.0
-        for _ in range(6):
-            mid = 0.5 * (lo + hi)
-            if self._is_candidate_safe(q_ff, q_cmd, residual * mid):
-                lo = mid
-            else:
-                hi = mid
-        return residual * lo
-
-    def _is_candidate_safe(self, q_ff: np.ndarray, q_cmd: np.ndarray, residual: np.ndarray) -> bool:
-        """Check whether the rate-limited next command passes joint-limit and shifted-table clearance shields."""
-        delta = np.clip(q_ff[:ARM_DOF] + residual - q_cmd[:ARM_DOF], -self._cfg.arm_rate_rad, self._cfg.arm_rate_rad)
-        cand = q_cmd.copy()
-        cand[:ARM_DOF] = q_cmd[:ARM_DOF] + delta
-        return self._planner.is_command_safe(cand)
+        self._tracker.reset(state.qpos, state.q_cmd, policy=self._policy)
 
     def _command_arm_toward(
         self,
@@ -538,7 +526,10 @@ class PhysicalPickPlaceRunner:
     ) -> RobotState:
         """Apply rate-limited arm step toward `q_ref + g_ff (+ safe residual)` and check grasp retention."""
         q_ff = self._planner.apply_gravity_ff(q_ref)
-        res = np.zeros(ARM_DOF, dtype=float) if residual_rad is None else self._project_safe_residual(q_ff, state.q_cmd, residual_rad)
+        if residual_rad is None:
+            res = np.zeros(ARM_DOF, dtype=float)
+        else:
+            res, _ = self._shield.project(q_ff, state.q_cmd, residual_rad, self._cfg.arm_rate_rad)
         self._last_residual = res
         delta = np.clip(q_ff[:ARM_DOF] + res - state.q_cmd[:ARM_DOF], -self._cfg.arm_rate_rad, self._cfg.arm_rate_rad)
         self._backend.apply_delta(delta)

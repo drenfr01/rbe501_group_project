@@ -23,7 +23,7 @@ ALLOWED_LAYER_IMPORTS: dict[str, frozenset[str]] = {
     "planning": frozenset({"core", "kinematics", "config"}),
     "control": frozenset({"core", "kinematics", "config"}),
     "envs": frozenset({"core", "kinematics", "calibration", "safety", "planning", "control", "config"}),
-    "hardware": frozenset({"core", "kinematics", "calibration", "safety", "planning", "perception", "envs", "config", "stats"}),
+    "hardware": frozenset({"core", "kinematics", "calibration", "safety", "planning", "perception", "control", "envs", "config", "stats"}),
     "rl": frozenset({"core", "kinematics", "envs", "config", "stats"}),
     "app": frozenset(
         {

@@ -94,6 +94,11 @@ class PhysicalTrajectoryPlanner:
         kp = _load_calibrated_kp(calibration_path, sim_cfg.arm_joints, default_kp)
         return cls(model, ids, safety, env_cfg, cfg, kp=kp, joint_limits=joint_limits, scaler=scaler)
 
+    @property
+    def safety(self) -> SafetyChecker:
+        """Injected geometric safety checker used by this planner."""
+        return self._safety
+
     def pinch_forward(self, q: np.ndarray) -> np.ndarray:
         """World-frame pinch-point XYZ (m) for joint configuration `q`."""
         return self._solver.forward(q)
