@@ -37,6 +37,11 @@ class Pose:
         object.__setattr__(self, "matrix", value)
 
     @classmethod
+    def identity(cls) -> Pose:
+        """Identity SE(3) rigid transform."""
+        return cls(np.eye(4, dtype=float))
+
+    @classmethod
     def of(cls, rotation: np.ndarray, translation: object) -> Pose:
         """Build ``A_T_B`` from rotation matrix ``R_AB`` and origin of B in A."""
         value = np.eye(4)

@@ -25,6 +25,7 @@ ALLOWED_LAYER_IMPORTS: dict[str, frozenset[str]] = {
     "backends": frozenset({"core", "kinematics", "config"}),
     "envs": frozenset({"core", "kinematics", "calibration", "safety", "planning", "control", "backends", "config"}),
     "hardware": frozenset({"core", "kinematics", "calibration", "safety", "planning", "perception", "control", "envs", "config", "stats"}),
+    "tasks": frozenset({"core", "kinematics", "safety", "planning", "control", "backends", "envs", "config"}),
     "rl": frozenset({"core", "kinematics", "envs", "config", "stats"}),
     "app": frozenset(
         {
@@ -38,6 +39,7 @@ ALLOWED_LAYER_IMPORTS: dict[str, frozenset[str]] = {
             "backends",
             "envs",
             "hardware",
+            "tasks",
             "rl",
             "config",
         }
@@ -175,3 +177,30 @@ def test_no_encapsulation_leaks_in_active_packages() -> None:
                 violations.append(f"{path.relative_to(PROJECT_ROOT)}: contains `{needle}` ({hint})")
 
     assert not violations, "Encapsulation leak violations:\n" + "\n".join(violations)
+
+
+def test_layer3_skills_tasks_and_rl_protocol_purity() -> None:
+    """`tasks/skills/`, `tasks/*/task.py`, `rl/policy_repo.py`, and `rl/train.py` must import only `core/` (and skills)."""
+    violations: list[str] = []
+    skills_dir = SRC_PKG / "tasks" / "skills"
+    assert skills_dir.is_dir(), "`tasks/skills/` must exist"
+    for path in sorted(skills_dir.rglob("*.py")):
+        internal, _ = _top_level_imports(path)
+        bad = sorted(internal - {"core", "tasks"})
+        if bad:
+            violations.append(f"{path.relative_to(PROJECT_ROOT)} imports forbidden packages: {bad}")
+
+    for task_file in sorted((SRC_PKG / "tasks").glob("*/task.py")):
+        internal, _ = _top_level_imports(task_file)
+        bad = sorted(internal - {"core", "tasks"})
+        if bad:
+            violations.append(f"{task_file.relative_to(PROJECT_ROOT)} imports forbidden packages: {bad}")
+
+    for rl_file in (SRC_PKG / "rl" / "policy_repo.py", SRC_PKG / "rl" / "train.py"):
+        assert rl_file.is_file(), f"{rl_file} must exist"
+        internal, _ = _top_level_imports(rl_file)
+        bad = sorted(internal - {"core", "rl"})
+        if bad:
+            violations.append(f"{rl_file.relative_to(PROJECT_ROOT)} imports forbidden packages: {bad}")
+
+    assert not violations, "Layer 3 protocol purity violations:\n" + "\n".join(violations)

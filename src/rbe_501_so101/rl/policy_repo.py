@@ -1,0 +1,195 @@
+"""Task-tagged RL policy repository enforcing schema & task compatibility (Layer 3)."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from stable_baselines3 import SAC
+from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
+
+from rbe_501_so101.core.types import PolicyMetadata
+
+POLICY_REPO_SCHEMA = 2
+ARM_DOF = 5
+
+
+class PolicyCompatibilityError(ValueError):
+    """Raised when loading a checkpoint with incompatible task, `obs_schema`, or `obs_dim`."""
+
+
+class SB3TaskResidualPolicy:
+    """`ResidualPolicy` wrapper over a loaded SB3 `SAC` model and frozen `VecNormalize` stats."""
+
+    def __init__(
+        self,
+        model: SAC,
+        vec_norm: VecNormalize | None,
+        metadata: PolicyMetadata,
+    ) -> None:
+        self._model = model
+        self._vec_norm = vec_norm
+        self.metadata = metadata
+        self.obs_dim = int(metadata.obs_dim)
+        self.history_len = int(metadata.history_len)
+        self.max_residual_rad = float(metadata.max_residual_rad)
+
+    def reset(self) -> None:
+        """Stateless policy; no hidden state to reset."""
+
+    def predict(self, obs: np.ndarray) -> np.ndarray:
+        """Normalize `obs` if stats are attached and return deterministic 5D action in `[-1, 1]`."""
+        arr = np.asarray(obs, dtype=np.float32)
+        if arr.shape != (self.obs_dim,):
+            raise ValueError(f"Expected obs shape {(self.obs_dim,)}, got {arr.shape}")
+        normed = self._vec_norm.normalize_obs(arr) if self._vec_norm is not None else arr
+        action, _ = self._model.predict(normed, deterministic=True)
+        return np.clip(np.asarray(action, dtype=np.float32).reshape(ARM_DOF), -1.0, 1.0)
+
+
+@dataclass(frozen=True)
+class TaskPolicyRepository:
+    """Repository owning task-tagged `run_config.json`, SAC checkpoints, and `VecNormalize` stats."""
+
+    run_dir: Path
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "run_dir", Path(self.run_dir))
+
+    @property
+    def metadata_path(self) -> Path:
+        """Path to task-tagged `run_config.json`."""
+        return self.run_dir / "run_config.json"
+
+    def model_path(self, tag: str = "best") -> Path:
+        """Path to SB3 `.zip` checkpoint for `tag` (`best` or `final`)."""
+        return self.run_dir / f"sac_{tag}.zip"
+
+    def vec_norm_path(self, tag: str = "best") -> Path:
+        """Path to frozen `VecNormalize` stats for `tag`."""
+        return self.run_dir / f"vecnormalize_{tag}.pkl"
+
+    def save_metadata(
+        self,
+        *,
+        task: str,
+        obs_schema: str,
+        obs_dim: int,
+        history_len: int,
+        max_residual_rad: float,
+        calibration_provenance: dict[str, Any] | None = None,
+        extra: dict[str, Any] | None = None,
+    ) -> Path:
+        """Write task-tagged checkpoint metadata to `run_config.json`."""
+        self.run_dir.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "schema": POLICY_REPO_SCHEMA,
+            "task": task,
+            "obs_schema": obs_schema,
+            "obs_dim": int(obs_dim),
+            "history_len": int(history_len),
+            "max_residual_rad": float(max_residual_rad),
+            "calibration_provenance": dict(calibration_provenance or {}),
+            "extra": dict(extra or {}),
+        }
+        self.metadata_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        return self.metadata_path
+
+    def load_metadata(self) -> PolicyMetadata:
+        """Load `PolicyMetadata` from `run_config.json` (supporting legacy v1 schemas)."""
+        raw = json.loads(self.metadata_path.read_text(encoding="utf-8"))
+        rl_cfg = raw.get("rl_cfg", {})
+        history_len = int(raw.get("history_len", rl_cfg.get("history_len", 4)))
+        max_res = float(raw.get("max_residual_rad", rl_cfg.get("max_residual_rad", 0.05235987755982989)))
+        obs_dim = int(raw.get("obs_dim", 139))
+        return PolicyMetadata(
+            task=str(raw.get("task", "pick_place")),
+            obs_schema=str(raw.get("obs_schema", "real_pick_place_v1")),
+            obs_dim=obs_dim,
+            schema=int(raw.get("schema", 1)),
+            history_len=history_len,
+            max_residual_rad=max_res,
+            calibration_provenance=dict(raw.get("calibration_provenance", {})),
+            extra=dict(raw.get("extra", {})),
+        )
+
+    def validate_compatibility(
+        self,
+        *,
+        expected_task: str,
+        expected_obs_schema: str | None = None,
+        expected_obs_dim: int | None = None,
+        allow_transfer: bool = False,
+    ) -> PolicyMetadata:
+        """Verify checkpoint task, `obs_schema`, and `obs_dim` before deployment or fine-tuning."""
+        meta = self.load_metadata()
+        if expected_obs_dim is not None and meta.obs_dim != int(expected_obs_dim):
+            raise PolicyCompatibilityError(
+                f"Checkpoint obs_dim mismatch: checkpoint has {meta.obs_dim}, expected {expected_obs_dim}"
+            )
+        if expected_obs_schema is not None and meta.obs_schema != expected_obs_schema:
+            raise PolicyCompatibilityError(
+                f"Checkpoint obs_schema mismatch: checkpoint has '{meta.obs_schema}', expected '{expected_obs_schema}'"
+            )
+        if meta.task != expected_task and not allow_transfer:
+            raise PolicyCompatibilityError(
+                f"Checkpoint task mismatch: checkpoint is '{meta.task}', expected '{expected_task}'. "
+                "Pass allow_transfer=True to permit compatible zero-shot transfer."
+            )
+        return meta
+
+    def save_checkpoint(self, model: SAC, vec_norm: VecNormalize | None, *, tag: str = "best") -> Path:
+        """Persist SAC model weights and optional frozen `VecNormalize` stats."""
+        self.run_dir.mkdir(parents=True, exist_ok=True)
+        path = self.model_path(tag)
+        model.save(str(path))
+        if vec_norm is not None:
+            vec_norm.save(str(self.vec_norm_path(tag)))
+        return path
+
+    def _resolve_checkpoint_paths(self, tag: str) -> tuple[Path, Path | None]:
+        """Resolve canonical (`sac_<tag>.zip`) or legacy v1 (`<tag>/model.zip`) checkpoint paths."""
+        candidates = (
+            (self.model_path(tag), self.vec_norm_path(tag)),
+            (self.run_dir / tag / "model.zip", self.run_dir / tag / "vec_normalize.pkl"),
+            (self.run_dir / tag / "model.zip", self.run_dir / tag / "vecnormalize.pkl"),
+            (self.model_path("final"), self.vec_norm_path("final")),
+            (self.run_dir / "final" / "model.zip", self.run_dir / "final" / "vec_normalize.pkl"),
+        )
+        for model_file, norm_file in candidates:
+            if model_file.is_file():
+                return model_file, (norm_file if norm_file.is_file() else None)
+        raise FileNotFoundError(f"No SAC checkpoint found in {self.run_dir} for tag '{tag}'")
+
+    def load_policy(
+        self,
+        tag: str = "best",
+        *,
+        expected_task: str | None = None,
+        expected_obs_schema: str | None = None,
+        expected_obs_dim: int | None = None,
+        allow_transfer: bool = False,
+        dummy_env_factory: Any = None,
+    ) -> SB3TaskResidualPolicy:
+        """Load and validate a SAC checkpoint + `VecNormalize` stats as a `ResidualPolicy`."""
+        meta = (
+            self.validate_compatibility(
+                expected_task=expected_task,
+                expected_obs_schema=expected_obs_schema,
+                expected_obs_dim=expected_obs_dim,
+                allow_transfer=allow_transfer,
+            )
+            if expected_task is not None
+            else self.load_metadata()
+        )
+        model_file, norm_file = self._resolve_checkpoint_paths(tag)
+        model = SAC.load(str(model_file), device="cpu")
+        vec_norm: VecNormalize | None = None
+        if norm_file is not None and dummy_env_factory is not None:
+            vec_norm = VecNormalize.load(str(norm_file), DummyVecEnv([dummy_env_factory]))
+            vec_norm.training = False
+            vec_norm.norm_reward = False
+        return SB3TaskResidualPolicy(model=model, vec_norm=vec_norm, metadata=meta)
