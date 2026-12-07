@@ -13,8 +13,8 @@ import torch
 
 from rbe_501_so101.config import PickLiftEvalConfig
 from rbe_501_so101.envs.grasp_model import FIXED_PAD_GEOM, MOVING_PAD_GEOM
-from rbe_501_so101.envs.grasp_servo_backend import GraspServoBackend
-from rbe_501_so101.rl.limited_lift_training import LimitedLiftRepository, load_policy, make_env
+from rbe_501_so101.legacy.envs.grasp_servo_backend import GraspServoBackend
+from rbe_501_so101.legacy.rl.limited_lift_training import LimitedLiftRepository, load_policy, make_env
 from scripts.sim2real.analyze.calibrated_lift_pilot import ZeroResidual, write
 from scripts.sim2real.analyze.limited_lift_pilot import protected_inputs
 from scripts.sim2real.analyze.replay_pick_lift import contact_records, phase_at

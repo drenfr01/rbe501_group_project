@@ -7,8 +7,8 @@ from pathlib import Path
 
 import torch
 
-from rbe_501_so101.control.timed_oracle_acquisition import TimingConfig, make_timed_env
-from rbe_501_so101.rl.cartesian_zero_training import CartesianZeroRepository, make_env, snapshot
+from rbe_501_so101.legacy.control.timed_oracle_acquisition import TimingConfig, make_timed_env
+from rbe_501_so101.legacy.rl.cartesian_zero_training import CartesianZeroRepository, make_env, snapshot
 from scripts.sim2real.analyze.calibrated_lift_pilot import ZeroResidual, write
 from scripts.sim2real.analyze.cartesian_disturbance import fingerprints
 from scripts.sim2real.analyze.oracle_acquisition_check import OracleProtocol, assess, extra_diagnostics

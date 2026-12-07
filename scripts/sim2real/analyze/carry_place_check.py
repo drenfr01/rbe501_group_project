@@ -10,12 +10,12 @@ import numpy as np
 import torch
 from PIL import Image
 
-from rbe_501_so101.control.carry_place import CarryPlace, TransferConfig
-from rbe_501_so101.control.contact_tracked_place import ContactTrackedCarryPlace
-from rbe_501_so101.control.supported_place import SupportSearchConfig, SupportedCarryPlace
-from rbe_501_so101.control.tracked_place import PlacementTrackingConfig, TrackedCarryPlace
-from rbe_501_so101.control.timed_oracle_acquisition import make_timed_env
-from rbe_501_so101.rl.cartesian_zero_training import CartesianZeroRepository
+from rbe_501_so101.legacy.control.carry_place import CarryPlace, TransferConfig
+from rbe_501_so101.legacy.control.contact_tracked_place import ContactTrackedCarryPlace
+from rbe_501_so101.legacy.control.supported_place import SupportSearchConfig, SupportedCarryPlace
+from rbe_501_so101.legacy.control.tracked_place import PlacementTrackingConfig, TrackedCarryPlace
+from rbe_501_so101.legacy.control.timed_oracle_acquisition import make_timed_env
+from rbe_501_so101.legacy.rl.cartesian_zero_training import CartesianZeroRepository
 from scripts.sim2real.analyze.calibrated_lift_pilot import write
 from scripts.sim2real.analyze.cartesian_disturbance import fingerprints
 from scripts.sim2real.analyze.pick_lift_coverage import DiagnosticPlacer, PoseCase

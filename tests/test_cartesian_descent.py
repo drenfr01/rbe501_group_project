@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from rbe_501_so101.control.cartesian_descent import DescentConfig, next_height, tracking_bias
+from rbe_501_so101.legacy.control.cartesian_descent import DescentConfig, next_height, tracking_bias
 
 
 def test_waypoint_stops_at_goal_and_waits_for_tracking():
@@ -30,7 +30,7 @@ def test_invalid_path_sampling_is_rejected():
 def test_clearance_rejection_keeps_the_previous_target():
     """Rejected kinematic proposals must not overwrite the accepted arm command."""
     from unittest.mock import patch
-    from rbe_501_so101.control.cartesian_descent import CartesianDescent
+    from rbe_501_so101.legacy.control.cartesian_descent import CartesianDescent
     from rbe_501_so101.envs.pick_lift_env import SO101PickLiftEnv
     from scripts.sim2real.analyze.pick_lift_calibration import make_config
 
@@ -53,8 +53,8 @@ def test_clearance_rejection_keeps_the_previous_target():
 def test_closing_envelope_blocks_unsafe_measured_posture():
     """An open-jaw-safe pose is insufficient if closing could violate table clearance."""
     from unittest.mock import patch
-    from rbe_501_so101.control.cartesian_descent import CartesianDescent
-    from rbe_501_so101.rl.lift_residual_limits import PosePrediction
+    from rbe_501_so101.legacy.control.cartesian_descent import CartesianDescent
+    from rbe_501_so101.legacy.rl.lift_residual_limits import PosePrediction
     from rbe_501_so101.envs.pick_lift_env import SO101PickLiftEnv
     from scripts.sim2real.analyze.pick_lift_calibration import make_config
 
@@ -72,7 +72,7 @@ def test_closing_envelope_blocks_unsafe_measured_posture():
 def test_late_closure_dwell_holds_even_a_stable_grasp():
     """Five contacts cannot release lift before the configured jaw-settling interval."""
     from dataclasses import replace
-    from rbe_501_so101.control.cartesian_descent import CartesianDescent, CartesianGuard
+    from rbe_501_so101.legacy.control.cartesian_descent import CartesianDescent, CartesianGuard
     from rbe_501_so101.envs.pick_lift_env import SO101PickLiftEnv
     from scripts.sim2real.analyze.pick_lift_calibration import make_config
 

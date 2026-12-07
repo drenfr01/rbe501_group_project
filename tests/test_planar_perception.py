@@ -12,7 +12,7 @@ from rbe_501_so101.perception.detection import Detection, square_corners
 from rbe_501_so101.perception.geometry import Pose
 from rbe_501_so101.perception.localization import LocalizationConfig, LocalizationError
 from rbe_501_so101.perception.planar import PlanarLocalizer, PlaneConfig, intersect_plane
-from rbe_501_so101.perception.workspace import WorkspaceConfig, sample_transfer
+from rbe_501_so101.legacy.perception.workspace import WorkspaceConfig, sample_transfer
 
 
 def test_ray_plane_intersection_and_rejection():

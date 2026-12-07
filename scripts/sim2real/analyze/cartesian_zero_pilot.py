@@ -15,7 +15,7 @@ from stable_baselines3.common.env_checker import check_env
 
 from rbe_501_so101.config import PickLiftEvalConfig, TrainConfig
 from rbe_501_so101.envs.model_indices import descendant_body_ids
-from rbe_501_so101.rl.cartesian_zero_training import (
+from rbe_501_so101.legacy.rl.cartesian_zero_training import (
     CartesianZeroPreset, CartesianZeroRepository, factory, load_policy, make_env,
 )
 from rbe_501_so101.rl.training import train_with_factory

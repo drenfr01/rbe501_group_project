@@ -5,8 +5,8 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from rbe_501_so101.envs.pick_place_env import SO101PickPlaceEnv
-from rbe_501_so101.envs.pick_place_config import PickPlaceConfig, PlacementStatus, placement_success
+from rbe_501_so101.legacy.envs.pick_place_env import SO101PickPlaceEnv
+from rbe_501_so101.legacy.envs.pick_place_config import PickPlaceConfig, PlacementStatus, placement_success
 
 
 def test_lift_or_target_proximity_alone_is_not_complete_success() -> None:
@@ -51,9 +51,9 @@ def test_horizon_truncates_and_requires_reset() -> None:
 
 def test_zero_residual_matches_validated_complete_sequence() -> None:
     """A new Gym state machine must reproduce every physical pose of the validated script."""
-    from rbe_501_so101.control.contact_tracked_place import ContactTrackedCarryPlace
-    from rbe_501_so101.control.timed_oracle_acquisition import make_timed_env
-    from rbe_501_so101.rl.cartesian_zero_training import CartesianZeroPreset
+    from rbe_501_so101.legacy.control.contact_tracked_place import ContactTrackedCarryPlace
+    from rbe_501_so101.legacy.control.timed_oracle_acquisition import make_timed_env
+    from rbe_501_so101.legacy.rl.cartesian_zero_training import CartesianZeroPreset
     from scripts.sim2real.analyze.pick_lift_coverage import DiagnosticPlacer, PoseCase
 
     preset = CartesianZeroPreset()

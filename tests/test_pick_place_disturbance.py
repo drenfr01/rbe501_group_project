@@ -51,7 +51,7 @@ def test_failure_during_partial_pulse_remains_in_primary_comparison() -> None:
 
 def test_no_force_instrumentation_preserves_full_task_physics() -> None:
     """Measuring carry windows and restoring zero force must not change the baseline trajectory."""
-    from rbe_501_so101.envs.pick_place_env import SO101PickPlaceEnv
+    from rbe_501_so101.legacy.envs.pick_place_env import SO101PickPlaceEnv
     from scripts.sim2real.analyze.pick_place_disturbance import episode
     from scripts.sim2real.analyze.pick_place_pilot import ZeroPolicy, episode as baseline_episode
 

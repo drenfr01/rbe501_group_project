@@ -2,13 +2,13 @@
 
 from dataclasses import replace
 
-from rbe_501_so101.control.supported_place import SupportedCarryPlace
+from rbe_501_so101.legacy.control.supported_place import SupportedCarryPlace
 
 
 def test_recorded_light_cube_hover_reaches_support_before_release() -> None:
     """A previously held 5 g cube must actually touch down rather than release in air."""
-    from rbe_501_so101.control.timed_oracle_acquisition import make_timed_env
-    from rbe_501_so101.rl.cartesian_zero_training import CartesianZeroPreset
+    from rbe_501_so101.legacy.control.timed_oracle_acquisition import make_timed_env
+    from rbe_501_so101.legacy.rl.cartesian_zero_training import CartesianZeroPreset
     from scripts.sim2real.analyze.pick_lift_coverage import DiagnosticPlacer, PoseCase
 
     preset = CartesianZeroPreset()

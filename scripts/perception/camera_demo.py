@@ -8,8 +8,8 @@ import numpy as np
 
 from scripts.perception.common import create_output, parser, scene_config
 from rbe_501_so101.perception.localization import LocalizationError
-from rbe_501_so101.perception.session import VisionSession
-from rbe_501_so101.perception.visualization import annotate
+from rbe_501_so101.legacy.perception.session import VisionSession
+from rbe_501_so101.legacy.perception.visualization import annotate
 
 
 def capture_debug(session: VisionSession, mode: str = "3d", anchor_mode: str = "primary", show_workspace: bool = False) -> np.ndarray:
@@ -32,7 +32,7 @@ def run(args) -> None:
     cfg = scene_config(args)
     if args.restricted_workspace:
         from dataclasses import replace
-        from rbe_501_so101.perception.workspace import WorkspaceConfig, sample_transfer
+        from rbe_501_so101.legacy.perception.workspace import WorkspaceConfig, sample_transfer
         sample = sample_transfer(np.random.default_rng(0), WorkspaceConfig(), "fixed")
         cfg = replace(cfg, destination_xy=tuple(sample.destination[:2]))
         args.cube = sample.pickup
@@ -42,7 +42,7 @@ def run(args) -> None:
     try:
         session.place(np.array(args.cube), np.deg2rad(args.yaw_deg))
         if args.observation_pose:
-            from rbe_501_so101.perception.observation import ObservationConfig, validate_observation
+            from rbe_501_so101.legacy.perception.observation import ObservationConfig, validate_observation
             validate_observation(session, ObservationConfig(tuple(args.observation_deg)))
         image = capture_debug(session, args.localization, args.anchor_fit, args.show_workspace)
         cv2.imwrite(str(args.out / "annotated.png"), cv2.cvtColor(image, cv2.COLOR_RGB2BGR))

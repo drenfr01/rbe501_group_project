@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 
 from rbe_501_so101.config import ObjectMassConfig
-from rbe_501_so101.pick_place.env import PlaceRun, ScriptedPickPlace, SO101PickPlaceEnv, make_env
-from rbe_501_so101.pick_place.torque import (
+from rbe_501_so101.legacy.pick_place.env import PlaceRun, ScriptedPickPlace, SO101PickPlaceEnv, make_env
+from rbe_501_so101.legacy.pick_place.torque import (
     LIFT,
     ELBOW,
     WRIST_FLEX,

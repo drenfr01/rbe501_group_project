@@ -3,7 +3,7 @@
 import pytest
 
 from rbe_501_so101.config import PRESETS, AcceptanceConfig
-from rbe_501_so101.rl.acceptance import (
+from rbe_501_so101.legacy.rl.acceptance import (
     DEPLOYMENT,
     STICTION_SCALE,
     acceptance_conditions,

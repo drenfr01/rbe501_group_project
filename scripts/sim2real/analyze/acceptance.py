@@ -23,7 +23,7 @@ from pathlib import Path
 
 from rbe_501_so101.config import PRESETS, AcceptanceConfig, HardwareConfig, RobustnessConfig, TrainConfig, resolve_project_path
 from rbe_501_so101.provenance import begin_run, experiment_dir
-from rbe_501_so101.rl.acceptance import AcceptanceVerdict, acceptance_conditions, check_acceptance
+from rbe_501_so101.legacy.rl.acceptance import AcceptanceVerdict, acceptance_conditions, check_acceptance
 from rbe_501_so101.rl.checkpoints import CheckpointRepository
 from rbe_501_so101.rl.policies import BASELINE_NAMES
 from rbe_501_so101.rl.robustness import (

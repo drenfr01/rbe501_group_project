@@ -18,17 +18,17 @@ import mujoco
 import numpy as np
 
 from rbe_501_so101.config import PhysicalEnvironmentConfig, SimConfig
-from rbe_501_so101.control.carry_place import TransferConfig
-from rbe_501_so101.envs.pick_place_config import PickPlaceConfig
-from rbe_501_so101.envs.pick_place_env import SO101PickPlaceEnv
+from rbe_501_so101.legacy.control.carry_place import TransferConfig
+from rbe_501_so101.legacy.envs.pick_place_config import PickPlaceConfig
+from rbe_501_so101.legacy.envs.pick_place_env import SO101PickPlaceEnv
 from rbe_501_so101.perception.detection import TagDetector
 from rbe_501_so101.perception.geometry import Pose
 from rbe_501_so101.perception.localization import SceneEstimate
 from rbe_501_so101.perception.physical_setup import PhysicalSetup
 from rbe_501_so101.perception.planar import PlanarLocalizer
-from rbe_501_so101.perception.scene import SceneConfig
+from rbe_501_so101.legacy.perception.scene import SceneConfig
 from rbe_501_so101.perception.usb_camera import UsbCamera
-from rbe_501_so101.perception.vision_control import InitialPoseFeedback
+from rbe_501_so101.legacy.perception.vision_control import InitialPoseFeedback
 
 DEFAULT_PHYS_ENV = PhysicalEnvironmentConfig()
 DEFAULT_SETUP_PATH = DEFAULT_PHYS_ENV.setup_path

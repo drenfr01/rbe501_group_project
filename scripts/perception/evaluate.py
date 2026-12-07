@@ -13,8 +13,8 @@ from scripts.perception.common import create_output, parser, save_json, scene_co
 from rbe_501_so101.perception.camera import CameraFrame
 from rbe_501_so101.perception.geometry import Pose
 from rbe_501_so101.perception.localization import LocalizationError
-from rbe_501_so101.perception.session import VisionSession
-from rbe_501_so101.perception.visualization import annotate
+from rbe_501_so101.legacy.perception.session import VisionSession
+from rbe_501_so101.legacy.perception.visualization import annotate
 
 
 @dataclass(frozen=True)

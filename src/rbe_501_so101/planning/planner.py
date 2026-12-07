@@ -10,19 +10,18 @@ import numpy as np
 
 from rbe_501_so101.config import (
     DEFAULT_CALIBRATION_FILE,
+    SIM_PAN_AXIS_XY,
     GripperConfig,
     PhysicalEnvironmentConfig,
     PhysicalPickPlaceConfig,
     PinchIKConfig,
-    SIM_PAN_AXIS_XY,
     resolve_project_path,
 )
-from rbe_501_so101.control.aligned_pick_lift import compensate
 from rbe_501_so101.envs.calibration import ActuatorCalibration
 from rbe_501_so101.envs.model_indices import ModelIndices, load_sim_model
 from rbe_501_so101.envs.types import JointLimits
 from rbe_501_so101.hardware.safety import SafetyAbort, SafetyMonitor
-from rbe_501_so101.kinematics.gravity import GravityTorqueModel
+from rbe_501_so101.kinematics.gravity import GravityTorqueModel, compensate
 from rbe_501_so101.kinematics.oracle_jaw_ik import JawIKConfig, JawIKSolver, nearest_face_axis
 from rbe_501_so101.perception.geometry import Pose
 from rbe_501_so101.planning.paths import (

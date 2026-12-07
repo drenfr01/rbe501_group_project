@@ -17,7 +17,7 @@ from rbe_501_so101.config import (
 from rbe_501_so101.envs.factory import make_reach_env
 from rbe_501_so101.envs.perturbed_backend import PerturbedBackend
 from rbe_501_so101.envs.servo_effects import ServoEffectsBackend
-from rbe_501_so101.rl.acceptance import deployment_options
+from rbe_501_so101.legacy.rl.acceptance import deployment_options
 from rbe_501_so101.rl.robustness import hardware_speed_scale, slowed_preset
 
 HW = HardwareConfig()

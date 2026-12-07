@@ -14,7 +14,7 @@ from rbe_501_so101.config import (
     TrainConfig,
 )
 from rbe_501_so101.rl.checkpoints import CheckpointRepository
-from rbe_501_so101.rl.cli import parse_args
+from rbe_501_so101.legacy.rl.cli import parse_args
 from rbe_501_so101.rl.evaluation import make_eval_env
 from rbe_501_so101.rl.training import build_model, make_vec_env
 

@@ -1,8 +1,8 @@
 """Physical calibration storage, offline ChArUco estimation, and live V4L2 calibration tools."""
 
+import json
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
-import json
 from pathlib import Path
 
 import cv2
@@ -229,7 +229,7 @@ def _per_frame_rmse(
 ) -> tuple[float, ...]:
     """Compute per-view reprojection RMSE in pixels for outlier inspection."""
     errors: list[float] = []
-    for obj, img, rvec, tvec in zip(obj_points, img_points, rvecs, tvecs):
+    for obj, img, rvec, tvec in zip(obj_points, img_points, rvecs, tvecs, strict=True):
         projected, _ = cv2.projectPoints(obj, rvec, tvec, k_mat, dist)
         diff = img.reshape(-1, 2) - projected.reshape(-1, 2)
         errors.append(float(np.sqrt(np.mean(np.sum(diff * diff, axis=1)))))

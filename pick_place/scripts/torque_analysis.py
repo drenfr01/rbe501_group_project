@@ -36,7 +36,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
 from rbe_501_so101.config import ObjectMassConfig  # noqa: E402
-from rbe_501_so101.pick_place.env import (  # noqa: E402
+from rbe_501_so101.legacy.pick_place.env import (  # noqa: E402
     CHECKPOINTS,
     EVAL_MASSES_KG,
     EVAL_SEED_OFFSET,
@@ -48,7 +48,7 @@ from rbe_501_so101.pick_place.env import (  # noqa: E402
     make_env,
     trained_runs,
 )
-from rbe_501_so101.pick_place.torque import (  # noqa: E402
+from rbe_501_so101.legacy.pick_place.torque import (  # noqa: E402
     ELBOW,
     JOINT_NAMES,
     LIFT,

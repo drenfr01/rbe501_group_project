@@ -10,7 +10,7 @@ Training, evaluation, and policies live in `rbe_501_so101.rl` so they can be
 imported and unit-tested without going through argparse.
 """
 
-from rbe_501_so101.rl.cli import main
+from rbe_501_so101.legacy.rl.cli import main
 
 if __name__ == "__main__":
     main()

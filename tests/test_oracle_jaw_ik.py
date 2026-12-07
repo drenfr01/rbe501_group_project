@@ -13,7 +13,7 @@ def test_square_symmetry_uses_nearest_face_axis() -> None:
 
 def test_axis_jacobian_matches_finite_difference() -> None:
     """Differentiate the TCP X axis using MuJoCo's angular Jacobian."""
-    from rbe_501_so101.rl.cartesian_zero_training import CartesianZeroPreset, make_env
+    from rbe_501_so101.legacy.rl.cartesian_zero_training import CartesianZeroPreset, make_env
 
     env = make_env(CartesianZeroPreset())
     try:
@@ -37,7 +37,7 @@ def test_axis_jacobian_matches_finite_difference() -> None:
 
 def test_oracle_reaches_recorded_rotated_cube_without_reversing_jaw() -> None:
     """Respect square symmetry and keep gripper command independent of the arm solve."""
-    from rbe_501_so101.rl.cartesian_zero_training import CartesianZeroPreset, make_env
+    from rbe_501_so101.legacy.rl.cartesian_zero_training import CartesianZeroPreset, make_env
 
     env = make_env(CartesianZeroPreset())
     try:
@@ -60,8 +60,8 @@ def test_oracle_reaches_recorded_rotated_cube_without_reversing_jaw() -> None:
 
 def test_oracle_controller_preserves_model_and_acquisition_guard() -> None:
     """A privileged planning input must not alter the compiled physics or protections."""
-    from rbe_501_so101.control.oracle_acquisition import make_oracle_env
-    from rbe_501_so101.rl.cartesian_zero_training import CartesianZeroPreset, make_env
+    from rbe_501_so101.legacy.control.oracle_acquisition import make_oracle_env
+    from rbe_501_so101.legacy.rl.cartesian_zero_training import CartesianZeroPreset, make_env
 
     baseline, oracle = make_env(CartesianZeroPreset()), make_oracle_env(CartesianZeroPreset())
     try:

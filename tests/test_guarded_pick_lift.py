@@ -6,8 +6,8 @@ from dataclasses import replace
 
 from rbe_501_so101.config import DEFAULT_CALIBRATION_FILE, PickLiftConfig, resolve_project_path
 
-from rbe_501_so101.control.guarded_pick_lift import GraspGate, GuardedLift
-from rbe_501_so101.envs.grasp_servo_backend import GraspServoBackend
+from rbe_501_so101.legacy.control.guarded_pick_lift import GraspGate, GuardedLift
+from rbe_501_so101.legacy.envs.grasp_servo_backend import GraspServoBackend
 from rbe_501_so101.envs.pick_lift_env import SO101PickLiftEnv
 from rbe_501_so101.envs.protocols import GraspBackend, Renderable
 

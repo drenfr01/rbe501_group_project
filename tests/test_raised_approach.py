@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from rbe_501_so101.control.raised_approach import ApproachConfig, aligned_for_close, corrected_bias
+from rbe_501_so101.legacy.control.raised_approach import ApproachConfig, aligned_for_close, corrected_bias
 
 
 def test_closing_requires_measured_position_and_tilt():
@@ -23,9 +23,9 @@ def test_alignment_correction_is_bounded_and_opposes_measured_error():
 
 def test_disabled_acquisition_options_reproduce_old_actions():
     """The experiment must preserve the previous baseline byte-for-byte in intent."""
-    from rbe_501_so101.control.raised_approach import RaisedApproach
-    from rbe_501_so101.control.aligned_pick_lift import AlignedPickLift
-    from rbe_501_so101.rl.calibrated_pick_lift import outer_wrist_motion
+    from rbe_501_so101.legacy.control.raised_approach import RaisedApproach
+    from rbe_501_so101.legacy.control.aligned_pick_lift import AlignedPickLift
+    from rbe_501_so101.legacy.rl.calibrated_pick_lift import outer_wrist_motion
     from scripts.sim2real.analyze.pick_lift_calibration import make_config
     from rbe_501_so101.envs.pick_lift_env import SO101PickLiftEnv
 
@@ -46,7 +46,7 @@ def test_disabled_acquisition_options_reproduce_old_actions():
 
 def test_acquisition_abort_keeps_jaw_open_despite_lift_guard():
     """An alignment rejection must not be overridden by the old guard's closing command."""
-    from rbe_501_so101.control.raised_approach import RaisedApproach, AcquisitionGuard
+    from rbe_501_so101.legacy.control.raised_approach import RaisedApproach, AcquisitionGuard
     from scripts.sim2real.analyze.pick_lift_calibration import make_config
     from rbe_501_so101.envs.pick_lift_env import SO101PickLiftEnv
 

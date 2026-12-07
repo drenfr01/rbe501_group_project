@@ -1,5 +1,6 @@
 """Training, evaluation, and baseline policies for the SO-101 reach task."""
 
+from rbe_501_so101.rl.checkpoints import CheckpointRepository
 from rbe_501_so101.rl.evaluation import (
     EpisodeStats,
     PolicyReport,
@@ -14,7 +15,6 @@ from rbe_501_so101.rl.evaluation import (
     summarize,
 )
 from rbe_501_so101.rl.policies import EvalPolicy, IKHoldPolicy, RandomPolicy, TrainedPolicy
-from rbe_501_so101.rl.checkpoints import CheckpointRepository
 from rbe_501_so101.rl.training import build_model, make_env_factory, make_vec_env, train_seed
 
 __all__ = [

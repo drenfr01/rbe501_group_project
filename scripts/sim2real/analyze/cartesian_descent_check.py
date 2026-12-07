@@ -8,9 +8,9 @@ from pathlib import Path
 import torch
 
 from rbe_501_so101.config import PickLiftEvalConfig
-from rbe_501_so101.control.cartesian_descent import CartesianDescent, CartesianGuard, DescentConfig
-from rbe_501_so101.control.raised_approach import ApproachConfig
-from rbe_501_so101.envs.grasp_servo_backend import GraspServoBackend
+from rbe_501_so101.legacy.control.cartesian_descent import CartesianDescent, CartesianGuard, DescentConfig
+from rbe_501_so101.legacy.control.raised_approach import ApproachConfig
+from rbe_501_so101.legacy.envs.grasp_servo_backend import GraspServoBackend
 from rbe_501_so101.envs.pick_lift_env import SO101PickLiftEnv
 from scripts.sim2real.analyze.calibrated_lift_pilot import write
 from scripts.sim2real.analyze.limited_lift_pilot import protected_inputs

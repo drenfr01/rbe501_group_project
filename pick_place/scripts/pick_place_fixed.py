@@ -9,7 +9,7 @@ misses the 2 cm tolerance), while the servos still have ~25% torque headroom, so
 """
 
 from rbe_501_so101.config import ObjectMassConfig
-from rbe_501_so101.pick_place.env import PlaceRun, run_cli
+from rbe_501_so101.legacy.pick_place.env import PlaceRun, run_cli
 
 MASS_KG = 1.0
 

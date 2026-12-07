@@ -46,7 +46,7 @@ def test_coverage_matrix_stays_in_supported_workspace() -> None:
 
 def test_nominal_diagnostic_reproduces_full_rollout() -> None:
     """The placement injection must not perturb normal observations or physics."""
-    from rbe_501_so101.rl.cartesian_zero_training import CartesianZeroPreset, make_env
+    from rbe_501_so101.legacy.rl.cartesian_zero_training import CartesianZeroPreset, make_env
 
     env, reference = make_env(CartesianZeroPreset()), make_env(CartesianZeroPreset())
     raw = env.unwrapped
@@ -67,7 +67,7 @@ def test_nominal_diagnostic_reproduces_full_rollout() -> None:
 
 def test_initial_observation_does_not_reveal_cube_yaw() -> None:
     """Different cube orientations are indistinguishable before contact in this API."""
-    from rbe_501_so101.rl.cartesian_zero_training import CartesianZeroPreset, make_env
+    from rbe_501_so101.legacy.rl.cartesian_zero_training import CartesianZeroPreset, make_env
 
     a, b = make_env(CartesianZeroPreset()), make_env(CartesianZeroPreset())
     raw = b.unwrapped

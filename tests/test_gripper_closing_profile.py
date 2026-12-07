@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from rbe_501_so101.control.gripper_closing import ClosingProfile, ClosingLatch, closing_action
+from rbe_501_so101.legacy.control.gripper_closing import ClosingProfile, ClosingLatch, closing_action
 
 
 def test_closing_speed_is_limited_without_changing_actuator_gains():

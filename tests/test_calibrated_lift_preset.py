@@ -5,7 +5,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from rbe_501_so101.rl.calibrated_pick_lift import CalibratedLiftPreset, LiftPresetRepository, make_env
+from rbe_501_so101.legacy.rl.calibrated_pick_lift import CalibratedLiftPreset, LiftPresetRepository, make_env
 from rbe_501_so101.config import TrainConfig
 
 

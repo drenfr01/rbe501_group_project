@@ -14,10 +14,10 @@ from rbe_501_so101.config import (
     SimConfig,
 )
 from rbe_501_so101.envs.calibration import ActuatorCalibration, JointActuatorCalibration
-from rbe_501_so101.hardware.direction_errors import DirectionalError, VisitError, directional_errors
+from rbe_501_so101.legacy.hardware.direction_errors import DirectionalError, VisitError, directional_errors
 from rbe_501_so101.hardware.joint_mapping import JointMap
 from rbe_501_so101.hardware.sag import SagSample, SagSession
-from rbe_501_so101.hardware.sim_gate import GateResult, directional_rows, visit_rows
+from rbe_501_so101.legacy.hardware.sim_gate import GateResult, directional_rows, visit_rows
 from rbe_501_so101.hardware.sim_replay import ReplaySetup, replay_pose_check, replay_sag_session
 from rbe_501_so101.kinematics.gravity import GravityTorqueModel
 
