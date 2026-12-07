@@ -10,9 +10,8 @@ from pathlib import Path
 import numpy as np
 
 from rbe_501_so101.config import PhysicalEnvironmentConfig, RealPickPlaceDynamicsConfig
+from rbe_501_so101.envs.config import INITIAL_CLAMP_FILTER_DEG as INITIAL_CLAMP_FILTER_DEG
 from rbe_501_so101.envs.real_pick_place_backend import RealisticPickPlaceBackend
-
-INITIAL_CLAMP_FILTER_DEG = 10.0
 
 
 def _load_trial_json(path: Path) -> dict:

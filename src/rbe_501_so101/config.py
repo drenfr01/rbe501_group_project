@@ -52,6 +52,8 @@ from rbe_501_so101.core.config import (
     SIM_CUBE_SIDE_M,
     SIM_PAN_AXIS_XY,
     SIM_ROBOT_MOUNT_POS_M,
+    DEFAULT_CAMERA_WARMUP_FRAMES,
+    PHYSICAL_CUBE_SIDE_M,
     SIM_TABLE_Z_BASE_M,
     SIM_TABLE_Z_WORLD_M,
     AnomalyThresholdsConfig,
@@ -94,14 +96,14 @@ class PhysicalEnvironmentConfig:
 
     robot_mount_pos_m: tuple[float, float, float] = SIM_ROBOT_MOUNT_POS_M
     table_z_base_m: float = 0.00491
-    cube_side_m: float = 0.0254
+    cube_side_m: float = PHYSICAL_CUBE_SIDE_M
     manipulation_table_clearance_m: float = 0.004
     reach_table_clearance_m: float = 0.020
     abort_retreat_z_m: float = 0.050
     camera_device: int = 0
     camera_focus: int = 50
     camera_fourcc: str = "MJPG"
-    camera_warmup_frames: int = 12
+    camera_warmup_frames: int = DEFAULT_CAMERA_WARMUP_FRAMES
     camera_exposure: int | None = None
     setup_path: Path = field(default_factory=lambda: resolve_project_path(DEFAULT_PHYSICAL_SETUP_FILE))
 

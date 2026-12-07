@@ -9,6 +9,12 @@ from dataclasses import dataclass
 import mujoco
 import numpy as np
 
+from rbe_501_so101.backends.sim.config import (
+    DEFAULT_MAX_GRIPPER_STEP_RAD as DEFAULT_MAX_GRIPPER_STEP_RAD,
+    FREE_DOF_DIM as FREE_DOF_DIM,
+    FREE_QPOS_DIM as FREE_QPOS_DIM,
+    SOLID_CUBE_INERTIA_DIVISOR as SOLID_CUBE_INERTIA_DIVISOR,
+)
 from rbe_501_so101.backends.sim.grasp_model import FIXED_PAD_GEOM, MOVING_PAD_GEOM, build_multi_cube_grasp_model
 from rbe_501_so101.core.config import (
     ContactSolverConfig,
@@ -20,12 +26,8 @@ from rbe_501_so101.core.geometry import FrameId, FramePose, Pose
 from rbe_501_so101.core.types import GraspState, JointLimits, ObjectSpec, ObjectState, RobotState
 from rbe_501_so101.kinematics.model_indices import ModelIndices, disable_body_collisions, park_body, table_clearance_z
 
-FREE_QPOS_DIM = 7
-FREE_DOF_DIM = 6
 POSITION = slice(0, 3)
 QUATERNION = slice(3, 7)
-SOLID_CUBE_INERTIA_DIVISOR = 6.0
-DEFAULT_MAX_GRIPPER_STEP_RAD = 0.030
 
 
 @dataclass(frozen=True)

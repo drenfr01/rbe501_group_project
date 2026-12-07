@@ -434,3 +434,157 @@ def test_domain_local_strenums_and_deduplicated_runner_dtos() -> None:
     assert events and isinstance(events[0].kind, AnomalyKind)
     assert events[0].kind is AnomalyKind.JAW_TRACKING_ERROR
 
+
+def test_consolidated_domain_configs_and_constants() -> None:
+    """Consolidated domain `config.py` modules must expose canonical configs and reconciled constants."""
+    from rbe_501_so101.app.config import SIM_DEFAULT_GRIPPER_CAL, SimSilConfig
+    from rbe_501_so101.backends.sim.config import DEFAULT_MAX_GRIPPER_STEP_RAD, CubeContactConfig
+    from rbe_501_so101.control.config import DEFAULT_MAX_SAFE_LOAD_FRACTION, ResidualObsScaleConfig
+    from rbe_501_so101.core.config import (
+        DEFAULT_CAMERA_WARMUP_FRAMES,
+        NOMINAL_CUBE_MASS_KG,
+        PHYSICAL_CUBE_SIDE_M,
+        SIM_NOMINAL_CUBE_SIDE_M,
+        SkillConfig,
+        StackStabilityTolerances,
+        StationaryCaptureConfig,
+    )
+    from rbe_501_so101.core.types import SkillConfig as TypesSkillConfig
+    from rbe_501_so101.envs.config import INITIAL_CLAMP_FILTER_DEG, VIEWER_JOIN_TIMEOUT_S
+    from rbe_501_so101.hardware.config import LOAD_FULL_SCALE, VOLTAGE_LSB_V, RunnerExecutionBudgets
+    from rbe_501_so101.kinematics.config import PAN_PROBE_RAD, PARKED_POSITION, JawIKConfig
+    from rbe_501_so101.perception.stationary_capture import StationaryCaptureConfig as PercStationaryCfg
+    from rbe_501_so101.rl.config import RealPickPlaceTrainConfig, TaskTrainConfig as RlCfgTaskTrain
+    from rbe_501_so101.rl.train import TaskTrainConfig
+    from rbe_501_so101.safety.config import DEFAULT_SHIELD_ITERATIONS, ShieldConfig
+
+    # Distinct sim vs physical cube size constants preserved
+    assert SIM_NOMINAL_CUBE_SIDE_M == pytest.approx(0.025)
+    assert PHYSICAL_CUBE_SIDE_M == pytest.approx(0.0254)
+    assert NOMINAL_CUBE_MASS_KG == pytest.approx(0.015)
+    assert DEFAULT_CAMERA_WARMUP_FRAMES == 15
+
+    # SkillConfig canonical sign (+2mm above rest_z) and single definition
+    assert TypesSkillConfig is SkillConfig
+    assert SkillConfig().lower_floor_margin_m == pytest.approx(0.002)
+    assert PercStationaryCfg is StationaryCaptureConfig
+    assert StackStabilityTolerances().xy_tol_m == pytest.approx(0.006)
+
+    # Domain configs
+    assert ResidualObsScaleConfig().history_len == 6
+    assert DEFAULT_MAX_SAFE_LOAD_FRACTION == pytest.approx(0.70)
+    assert DEFAULT_SHIELD_ITERATIONS == 6
+    assert ShieldConfig().search_iterations == 6
+    assert DEFAULT_MAX_GRIPPER_STEP_RAD == pytest.approx(0.030)
+    assert CubeContactConfig().solimp is not None
+    assert VIEWER_JOIN_TIMEOUT_S > 0.0 and INITIAL_CLAMP_FILTER_DEG > 0.0
+    assert RunnerExecutionBudgets().hover_settle_budget_steps == 90
+    assert LOAD_FULL_SCALE == pytest.approx(1000.0) and VOLTAGE_LSB_V == pytest.approx(0.1)
+    assert JawIKConfig().iterations > 0 and PAN_PROBE_RAD > 0.0 and len(PARKED_POSITION) == 7
+    assert SimSilConfig().max_retries == 2 and SIM_DEFAULT_GRIPPER_CAL.cube_width_mm == pytest.approx(25.4)
+
+    # Unified RL train config (norm_obs=False wired into rl/train.py)
+    assert TaskTrainConfig is RealPickPlaceTrainConfig
+    assert RlCfgTaskTrain is RealPickPlaceTrainConfig
+    assert TaskTrainConfig().norm_obs is False
+    train_src = (PROJECT_ROOT / "src" / "rbe_501_so101" / "rl" / "train.py").read_text(encoding="utf-8")
+    assert "norm_obs=True" not in train_src
+    assert "norm_obs=train_cfg.norm_obs" in train_src
+
+
+def test_validate_safety_invariants_enforces_pre_torque_rules() -> None:
+    """`validate_safety_invariants()` must verify load, thermal, timing, step-rate, and geometry invariants."""
+    from dataclasses import replace
+
+    from rbe_501_so101.calibration.config import GripperCalibrationConfig
+    from rbe_501_so101.config import HardwareConfig, PhysicalPickPlaceConfig
+    from rbe_501_so101.control.config import DEFAULT_MAX_SAFE_LOAD_FRACTION
+    from rbe_501_so101.core.config import PHYSICAL_CUBE_SIDE_M, AnomalyThresholdsConfig
+    from rbe_501_so101.safety.config import SafetyConfig, validate_safety_invariants
+
+    safety = SafetyConfig()
+    anomalies = AnomalyThresholdsConfig()
+    pp_cfg = PhysicalPickPlaceConfig()
+    hw_cfg = HardwareConfig()
+    grip_cal = GripperCalibrationConfig()
+
+    # Valid default configuration passes cleanly
+    validate_safety_invariants(
+        safety_cfg=safety,
+        anomaly_cfg=anomalies,
+        pp_cfg=pp_cfg,
+        hw_cfg=hw_cfg,
+        control_dt_s=1.0 / 30.0,
+        cube_side_m=PHYSICAL_CUBE_SIDE_M,
+        gripper_cal_max_load=grip_cal.max_safe_load_fraction,
+        grasp_guard_max_load=DEFAULT_MAX_SAFE_LOAD_FRACTION,
+    )
+
+    # 1. Load hierarchy violation
+    with pytest.raises(ValueError, match="load"):
+        validate_safety_invariants(
+            safety_cfg=safety,
+            anomaly_cfg=replace(anomalies, warn_load_fraction=0.65),
+            pp_cfg=pp_cfg,
+            hw_cfg=hw_cfg,
+            control_dt_s=1.0 / 30.0,
+            cube_side_m=PHYSICAL_CUBE_SIDE_M,
+            gripper_cal_max_load=0.60,
+            grasp_guard_max_load=0.70,
+        )
+
+    # 2. Thermal hierarchy violation
+    with pytest.raises(ValueError, match="temperature"):
+        validate_safety_invariants(
+            safety_cfg=safety,
+            anomaly_cfg=replace(anomalies, warn_temperature_c=60.0),
+            pp_cfg=pp_cfg,
+            hw_cfg=hw_cfg,
+            control_dt_s=1.0 / 30.0,
+            cube_side_m=PHYSICAL_CUBE_SIDE_M,
+        )
+
+    # 3. Control timing margin violation
+    with pytest.raises(ValueError, match="loop"):
+        validate_safety_invariants(
+            safety_cfg=safety,
+            anomaly_cfg=replace(anomalies, warn_loop_dt_ms=20.0),
+            pp_cfg=pp_cfg,
+            hw_cfg=hw_cfg,
+            control_dt_s=1.0 / 30.0,
+            cube_side_m=PHYSICAL_CUBE_SIDE_M,
+        )
+
+    # 4. Step-rate safety violation
+    with pytest.raises(ValueError, match="arm_rate_rad"):
+        validate_safety_invariants(
+            safety_cfg=safety,
+            anomaly_cfg=anomalies,
+            pp_cfg=replace(pp_cfg, arm_rate_rad=hw_cfg.max_command_step_rad + 0.05),
+            hw_cfg=hw_cfg,
+            control_dt_s=1.0 / 30.0,
+            cube_side_m=PHYSICAL_CUBE_SIDE_M,
+        )
+
+    # 5. Geometric/guarded-move invariant violation
+    with pytest.raises(ValueError, match="lower_step_m"):
+        validate_safety_invariants(
+            safety_cfg=safety,
+            anomaly_cfg=anomalies,
+            pp_cfg=replace(pp_cfg, lower_step_m=0.02, guard_window_m=0.01),
+            hw_cfg=hw_cfg,
+            control_dt_s=1.0 / 30.0,
+            cube_side_m=PHYSICAL_CUBE_SIDE_M,
+        )
+    with pytest.raises(ValueError, match="carry_clearance_m"):
+        validate_safety_invariants(
+            safety_cfg=safety,
+            anomaly_cfg=anomalies,
+            pp_cfg=pp_cfg,
+            hw_cfg=hw_cfg,
+            control_dt_s=1.0 / 30.0,
+            cube_side_m=PHYSICAL_CUBE_SIDE_M,
+            carry_clearance_m=0.010,
+        )
+
+

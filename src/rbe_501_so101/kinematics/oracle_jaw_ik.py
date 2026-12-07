@@ -6,21 +6,8 @@ from dataclasses import dataclass
 import numpy as np
 
 from rbe_501_so101.core.types import JointLimits
+from rbe_501_so101.kinematics.config import JawIKConfig as JawIKConfig
 from rbe_501_so101.kinematics.pinch_ik import PinchIKResult, PinchIKSolver, skew
-
-
-@dataclass(frozen=True)
-class JawIKConfig:
-    """Fixed prototype weights and acceptance bounds; no arbitrary full-pose constraint."""
-
-    axis_weight_m: float = .03
-    approach_weight_m: float = .001
-    damping: float = .005
-    iterations: int = 200
-    axis_tolerance_rad: float = np.deg2rad(5.)
-    solve_axis_tolerance_rad: float = np.deg2rad(1.)
-    maximum_tilt_rad: float = np.deg2rad(25.)
-    planar_axis: bool = False
 
 
 def nearest_face_axis(cube_yaw: float, bearing: float) -> np.ndarray:

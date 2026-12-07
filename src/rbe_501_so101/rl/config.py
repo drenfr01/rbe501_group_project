@@ -203,6 +203,9 @@ class RealPickPlaceTrainConfig:
             raise ValueError(f"gamma must be in (0, 1], got {self.gamma}")
 
 
+TaskTrainConfig = RealPickPlaceTrainConfig
+
+
 @dataclass(frozen=True)
 class SimAcceptanceGateConfig:
     """Sim-to-real deployment readiness thresholds checked before real hardware transfer."""

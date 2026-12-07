@@ -14,25 +14,8 @@ from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecNormalize
 
 from rbe_501_so101.core.protocols import ResidualPolicy
+from rbe_501_so101.rl.config import TaskTrainConfig as TaskTrainConfig
 from rbe_501_so101.rl.policy_repo import TaskPolicyRepository
-
-
-@dataclass(frozen=True)
-class TaskTrainConfig:
-    """Task-agnostic SAC training hyperparameters."""
-
-    total_timesteps: int = 100_000
-    n_envs: int = 4
-    seed: int = 0
-    learning_rate: float = 3e-4
-    batch_size: int = 256
-    buffer_size: int = 100_000
-    learning_starts: int = 1_000
-    gamma: float = 0.99
-    tau: float = 0.005
-    net_arch: tuple[int, ...] = (256, 256)
-    eval_episodes: int = 10
-    use_subproc: bool = False
 
 
 @dataclass(frozen=True)
@@ -143,7 +126,12 @@ def train_task_sac(
 
     factories = [_MonitorEnvFactory(env_factory(train_cfg.seed + i)) for i in range(train_cfg.n_envs)]
     vec_cls = SubprocVecEnv if (train_cfg.use_subproc and train_cfg.n_envs > 1) else DummyVecEnv
-    vec_env = VecNormalize(vec_cls(factories), norm_obs=True, norm_reward=True, clip_obs=10.0)
+    vec_env = VecNormalize(
+        vec_cls(factories),
+        norm_obs=train_cfg.norm_obs,
+        norm_reward=True,
+        clip_obs=train_cfg.obs_clip,
+    )
     try:
         model = SAC(
             "MlpPolicy",
@@ -154,8 +142,11 @@ def train_task_sac(
             learning_starts=min(train_cfg.learning_starts, train_cfg.total_timesteps),
             gamma=train_cfg.gamma,
             tau=train_cfg.tau,
+            train_freq=train_cfg.train_freq,
+            gradient_steps=train_cfg.gradient_steps,
             policy_kwargs={"net_arch": list(train_cfg.net_arch)},
             seed=train_cfg.seed,
+            device=train_cfg.device,
             verbose=0,
         )
         model.learn(total_timesteps=train_cfg.total_timesteps)

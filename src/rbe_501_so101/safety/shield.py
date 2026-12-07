@@ -6,8 +6,7 @@ import numpy as np
 
 from rbe_501_so101.core.protocols import SafetyChecker
 from rbe_501_so101.core.types import JointLimits, SafetyAbort
-
-DEFAULT_SHIELD_ITERATIONS = 6
+from rbe_501_so101.safety.config import DEFAULT_SHIELD_ITERATIONS
 
 
 class ResidualSafetyShield:

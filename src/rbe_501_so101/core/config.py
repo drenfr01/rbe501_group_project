@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from math import pi
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -40,6 +42,7 @@ SIM_NOMINAL_CUBE_SIDE_M: float = 0.025
 SIM_CUBE_SIDE_M: float = SIM_NOMINAL_CUBE_SIDE_M
 PHYSICAL_CUBE_SIDE_M: float = 0.0254
 NOMINAL_CUBE_MASS_KG: float = 0.015
+DEFAULT_CAMERA_WARMUP_FRAMES: int = 15
 SIM_PAN_AXIS_XY: tuple[float, float] = (-0.1611647, 0.0)
 
 
@@ -355,3 +358,83 @@ class CubeCvConfig:
             ),
             "Search radii, steps, and soft-polish parameters",
         )
+
+
+@dataclass(frozen=True)
+class StationaryCaptureConfig:
+    """Aggregation count and consistency thresholds for Photo 1 / Photo 2 captures."""
+
+    num_frames: int = 5
+    max_xy_spread_m: float = 0.0015
+    max_yaw_spread_rad: float = pi * 2.0 / 180.0
+    max_cv_yaw_spread_rad: float = pi * 5.0 / 180.0
+    required_anchors: tuple[int, ...] = (0, 6)
+
+    def __post_init__(self) -> None:
+        """Reject non-positive frame counts or spread limits."""
+        if self.num_frames < 1:
+            raise ValueError("num_frames must be >= 1")
+        if self.max_xy_spread_m <= 0.0 or self.max_yaw_spread_rad <= 0.0 or self.max_cv_yaw_spread_rad <= 0.0:
+            raise ValueError("spread thresholds must be positive")
+
+    @classmethod
+    def from_pick_place(cls, cfg: Any) -> StationaryCaptureConfig:
+        """Build stationary capture thresholds from `PhysicalPickPlaceConfig`."""
+        return cls(
+            num_frames=cfg.stationary_frames,
+            max_xy_spread_m=cfg.stationary_max_xy_spread_m,
+            max_yaw_spread_rad=cfg.stationary_max_yaw_spread_rad,
+            max_cv_yaw_spread_rad=cfg.stationary_max_cv_yaw_spread_rad,
+        )
+
+
+@dataclass(frozen=True)
+class StackStabilityTolerances:
+    """Shared tower stability tolerances across sim backends, stacking task, and RL env."""
+
+    xy_tol_m: float = 0.006
+    z_tol_m: float = 0.003
+    speed_tol_m_s: float = 0.02
+    tilt_tol_rad: float = 0.15
+    angular_speed_multiplier: float = 10.0
+
+    def __post_init__(self) -> None:
+        """Require positive stability tolerances."""
+        _validate_positive_floats(
+            (self.xy_tol_m, self.z_tol_m, self.speed_tol_m_s, self.tilt_tol_rad, self.angular_speed_multiplier),
+            "StackStabilityTolerances",
+        )
+
+
+@dataclass(frozen=True)
+class SkillConfig:
+    """Pure Layer 0 parameter bundle shared by composable manipulation skills."""
+
+    observation_deg: tuple[float, float, float, float, float, float] = (-60.0, -45.0, 60.0, 20.0, 0.0, 45.0)
+    park_duration_s: float = 2.0
+    table_z_world_m: float = 0.48241
+    cube_side_m: float = PHYSICAL_CUBE_SIDE_M
+    open_rad: float = 0.7853981633974483
+    grasp_rad: float = -0.17453292519943295
+    close_steps: int = 30
+    open_steps: int = 20
+    settle_steps: int = 12
+    hold_steps: int = 30
+    max_retries: int = 2
+    xy_success_tol_m: float = 0.010
+    lift_height_m: float = 0.050
+    carry_clearance_m: float = 0.050
+    retreat_clearance_m: float = 0.040
+    hover_clearance_m: float = 0.040
+    arm_step_rad: float = 0.025
+    guard_window_m: float = 0.015
+    lower_floor_margin_m: float = 0.002
+    lower_step_m: float = 0.002
+    lower_max_steps: int = 60
+    relax_steps: int = 6
+    touchdown_speed_rad_s: float = 0.08
+    touchdown_stall_z_m: float = 0.003
+    touchdown_stall_steps: int = 4
+    grasp_confirm_steps: int = 4
+    slip_confirm_steps: int = 5
+    control_dt_s: float = 1.0 / 30.0

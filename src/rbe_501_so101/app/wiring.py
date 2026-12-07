@@ -10,6 +10,7 @@ from typing import Any
 
 import numpy as np
 
+from rbe_501_so101.app.config import SIM_DEFAULT_GRIPPER_CAL as SIM_DEFAULT_GRIPPER_CAL
 from rbe_501_so101.app.registry import TaskRegistry, default_task_registry
 from rbe_501_so101.backends.sim.realistic_scene import RealisticSceneBackend
 from rbe_501_so101.calibration.bundle import CalibrationBundlePaths, CalibrationBundleRepository
@@ -50,27 +51,11 @@ from rbe_501_so101.safety.abort import (
     SignalAbortToken,
 )
 from rbe_501_so101.safety.anomalies import RuntimeAnomalyDetector
+from rbe_501_so101.safety.config import validate_safety_invariants
 from rbe_501_so101.safety.monitor import SafetyMonitor
 from rbe_501_so101.safety.shield import ResidualSafetyShield
 from rbe_501_so101.tasks.skills.context import SkillContext
 from rbe_501_so101.tasks.skills.kit import SkillKit
-
-SIM_DEFAULT_GRIPPER_CAL = GripperCalibrationModel(
-    robot_id="sim_sil",
-    cube_width_mm=25.4,
-    empty_closed_pct=0.0,
-    cube_contact_pct=30.0,
-    full_open_pct=100.0,
-    open_cmd_pct=85.0,
-    grasp_cmd_pct=0.0,
-    held_cube_measured_pct=28.0,
-    empty_at_grasp_cmd_pct=0.0,
-    jaw_cube_min_pct=8.0,
-    jaw_cube_max_pct=38.0,
-    max_hold_load_fraction=0.70,
-    passive_samples=(),
-    powered_steps=(),
-)
 
 
 def load_calibration_bundle(
@@ -311,6 +296,14 @@ def _build_sim_task_runner(
     """Build closed-loop physics SIL (`RealisticSceneBackend` + `SimJointBus` + `LeRobotSo101Backend` + `SimSceneObserver`)."""
     sim_cfg = env_cfg.sim_config()
     hw_cfg = HardwareConfig(port="sim")
+    validate_safety_invariants(
+        safety_cfg=env_cfg.safety_config(manipulation=True),
+        anomaly_cfg=pp_cfg.anomalies,
+        pp_cfg=pp_cfg,
+        hw_cfg=hw_cfg,
+        control_dt_s=sim_cfg.control_dt,
+        cube_side_m=env_cfg.cube_side_m,
+    )
     planner = build_physical_planner(env_cfg, pp_cfg, calibration_path=None)
     model = load_sim_model(sim_cfg)
     ids = ModelIndices.from_model(model, sim_cfg)
@@ -401,6 +394,14 @@ def _build_live_task_runner(
     bundle = load_calibration_bundle(require_live_vision=True, require_gripper=True)
     sim_cfg = env_cfg.sim_config()
     hw_cfg = HardwareConfig()
+    validate_safety_invariants(
+        safety_cfg=env_cfg.safety_config(manipulation=True),
+        anomaly_cfg=pp_cfg.anomalies,
+        pp_cfg=pp_cfg,
+        hw_cfg=hw_cfg,
+        control_dt_s=sim_cfg.control_dt,
+        cube_side_m=env_cfg.cube_side_m,
+    )
     planner = build_physical_planner(env_cfg, pp_cfg)
     model = load_sim_model(sim_cfg)
     ids = ModelIndices.from_model(model, sim_cfg)

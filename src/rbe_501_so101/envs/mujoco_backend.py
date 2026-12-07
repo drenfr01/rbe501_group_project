@@ -9,11 +9,11 @@ import numpy as np
 
 from rbe_501_so101.config import DynamicsRandomizationConfig, RenderConfig, SimConfig
 from rbe_501_so101.envs.calibration import ActuatorCalibration
+from rbe_501_so101.envs.config import VIEWER_JOIN_TIMEOUT_S as VIEWER_JOIN_TIMEOUT_S
 from rbe_501_so101.envs.types import JointLimits, RobotState
 from rbe_501_so101.kinematics.model_indices import ModelIndices, disable_body_collisions, load_sim_model, park_body
 
 RenderMode = Literal["human", "rgb_array"]
-VIEWER_JOIN_TIMEOUT_S = 5.0
 KP_GAIN_COL = 0
 KP_BIAS_COL = 1
 KV_BIAS_COL = 2

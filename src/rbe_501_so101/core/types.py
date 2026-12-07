@@ -11,6 +11,7 @@ import numpy as np
 
 from rbe_501_so101.core.arrays import freeze_array
 from rbe_501_so101.core.config import ARM_DOF
+from rbe_501_so101.core.config import SkillConfig as SkillConfig
 from rbe_501_so101.core.enums import (
     ActionMode as ActionMode,
 )
@@ -146,7 +147,7 @@ class ObjectState:
 
     def __post_init__(self) -> None:
         """Freeze world-frame object center array."""
-        object.__setattr__(self, "p_s", freeze_array(self.p_s, shape=(3,)))
+        object.__setattr__(self, "p_s", freeze_array(self.p_s, shape=(3,), finite=False))
 
     @property
     def lift_m(self) -> float:
@@ -700,40 +701,6 @@ class StepTraceRecord:
     is_cube_grasped: bool
     loop_dt_ms: float
     residual_deg: tuple[float, ...] = (0.0, 0.0, 0.0, 0.0, 0.0)
-
-
-@dataclass(frozen=True)
-class SkillConfig:
-    """Pure Layer 0 parameter bundle shared by composable manipulation skills."""
-
-    observation_deg: tuple[float, float, float, float, float, float] = (-60.0, -45.0, 60.0, 20.0, 0.0, 45.0)
-    park_duration_s: float = 2.0
-    table_z_world_m: float = 0.48241
-    cube_side_m: float = 0.0254
-    open_rad: float = 0.7853981633974483
-    grasp_rad: float = -0.17453292519943295
-    close_steps: int = 30
-    open_steps: int = 20
-    settle_steps: int = 12
-    hold_steps: int = 30
-    max_retries: int = 2
-    xy_success_tol_m: float = 0.010
-    lift_height_m: float = 0.050
-    carry_clearance_m: float = 0.050
-    retreat_clearance_m: float = 0.040
-    hover_clearance_m: float = 0.040
-    arm_step_rad: float = 0.025
-    guard_window_m: float = 0.015
-    lower_floor_margin_m: float = -0.002
-    lower_step_m: float = 0.002
-    lower_max_steps: int = 60
-    relax_steps: int = 6
-    touchdown_speed_rad_s: float = 0.08
-    touchdown_stall_z_m: float = 0.003
-    touchdown_stall_steps: int = 4
-    grasp_confirm_steps: int = 4
-    slip_confirm_steps: int = 5
-    control_dt_s: float = 1.0 / 30.0
 
 
 @dataclass(frozen=True)

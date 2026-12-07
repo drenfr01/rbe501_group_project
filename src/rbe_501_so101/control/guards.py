@@ -6,10 +6,9 @@ from typing import Protocol
 
 import numpy as np
 
+from rbe_501_so101.control.config import DEFAULT_MAX_SAFE_LOAD_FRACTION
 from rbe_501_so101.core.enums import LoweringStatus, TouchdownTrigger
 from rbe_501_so101.core.types import LoweringDecision
-
-DEFAULT_MAX_SAFE_LOAD_FRACTION = 0.70
 
 __all__ = [
     "DEFAULT_MAX_SAFE_LOAD_FRACTION",
