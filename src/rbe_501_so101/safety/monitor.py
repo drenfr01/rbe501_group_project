@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+from dataclasses import dataclass
 from typing import Self
 
 import mujoco
@@ -11,6 +13,7 @@ from rbe_501_so101.core.config import SimConfig
 from rbe_501_so101.core.types import (
     CollisionScene,
     MotorStatus,
+    ObstacleBox,
     SafetyAbort,
     SafetyAbortSeverity,
 )
@@ -19,9 +22,20 @@ from rbe_501_so101.safety.config import SafetyConfig
 
 __all__ = ["SafetyAbort", "SafetyAbortSeverity", "SafetyMonitor"]
 
+_EPS = 1e-9
+
+
+@dataclass(frozen=True)
+class _GeomLocalBox:
+    """Precomputed local oriented bounding box for one collidable MuJoCo geom."""
+
+    geom_id: int
+    local_center: np.ndarray
+    half_extents: np.ndarray
+
 
 class SafetyMonitor:
-    """Stateful geometric and motor-telemetry safety checks for one session.
+    """Stateful geometric, obstacle-scene, and motor-telemetry safety checks for one session.
 
     Implements both `core.protocols.SafetyChecker` and `core.protocols.CollisionScenePort`.
     """
@@ -37,6 +51,7 @@ class SafetyMonitor:
         self._geoms = tuple(
             g for g in range(model.ngeom) if int(model.geom_bodyid[g]) in body_ids and self._collides_with_table(g)
         )
+        self._geom_boxes = tuple(_build_geom_local_box(model, g) for g in self._geoms)
         self._z_min = table_clearance_z(model, sim_cfg.table_top_geom, cfg.table_clearance_m)
         self._consecutive_overruns = 0
         self._collision_scene = CollisionScene()
@@ -65,17 +80,24 @@ class SafetyMonitor:
         m, t = self._model, self._table_geom
         return bool((m.geom_contype[geom] & m.geom_conaffinity[t]) or (m.geom_contype[t] & m.geom_conaffinity[geom]))
 
-    def lowest_point_z(self, q: np.ndarray) -> float:
-        """Lowest monitored world Z (m) for a full joint vector."""
+    def _update_kinematics(self, q: np.ndarray) -> None:
+        """Write `q` into private `MjData` and run forward kinematics."""
         self._data.qpos[self._ids.qpos_adr] = q
         mujoco.mj_kinematics(self._model, self._data)
+
+    def lowest_point_z(self, q: np.ndarray) -> float:
+        """Lowest monitored world Z (m) for a full joint vector."""
+        self._update_kinematics(q)
         body_z = self._data.xpos[self._bodies, 2]
         return float(min(body_z.min(), self._data.site_xpos[self._ids.tcp_site, 2]))
 
     def geom_clearance_m(self, q: np.ndarray) -> float:
         """Minimum distance (m) from collidable monitored arm/finger geoms to the table."""
-        self._data.qpos[self._ids.qpos_adr] = q
-        mujoco.mj_kinematics(self._model, self._data)
+        self._update_kinematics(q)
+        return self._table_geom_distance()
+
+    def _table_geom_distance(self) -> float:
+        """Minimum table distance (m) assuming `_data` kinematics are already up to date."""
         search = self._cfg.distance_search_m
         return float(
             min(
@@ -84,24 +106,80 @@ class SafetyMonitor:
             )
         )
 
+    def obstacle_clearance_m(self, q: np.ndarray) -> float:
+        """Minimum signed separation (m) between arm/held-object OBBs and active `ObstacleBox`es."""
+        active = self._collision_scene.active_obstacles()
+        if not active:
+            return float("inf")
+        self._update_kinematics(q)
+        return self._obstacle_distance(active)
+
+    def _obstacle_distance(self, active: tuple[ObstacleBox, ...]) -> float:
+        """Compute minimum OBB separation (m) assuming `_data` kinematics are up to date."""
+        min_dist = float("inf")
+        held_obb = self._held_object_obb()
+        for obs in active:
+            obs_rot = _rot_z(obs.yaw_rad)
+            for box in self._geom_boxes:
+                g_rot = self._data.geom_xmat[box.geom_id].reshape(3, 3)
+                g_center = self._data.geom_xpos[box.geom_id] + g_rot @ box.local_center
+                d = _obb_separation_m(g_center, g_rot, box.half_extents, obs.center_world_m, obs_rot, obs.half_extents_m)
+                if d < min_dist:
+                    min_dist = d
+            if held_obb is not None:
+                h_center, h_rot, h_half = held_obb
+                d = _obb_separation_m(h_center, h_rot, h_half, obs.center_world_m, obs_rot, obs.half_extents_m)
+                if d < min_dist:
+                    min_dist = d
+        return float(min_dist)
+
+    def _held_object_obb(self) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+        """World-frame `(center, rot_3x3, half_extents)` of the currently grasped object, if any."""
+        held = self._collision_scene.held_object
+        if held is None:
+            return None
+        site = self._ids.tcp_site
+        rot = self._data.site_xmat[site].reshape(3, 3)
+        pinch_offset_x = -(float(held.half_extents_m[0]) + self._cfg.pinch_clearance_m)
+        center = self._data.site_xpos[site] + rot @ np.array([pinch_offset_x, 0.0, 0.0], dtype=float)
+        return center, rot, np.asarray(held.half_extents_m, dtype=float)
+
     def clearance_margin(self, q: np.ndarray) -> float:
-        """Meters above the configured table clearance (negative means violation)."""
+        """Meters above the tighter of table clearance and active obstacle clearance (negative = violation)."""
+        self._update_kinematics(q)
         if self._cfg.use_geom_clearance:
-            return self.geom_clearance_m(q) - self._cfg.table_clearance_m
-        return self.lowest_point_z(q) - self._z_min
+            table_margin = self._table_geom_distance() - self._cfg.table_clearance_m
+        else:
+            body_z = self._data.xpos[self._bodies, 2]
+            lowest = float(min(body_z.min(), self._data.site_xpos[self._ids.tcp_site, 2]))
+            table_margin = lowest - self._z_min
+        active = self._collision_scene.active_obstacles()
+        if not active:
+            return table_margin
+        obs_margin = self._obstacle_distance(active) - self._cfg.obstacle_clearance_m
+        return float(min(table_margin, obs_margin))
 
     def check_command(self, q: np.ndarray) -> None:
-        """Reject a commanded pose that violates table clearance."""
+        """Reject a commanded pose that violates table or active obstacle clearance."""
+        self._update_kinematics(q)
         if self._cfg.use_geom_clearance:
-            dist = self.geom_clearance_m(q)
+            dist = self._table_geom_distance()
             if dist < self._cfg.table_clearance_m:
                 raise SafetyAbort(
                     f"command geom clearance {dist:.4f} m below table clearance {self._cfg.table_clearance_m:.4f} m"
                 )
-            return
-        z = self.lowest_point_z(q)
-        if z < self._z_min:
-            raise SafetyAbort(f"command reaches z={z:.3f} m, below table clearance {self._z_min:.3f} m")
+        else:
+            body_z = self._data.xpos[self._bodies, 2]
+            z = float(min(body_z.min(), self._data.site_xpos[self._ids.tcp_site, 2]))
+            if z < self._z_min:
+                raise SafetyAbort(f"command reaches z={z:.3f} m, below table clearance {self._z_min:.3f} m")
+        active = self._collision_scene.active_obstacles()
+        if active:
+            obs_dist = self._obstacle_distance(active)
+            if obs_dist < self._cfg.obstacle_clearance_m:
+                raise SafetyAbort(
+                    f"command obstacle clearance {obs_dist:.4f} m below limit {self._cfg.obstacle_clearance_m:.4f} m"
+                )
 
     def check_status(self, status: tuple[MotorStatus, ...]) -> None:
         """Abort (HARD) on an overheating or overloaded motor (NaN readings are ignored)."""
@@ -122,3 +200,69 @@ class SafetyMonitor:
         self._consecutive_overruns = self._consecutive_overruns + 1 if overran else 0
         if self._consecutive_overruns >= self._cfg.max_consecutive_overruns:
             raise SafetyAbort(f"{self._consecutive_overruns} consecutive control-loop overruns")
+
+
+def _build_geom_local_box(model: mujoco.MjModel, geom_id: int) -> _GeomLocalBox:
+    """Compute tight local AABB `(center, half_extents)` for one MuJoCo geom."""
+    if int(model.geom_type[geom_id]) == int(mujoco.mjtGeom.mjGEOM_MESH):
+        mesh_id = int(model.geom_dataid[geom_id])
+        start = int(model.mesh_vertadr[mesh_id])
+        count = int(model.mesh_vertnum[mesh_id])
+        verts = model.mesh_vert[start : start + count]
+        lo = verts.min(axis=0)
+        hi = verts.max(axis=0)
+        return _GeomLocalBox(geom_id=geom_id, local_center=0.5 * (lo + hi), half_extents=0.5 * (hi - lo))
+    return _GeomLocalBox(
+        geom_id=geom_id,
+        local_center=np.zeros(3, dtype=float),
+        half_extents=np.asarray(model.geom_size[geom_id], dtype=float).copy(),
+    )
+
+
+def _rot_z(yaw_rad: float) -> np.ndarray:
+    """3x3 rotation matrix around world +Z by `yaw_rad`."""
+    c, s = math.cos(yaw_rad), math.sin(yaw_rad)
+    return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]], dtype=float)
+
+
+def _obb_separation_m(
+    c1: np.ndarray,
+    r1: np.ndarray,
+    h1: np.ndarray,
+    c2: np.ndarray,
+    r2: np.ndarray,
+    h2: np.ndarray,
+) -> float:
+    """Exact 15-axis SAT separation between two 3D OBBs (>0 separated, <=0 penetrating)."""
+    d = c2 - c1
+    axes1 = (r1[:, 0], r1[:, 1], r1[:, 2])
+    axes2 = (r2[:, 0], r2[:, 1], r2[:, 2])
+    max_gap = -float("inf")
+    for axis in (*axes1, *axes2):
+        gap = _axis_gap(axis, d, r1, h1, r2, h2)
+        if gap > max_gap:
+            max_gap = gap
+    for a1 in axes1:
+        for a2 in axes2:
+            cross = np.cross(a1, a2)
+            norm = float(np.linalg.norm(cross))
+            if norm > _EPS:
+                gap = _axis_gap(cross / norm, d, r1, h1, r2, h2)
+                if gap > max_gap:
+                    max_gap = gap
+    return float(max_gap)
+
+
+def _axis_gap(
+    axis: np.ndarray,
+    delta: np.ndarray,
+    r1: np.ndarray,
+    h1: np.ndarray,
+    r2: np.ndarray,
+    h2: np.ndarray,
+) -> float:
+    """Signed separation along unit `axis` between two OBBs."""
+    dist = abs(float(np.dot(delta, axis)))
+    proj1 = float(np.dot(np.abs(r1.T @ axis), h1))
+    proj2 = float(np.dot(np.abs(r2.T @ axis), h2))
+    return dist - (proj1 + proj2)

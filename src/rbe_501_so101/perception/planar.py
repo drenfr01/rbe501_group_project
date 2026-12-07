@@ -6,6 +6,8 @@ import cv2
 import numpy as np
 
 from rbe_501_so101.config import SIM_TABLE_Z_BASE_M
+from rbe_501_so101.core.geometry import FrameId, FramePose
+from rbe_501_so101.core.types import ObjectSpec, SceneObservation, WorldModel
 from rbe_501_so101.perception.anchors import anchor_camera, validate_measurements
 from rbe_501_so101.perception.camera import CameraFrame
 from rbe_501_so101.perception.cube_localizer import (
@@ -16,6 +18,11 @@ from rbe_501_so101.perception.cube_localizer import (
 from rbe_501_so101.perception.detection import Detection, square_corners
 from rbe_501_so101.perception.geometry import Pose
 from rbe_501_so101.perception.localization import LocalizationConfig, LocalizationError, SceneEstimate
+from rbe_501_so101.perception.object_localizer import (
+    AprilTagMultiObjectLocalizer,
+    MultiObjectLocalizationContext,
+    MultiObjectLocalizer,
+)
 
 
 @dataclass(frozen=True)
@@ -68,10 +75,62 @@ class PlanarLocalizer:
         cfg: LocalizationConfig,
         plane: PlaneConfig = PlaneConfig(),
         cube_localizer: CubeLocalizer | None = None,
+        *,
+        require_destination: bool = True,
     ) -> None:
         """Store physical survey values and pluggable cube localizer independently of a simulator."""
         self.cfg, self.plane = cfg, plane
         self._cube_localizer: CubeLocalizer = cube_localizer or AprilTagCubeLocalizer(self.plane)
+        self._require_destination = bool(require_destination)
+
+    def observe_frame(
+        self,
+        frame: CameraFrame,
+        detections: list[Detection],
+        *,
+        object_specs: tuple[ObjectSpec, ...],
+        multi_localizer: MultiObjectLocalizer | None = None,
+        prior: WorldModel | None = None,
+        stationary_on_table: bool = True,
+    ) -> SceneObservation:
+        """Register camera via desk anchors, localize requested objects and optional destination tag."""
+        if not stationary_on_table:
+            raise LocalizationError("Planar mode requires stationary objects resting on level support planes")
+        measured = validate_measurements(detections, frame.timestamp_s, self.cfg)
+        camera, anchors = anchor_camera(frame, measured, self.cfg, self.plane.anchor_mode)
+        zones: dict[str, FramePose] = {}
+        if self.cfg.destination_id in measured:
+            marker = plane_tag(
+                frame,
+                measured[self.cfg.destination_id],
+                camera,
+                self.plane.table_z_base_m,
+                self.plane.destination_black_m,
+                self.plane,
+            )
+            target = marker @ Pose.euler_z(0.0, self.cfg.destination_offset_m)
+            zones["destination"] = FramePose(FrameId.ROBOT_MOUNT, target)
+        elif self._require_destination:
+            raise LocalizationError("Missing destination tag")
+        localizer = multi_localizer or MultiObjectLocalizer((AprilTagMultiObjectLocalizer(self.plane),))
+        ctx = MultiObjectLocalizationContext(
+            frame=frame,
+            base_from_camera=camera,
+            detections=measured,
+            table_z_base_m=self.plane.table_z_base_m,
+            object_specs=object_specs,
+            prior=prior,
+        )
+        objects = localizer.localize(ctx)
+        if not objects:
+            raise LocalizationError("No workspace objects localized")
+        return SceneObservation(
+            objects=objects,
+            zones=zones,
+            base_from_camera=FramePose(FrameId.ROBOT_MOUNT, camera),
+            anchor_ids=anchors,
+            timestamp_s=frame.timestamp_s,
+        )
 
     def estimate_frame(self, frame: CameraFrame, detections: list[Detection], *,
                        stationary_on_table: bool = True) -> SceneEstimate:

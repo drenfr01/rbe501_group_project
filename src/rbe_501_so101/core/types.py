@@ -5,10 +5,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
+from typing import Any
 
 import numpy as np
 
-from rbe_501_so101.core.geometry import FramePose
+from rbe_501_so101.core.geometry import FrameConverter, FramePose
 
 
 class SafetyAbortSeverity(StrEnum):
@@ -125,6 +126,36 @@ class PlannedPickPlace:
 
 
 @dataclass(frozen=True)
+class PickPlan:
+    """Pre-validated hover -> descend -> lift trajectory for picking one object."""
+
+    object_id: str
+    cube_world_m: np.ndarray
+    cube_yaw_rad: float
+    wrist_roll_branch_offset_rad: float
+    min_clearance_m: float
+    hover: PlannedSegment
+    descend: PlannedSegment
+    lift: PlannedSegment
+    jaw_axis_world: np.ndarray
+
+
+@dataclass(frozen=True)
+class PlacePlan:
+    """Pre-validated carry -> lower -> retreat trajectory for placing at an arbitrary 3D pose."""
+
+    target_world_m: np.ndarray
+    target_yaw_rad: float | None
+    carry_z_world_m: float
+    min_clearance_m: float
+    carry: PlannedSegment
+    lower_approach: PlannedSegment
+    lower_full: PlannedSegment
+    retreat: PlannedSegment
+    jaw_axis_dest: np.ndarray
+
+
+@dataclass(frozen=True)
 class TransferPlan:
     """Jointly validated pick + carry + place plan sharing one `wrist_roll` branch."""
 
@@ -134,6 +165,8 @@ class TransferPlan:
     wrist_roll_branch_offset_rad: float
     min_clearance_m: float
     segments: Mapping[str, PlannedSegment]
+    pick: PickPlan | None = None
+    place: PlacePlan | None = None
 
 
 @dataclass(frozen=True)
@@ -159,12 +192,14 @@ class EpisodeMetrics:
 
 @dataclass(frozen=True)
 class ObjectSpec:
-    """Known physical properties of a manipulable cube or workspace object."""
+    """Known physical and visual properties of a manipulable cube or workspace object."""
 
     object_id: str
     side_m: float
     color_hsv: tuple[tuple[int, int, int], tuple[int, int, int]] | None = None
     top_tag_id: int | None = None
+    mass_kg: float = 0.015
+    rgba: tuple[float, float, float, float] = (0.15, 0.35, 0.85, 1.0)
 
 
 @dataclass(frozen=True)
@@ -313,9 +348,10 @@ class WorldModel:
     def to_collision_scene(
         self,
         *,
+        converter: FrameConverter | None = None,
         exempt_object_ids: frozenset[str] = frozenset(),
     ) -> CollisionScene:
-        """Build a `CollisionScene` snapshot from currently tracked static and held objects."""
+        """Build a world-frame `CollisionScene` snapshot from tracked static and held objects."""
         obstacles: list[ObstacleBox] = []
         held_spec: HeldObjectSpec | None = None
         for obj in self.objects.values():
@@ -325,12 +361,13 @@ class WorldModel:
                 continue
             if obj.status is ObjectStatus.OCCLUDED:
                 continue
+            world_fp = converter.to_world(obj.pose) if converter is not None else obj.pose
             obstacles.append(
                 ObstacleBox(
                     object_id=obj.object_id,
-                    center_world_m=obj.pose.position.copy(),
+                    center_world_m=world_fp.position.copy(),
                     half_extents_m=half,
-                    yaw_rad=obj.pose.yaw,
+                    yaw_rad=world_fp.yaw,
                 )
             )
         return CollisionScene(
@@ -338,3 +375,152 @@ class WorldModel:
             held_object=held_spec,
             exempt_ids=exempt_object_ids,
         )
+
+
+class RungMode(StrEnum):
+    """Hardware-ladder execution stages shared across manipulation tasks."""
+
+    HOVER = "rung_a_hover"
+    PICK_LIFT = "rung_b_pick_lift"
+    FULL = "rung_c_full"
+
+
+@dataclass(frozen=True)
+class PhaseTransitionRecord:
+    """One skill or task state-machine transition emitted to telemetry and trial JSON."""
+
+    step: int
+    t_s: float
+    from_phase: str
+    to_phase: str
+    reason: str
+    metrics: dict[str, float] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class StepTraceRecord:
+    """One 30 Hz control-loop trace sample for sim-vs-real replay and debugging."""
+
+    step: int
+    t_s: float
+    phase: str
+    phase_step: int
+    qpos: tuple[float, ...]
+    q_cmd: tuple[float, ...]
+    qvel: tuple[float, ...]
+    pinch_fk_m: tuple[float, float, float]
+    jaw_pct: float
+    is_cube_grasped: bool
+    loop_dt_ms: float
+    residual_deg: tuple[float, ...] = (0.0, 0.0, 0.0, 0.0, 0.0)
+
+
+@dataclass(frozen=True)
+class SkillConfig:
+    """Pure Layer 0 parameter bundle shared by composable manipulation skills."""
+
+    observation_deg: tuple[float, float, float, float, float, float] = (-60.0, -45.0, 60.0, 20.0, 0.0, 45.0)
+    park_duration_s: float = 2.0
+    table_z_world_m: float = 0.48241
+    cube_side_m: float = 0.0254
+    open_rad: float = 0.7853981633974483
+    grasp_rad: float = -0.17453292519943295
+    close_steps: int = 30
+    open_steps: int = 20
+    settle_steps: int = 12
+    hold_steps: int = 30
+    max_retries: int = 2
+    xy_success_tol_m: float = 0.010
+    lift_height_m: float = 0.050
+    carry_clearance_m: float = 0.050
+    retreat_clearance_m: float = 0.040
+    hover_clearance_m: float = 0.040
+    arm_step_rad: float = 0.025
+    guard_window_m: float = 0.015
+    lower_floor_margin_m: float = -0.002
+    lower_step_m: float = 0.002
+    lower_max_steps: int = 60
+    relax_steps: int = 6
+    touchdown_speed_rad_s: float = 0.08
+    touchdown_stall_z_m: float = 0.003
+    touchdown_stall_steps: int = 4
+    grasp_confirm_steps: int = 4
+    slip_confirm_steps: int = 5
+    control_dt_s: float = 1.0 / 30.0
+
+
+@dataclass(frozen=True)
+class PolicyMetadata:
+    """Task-tagged RL checkpoint provenance and observation-contract metadata."""
+
+    task: str
+    obs_schema: str
+    obs_dim: int
+    schema: int
+    history_len: int
+    max_residual_rad: float
+    calibration_provenance: dict[str, Any] = field(default_factory=dict)
+    extra: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class TaskTrialResult:
+    """Task-tagged trial outcome, transitions, anomalies, and 30 Hz traces."""
+
+    task: str
+    rung: RungMode
+    success: bool
+    failure_reason: str
+    retries_used: int
+    final_xy_error_mm: float | None
+    observations: tuple[dict[str, Any], ...]
+    transitions: tuple[PhaseTransitionRecord, ...]
+    anomalies: tuple[dict[str, Any], ...]
+    steps: tuple[StepTraceRecord, ...]
+    policy_info: dict[str, Any] | None = None
+    calibration_provenance: dict[str, Any] | None = None
+    metrics: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize trial record to a JSON-compatible dictionary."""
+        return {
+            "task": self.task,
+            "rung": str(self.rung),
+            "success": self.success,
+            "failure_reason": self.failure_reason,
+            "retries_used": self.retries_used,
+            "final_xy_error_mm": self.final_xy_error_mm,
+            "policy_info": self.policy_info,
+            "calibration_provenance": self.calibration_provenance,
+            "metrics": dict(self.metrics),
+            "observations": list(self.observations),
+            "transitions": [
+                {
+                    "step": t.step,
+                    "t_s": t.t_s,
+                    "from_phase": t.from_phase,
+                    "to_phase": t.to_phase,
+                    "reason": t.reason,
+                    "metrics": dict(t.metrics),
+                }
+                for t in self.transitions
+            ],
+            "anomalies": list(self.anomalies),
+            "steps": [
+                {
+                    "step": s.step,
+                    "t_s": s.t_s,
+                    "phase": s.phase,
+                    "phase_step": s.phase_step,
+                    "qpos": list(s.qpos),
+                    "q_cmd": list(s.q_cmd),
+                    "qvel": list(s.qvel),
+                    "pinch_fk_m": list(s.pinch_fk_m),
+                    "jaw_pct": s.jaw_pct,
+                    "is_cube_grasped": s.is_cube_grasped,
+                    "loop_dt_ms": s.loop_dt_ms,
+                    "residual_deg": list(s.residual_deg),
+                }
+                for s in self.steps
+            ],
+        }
