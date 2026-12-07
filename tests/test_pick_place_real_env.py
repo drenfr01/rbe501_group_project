@@ -6,7 +6,6 @@ import math
 
 import gymnasium as gym
 import numpy as np
-import pytest
 
 import rbe_501_so101.envs  # noqa: F401
 from rbe_501_so101.config import (

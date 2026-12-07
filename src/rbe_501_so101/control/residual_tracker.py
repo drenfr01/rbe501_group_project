@@ -7,23 +7,31 @@ from collections.abc import Callable
 
 import numpy as np
 
+from rbe_501_so101.control.config import ResidualObsScaleConfig
+from rbe_501_so101.core.config import ARM_DOF as ARM_DOF
+from rbe_501_so101.core.enums import ObsSchema, RlResidualPhase
 from rbe_501_so101.core.protocols import ResidualPolicy, ResidualShield
 from rbe_501_so101.core.types import RobotState, SafetyAbort, TrackingCommand
 
-ARM_DOF = 5
+_OBS_SCALES = ResidualObsScaleConfig()
 FRAME_DIM = ARM_DOF * 4  # qpos(5), qvel(5), q_cmd - qpos(5), last_residual_rad(5)
-ACTIVE_PHASES: tuple[str, ...] = ("descend", "lift", "carry", "lower")
+ACTIVE_PHASES: tuple[RlResidualPhase, ...] = (
+    RlResidualPhase.DESCEND,
+    RlResidualPhase.LIFT,
+    RlResidualPhase.CARRY,
+    RlResidualPhase.LOWER,
+)
 CONTEXT_DIM = ARM_DOF * 2 + 3 + len(ACTIVE_PHASES) + 2
 
 # Fixed physical scales keep all 139 features stationary O(1) for off-policy SAC (no VecNormalize drift).
-OBS_SCALE_QPOS = 2.0
-OBS_SCALE_QVEL = 2.0
-OBS_SCALE_LAG = 0.15
-OBS_SCALE_RESIDUAL = 0.15
-OBS_SCALE_REF_ERR = 0.20
-OBS_SCALE_GFF = 0.15
-OBS_SCALE_CART_ERR = 0.02
-OBS_SCHEMA_PICK_PLACE_V1 = "real_pick_place_v1"
+OBS_SCALE_QPOS = _OBS_SCALES.qpos_scale
+OBS_SCALE_QVEL = _OBS_SCALES.qvel_scale
+OBS_SCALE_LAG = _OBS_SCALES.lag_scale
+OBS_SCALE_RESIDUAL = _OBS_SCALES.residual_scale
+OBS_SCALE_REF_ERR = _OBS_SCALES.ref_err_scale
+OBS_SCALE_GFF = _OBS_SCALES.gff_scale
+OBS_SCALE_CART_ERR = _OBS_SCALES.cart_err_scale
+OBS_SCHEMA_PICK_PLACE_V1 = ObsSchema.REAL_PICK_PLACE_V1
 
 
 class ZeroResidualPolicy:

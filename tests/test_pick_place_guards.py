@@ -5,7 +5,6 @@ from __future__ import annotations
 import math
 
 import numpy as np
-import pytest
 
 from rbe_501_so101.config import PhysicalPickPlaceConfig
 from rbe_501_so101.hardware.gripper_calibration import (

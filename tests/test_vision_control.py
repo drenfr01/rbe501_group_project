@@ -29,8 +29,8 @@ def test_feedback_never_uses_hidden_cube_position():
 
 def test_missing_initial_tags_cannot_start_motion():
     """The measurement function fails before there is any control setup or robot command."""
-    from scripts.perception.vision_sequence import stationary_estimate
     from rbe_501_so101.perception.localization import LocalizationError
+    from scripts.perception.vision_sequence import stationary_estimate
     session = SimpleNamespace(camera=SimpleNamespace(capture=lambda: None),
                               detector=SimpleNamespace(detect=lambda frame, sizes: []), sizes={})
     with pytest.raises(LocalizationError, match="Missing essential"):

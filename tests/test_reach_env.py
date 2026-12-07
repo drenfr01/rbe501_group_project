@@ -95,7 +95,7 @@ def test_episode_truncates_at_max_steps_and_never_terminates(reach_env):
     reach_env.reset(seed=SEED)
     max_steps = ReachTaskConfig().max_episode_steps
     flags = [reach_env.step(np.zeros(N_ARM, dtype=np.float32))[2:4] for _ in range(max_steps)]
-    terminated, truncated = zip(*flags)
+    terminated, truncated = zip(*flags, strict=True)
     assert not any(terminated)
     assert not any(truncated[:-1]) and truncated[-1]
 

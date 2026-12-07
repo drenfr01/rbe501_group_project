@@ -6,11 +6,12 @@ from collections.abc import Mapping
 
 import numpy as np
 
+from rbe_501_so101.core.enums import LocalizationSource
 from rbe_501_so101.core.geometry import FrameConverter, FrameId, FramePose, Pose
 from rbe_501_so101.core.protocols import SimWorldBackend
 from rbe_501_so101.core.types import DetectedObject, ObjectSpec, SceneObservation, WorldModel
 
-SIM_OBSERVER_SOURCE = "sim_ground_truth"
+SIM_OBSERVER_SOURCE = LocalizationSource.SIM_GROUND_TRUTH
 DEFAULT_ANCHOR_IDS: tuple[int, ...] = (0, 6)
 
 

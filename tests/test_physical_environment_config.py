@@ -15,13 +15,12 @@ from rbe_501_so101.config import (
     SIM_TABLE_Z_WORLD_M,
     GripperConfig,
     HardwareConfig,
-    PinchIKConfig,
     PhysicalEnvironmentConfig,
+    PinchIKConfig,
     SimConfig,
     resolve_project_path,
 )
 from rbe_501_so101.envs.grasp_model import build_grasp_model
-from rbe_501_so101.kinematics.model_indices import ModelIndices, load_sim_model, table_clearance_z
 from rbe_501_so101.envs.pick_lift_backend import MujocoPickLiftBackend
 from rbe_501_so101.hardware.bus import FakeJointBus
 from rbe_501_so101.hardware.clock import FakeClock
@@ -29,9 +28,10 @@ from rbe_501_so101.hardware.environment_config import (
     PhysicalEnvironmentRepository,
     PhysicalEnvironmentSource,
 )
-from rbe_501_so101.safety.monitor import SafetyAbort, SafetyMonitor
 from rbe_501_so101.hardware.session import build_real_backend
+from rbe_501_so101.kinematics.model_indices import ModelIndices, load_sim_model, table_clearance_z
 from rbe_501_so101.kinematics.pinch_ik import PinchIKSolver
+from rbe_501_so101.safety.monitor import SafetyAbort, SafetyMonitor
 
 
 def test_default_physical_env_config_matches_measured_setup_json() -> None:

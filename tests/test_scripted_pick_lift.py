@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 
 from rbe_501_so101.config import ObjectMassConfig
-from rbe_501_so101.legacy.control.scripted_pick_lift import ScriptedPickLift
 from rbe_501_so101.envs import SO101PickLiftEnv
+from rbe_501_so101.legacy.control.scripted_pick_lift import ScriptedPickLift
 
 LIGHT_KG = 0.05
 HEAVY_KG = 1.5

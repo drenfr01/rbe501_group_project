@@ -6,10 +6,9 @@ from typing import Protocol
 
 import numpy as np
 
+from rbe_501_so101.control.config import DEFAULT_MAX_SAFE_LOAD_FRACTION
 from rbe_501_so101.core.enums import LoweringStatus, TouchdownTrigger
 from rbe_501_so101.core.types import LoweringDecision
-
-DEFAULT_MAX_SAFE_LOAD_FRACTION = 0.70
 
 __all__ = [
     "DEFAULT_MAX_SAFE_LOAD_FRACTION",
@@ -140,23 +139,30 @@ class GuardedLoweringController:
         eff_cmd = float(z_cmd_m if z_eff_cmd_m is None else z_eff_cmd_m)
         ff_offset = max(0.0, eff_cmd - float(z_cmd_m))
         if z_actual_m <= self._guard_top_z + ff_offset:
-            trigger = self._check_touchdown(z_cmd_m, eff_cmd, z_actual_m, max_arm_speed_rad_s)
-            if trigger is not TouchdownTrigger.NONE:
-                self._relaxing = True
-                self._relax_ticks = 1
-                self._trigger_reason = trigger
-                status = (
-                    LoweringStatus.READY_TO_RELEASE
-                    if self._relax_ticks >= self._cfg.relax_steps
-                    else LoweringStatus.RELAXING
-                )
-                return LoweringDecision(status, z_actual_m, trigger)
-            if self._stall_streak > 0:
-                return LoweringDecision(LoweringStatus.DESCENDING, float(z_cmd_m))
-        else:
-            self._stall_streak = 0
+            return self._step_in_guard_window(z_cmd_m, eff_cmd, z_actual_m, max_arm_speed_rad_s)
+        self._stall_streak = 0
         next_z = max(self._floor_z, float(z_cmd_m) - self._cfg.lower_step_m)
         return LoweringDecision(LoweringStatus.DESCENDING, next_z)
+
+    def _step_in_guard_window(
+        self, z_cmd_m: float, z_eff_cmd_m: float, z_actual_m: float, max_arm_speed_rad_s: float
+    ) -> LoweringDecision:
+        """Handle guarded-window touchdown detection, stall hold, or incremental descent."""
+        trigger = self._check_touchdown(z_cmd_m, z_eff_cmd_m, z_actual_m, max_arm_speed_rad_s)
+        if trigger is not TouchdownTrigger.NONE:
+            return self._enter_relax(z_actual_m, trigger)
+        if self._stall_streak > 0:
+            return LoweringDecision(LoweringStatus.DESCENDING, float(z_cmd_m))
+        next_z = max(self._floor_z, float(z_cmd_m) - self._cfg.lower_step_m)
+        return LoweringDecision(LoweringStatus.DESCENDING, next_z)
+
+    def _enter_relax(self, z_actual_m: float, trigger: TouchdownTrigger) -> LoweringDecision:
+        """Transition into zero-stress relax phase on the first detected touchdown tick."""
+        self._relaxing = True
+        self._relax_ticks = 1
+        self._trigger_reason = trigger
+        status = LoweringStatus.READY_TO_RELEASE if self._relax_ticks >= self._cfg.relax_steps else LoweringStatus.RELAXING
+        return LoweringDecision(status, z_actual_m, trigger)
 
     def _step_relax(self, z_actual_m: float) -> LoweringDecision:
         """Hold zero-stress pose (`q_cmd <- q_actual`) for `relax_steps` ticks before release."""

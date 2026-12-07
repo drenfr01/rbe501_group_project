@@ -8,8 +8,8 @@ from stable_baselines3 import SAC
 from stable_baselines3.common.monitor import Monitor
 
 from rbe_501_so101.config import (
-    ObjectMassConfig,
     ObjectConfig,
+    ObjectMassConfig,
     PickLiftEvalConfig,
     PickLiftTaskConfig,
     ResidualConfig,

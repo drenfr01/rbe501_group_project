@@ -14,25 +14,8 @@ from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecNormalize
 
 from rbe_501_so101.core.protocols import ResidualPolicy
+from rbe_501_so101.rl.config import TaskTrainConfig as TaskTrainConfig
 from rbe_501_so101.rl.policy_repo import TaskPolicyRepository
-
-
-@dataclass(frozen=True)
-class TaskTrainConfig:
-    """Task-agnostic SAC training hyperparameters."""
-
-    total_timesteps: int = 100_000
-    n_envs: int = 4
-    seed: int = 0
-    learning_rate: float = 3e-4
-    batch_size: int = 256
-    buffer_size: int = 100_000
-    learning_starts: int = 1_000
-    gamma: float = 0.99
-    tau: float = 0.005
-    net_arch: tuple[int, ...] = (256, 256)
-    eval_episodes: int = 10
-    use_subproc: bool = False
 
 
 @dataclass(frozen=True)
@@ -59,6 +42,32 @@ class _ZeroActionPolicy:
         return np.zeros(self._dim, dtype=np.float32)
 
 
+def _run_eval_episode(
+    env: gym.Env,
+    policy: ResidualPolicy,
+    seed: int,
+) -> tuple[bool, bool, float | None, float, float]:
+    """Execute one evaluation rollout and return `(grasped, success, xy_err_mm, return, shield_alpha)`."""
+    obs, _ = env.reset(seed=seed)
+    done = False
+    ep_ret = 0.0
+    info: dict[str, Any] = {}
+    while not done:
+        action = policy.predict(np.asarray(obs, dtype=np.float32))
+        obs, reward, terminated, truncated, info = env.step(action)
+        ep_ret += float(reward)
+        done = bool(terminated or truncated)
+    raw_xy = info.get("final_xy_error_mm")
+    xy_err = None if raw_xy is None else float(raw_xy)
+    return (
+        bool(info.get("grasped", False)),
+        bool(info.get("success", False)),
+        xy_err,
+        ep_ret,
+        float(info.get("mean_shield_alpha", 1.0)),
+    )
+
+
 def evaluate_policy_on_factory(
     env_factory: Callable[[int], Callable[[], gym.Env]],
     policy: ResidualPolicy | None,
@@ -78,23 +87,15 @@ def evaluate_policy_on_factory(
     for idx in range(n_episodes):
         env = env_factory(seed_offset + idx)()
         try:
-            obs, _ = env.reset(seed=seed_offset + idx)
-            done = False
-            ep_ret = 0.0
-            info: dict[str, Any] = {}
-            while not done:
-                action = active_policy.predict(np.asarray(obs, dtype=np.float32))
-                obs, reward, terminated, truncated, info = env.step(action)
-                ep_ret += float(reward)
-                done = bool(terminated or truncated)
-            grasps.append(bool(info.get("grasped", False)))
-            successes.append(bool(info.get("success", False)))
-            if info.get("final_xy_error_mm") is not None:
-                xy_errs.append(float(info["final_xy_error_mm"]))
-            alphas.append(float(info.get("mean_shield_alpha", 1.0)))
-            returns.append(ep_ret)
+            grasped, succeeded, xy_err, ep_ret, alpha = _run_eval_episode(env, active_policy, seed_offset + idx)
         finally:
             env.close()
+        grasps.append(grasped)
+        successes.append(succeeded)
+        if xy_err is not None:
+            xy_errs.append(xy_err)
+        returns.append(ep_ret)
+        alphas.append(alpha)
 
     return TaskEvalSummary(
         label=label,
@@ -143,7 +144,12 @@ def train_task_sac(
 
     factories = [_MonitorEnvFactory(env_factory(train_cfg.seed + i)) for i in range(train_cfg.n_envs)]
     vec_cls = SubprocVecEnv if (train_cfg.use_subproc and train_cfg.n_envs > 1) else DummyVecEnv
-    vec_env = VecNormalize(vec_cls(factories), norm_obs=True, norm_reward=True, clip_obs=10.0)
+    vec_env = VecNormalize(
+        vec_cls(factories),
+        norm_obs=train_cfg.norm_obs,
+        norm_reward=True,
+        clip_obs=train_cfg.obs_clip,
+    )
     try:
         model = SAC(
             "MlpPolicy",
@@ -154,8 +160,11 @@ def train_task_sac(
             learning_starts=min(train_cfg.learning_starts, train_cfg.total_timesteps),
             gamma=train_cfg.gamma,
             tau=train_cfg.tau,
+            train_freq=train_cfg.train_freq,
+            gradient_steps=train_cfg.gradient_steps,
             policy_kwargs={"net_arch": list(train_cfg.net_arch)},
             seed=train_cfg.seed,
+            device=train_cfg.device,
             verbose=0,
         )
         model.learn(total_timesteps=train_cfg.total_timesteps)

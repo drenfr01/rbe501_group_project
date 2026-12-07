@@ -7,8 +7,7 @@ import mujoco
 import numpy as np
 
 from rbe_501_so101.core.config import SimConfig
-
-PARKED_POSITION = np.array([100.0, 100.0, -1.0, 1.0, 0.0, 0.0, 0.0])
+from rbe_501_so101.kinematics.config import PARKED_POSITION as PARKED_POSITION
 
 
 @dataclass(frozen=True)

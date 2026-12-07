@@ -7,20 +7,39 @@ from dataclasses import dataclass
 import mujoco
 import numpy as np
 
+from rbe_501_so101.backends.sim.config import (
+    COLLISION_ONLY_GROUP as COLLISION_ONLY_GROUP,
+)
+from rbe_501_so101.backends.sim.config import (
+    DEFAULT_CUBE_FRICTION as DEFAULT_CUBE_FRICTION,
+)
+from rbe_501_so101.backends.sim.config import (
+    DEFAULT_CUBE_SOLIMP as DEFAULT_CUBE_SOLIMP,
+)
+from rbe_501_so101.backends.sim.config import (
+    DEFAULT_CUBE_SOLREF as DEFAULT_CUBE_SOLREF,
+)
+from rbe_501_so101.backends.sim.config import (
+    FIXED_PAD_GEOM as FIXED_PAD_GEOM,
+)
+from rbe_501_so101.backends.sim.config import (
+    INVISIBLE_RGBA as INVISIBLE_RGBA,
+)
+from rbe_501_so101.backends.sim.config import (
+    MOVING_PAD_GEOM as MOVING_PAD_GEOM,
+)
+from rbe_501_so101.backends.sim.config import (
+    PARKED_LEGACY_CUBE_POS as PARKED_LEGACY_CUBE_POS,
+)
+from rbe_501_so101.backends.sim.config import (
+    SPAWN_ROW_Y_START_M as SPAWN_ROW_Y_START_M,
+)
+from rbe_501_so101.backends.sim.config import (
+    SPAWN_ROW_Y_STEP_M as SPAWN_ROW_Y_STEP_M,
+)
 from rbe_501_so101.core.config import ContactSolverConfig, GripperConfig, ObjectConfig, SimConfig
 from rbe_501_so101.core.types import ObjectSpec
 from rbe_501_so101.kinematics.model_indices import apply_table_z_to_spec
-
-FIXED_PAD_GEOM = "fixed_finger_pad"
-MOVING_PAD_GEOM = "moving_finger_pad"
-COLLISION_ONLY_GROUP = 3
-INVISIBLE_RGBA = (1.0, 0.0, 0.0, 0.0)
-DEFAULT_CUBE_FRICTION = (1.0, 0.005, 0.0001)
-DEFAULT_CUBE_SOLREF = (0.005, 1.0)
-DEFAULT_CUBE_SOLIMP = (0.9, 0.95, 0.001, 0.5, 2.0)
-PARKED_LEGACY_CUBE_POS = (0.0, 0.0, -5.0)
-SPAWN_ROW_Y_START_M = 0.30
-SPAWN_ROW_Y_STEP_M = 0.06
 
 
 @dataclass(frozen=True)

@@ -3,7 +3,15 @@
 import numpy as np
 
 from scripts.sim2real.analyze.pick_place_disturbance import (
-    CarryOutcome, CarryProtocol, CarryPulse, assess, comparisons, eligible, recovery_periods, pulse_force, pulses,
+    CarryOutcome,
+    CarryProtocol,
+    CarryPulse,
+    assess,
+    comparisons,
+    eligible,
+    pulse_force,
+    pulses,
+    recovery_periods,
 )
 
 
@@ -53,7 +61,8 @@ def test_no_force_instrumentation_preserves_full_task_physics() -> None:
     """Measuring carry windows and restoring zero force must not change the baseline trajectory."""
     from rbe_501_so101.legacy.envs.pick_place_env import SO101PickPlaceEnv
     from scripts.sim2real.analyze.pick_place_disturbance import episode
-    from scripts.sim2real.analyze.pick_place_pilot import ZeroPolicy, episode as baseline_episode
+    from scripts.sim2real.analyze.pick_place_pilot import ZeroPolicy
+    from scripts.sim2real.analyze.pick_place_pilot import episode as baseline_episode
 
     env, reference = SO101PickPlaceEnv(), SO101PickPlaceEnv()
     try:

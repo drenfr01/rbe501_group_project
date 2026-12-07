@@ -5,26 +5,26 @@ from typing import TYPE_CHECKING, Self
 
 from rbe_501_so101.config import HardwareConfig
 from rbe_501_so101.core.protocols import JointBus
+from rbe_501_so101.hardware.config import (
+    GRIPPER_PERCENT_LIMITS as GRIPPER_PERCENT_LIMITS,
+)
+from rbe_501_so101.hardware.config import (
+    LOAD_FULL_SCALE as LOAD_FULL_SCALE,
+)
+from rbe_501_so101.hardware.config import (
+    SETTINGS_REGISTERS as SETTINGS_REGISTERS,
+)
+from rbe_501_so101.hardware.config import (
+    STAGGER_STATUS_REGISTERS as STAGGER_STATUS_REGISTERS,
+)
+from rbe_501_so101.hardware.config import (
+    VOLTAGE_LSB_V as VOLTAGE_LSB_V,
+)
 from rbe_501_so101.hardware.joint_mapping import pos_key
 from rbe_501_so101.hardware.types import MotorSettings, MotorStatus
 
 if TYPE_CHECKING:
     from lerobot.robots.so_follower import SO101Follower
-
-GRIPPER_PERCENT_LIMITS = (0.0, 100.0)
-LOAD_FULL_SCALE = 1000.0
-VOLTAGE_LSB_V = 0.1
-STAGGER_STATUS_REGISTERS: tuple[str, ...] = ("Present_Load", "Present_Voltage", "Present_Temperature")
-SETTINGS_REGISTERS: dict[str, str] = {
-    "p": "P_Coefficient",
-    "i": "I_Coefficient",
-    "d": "D_Coefficient",
-    "acceleration": "Acceleration",
-    "max_acceleration": "Maximum_Acceleration",
-    "max_torque_limit": "Max_Torque_Limit",
-    "protection_current": "Protection_Current",
-    "overload_torque": "Overload_Torque",
-}
 
 
 def clip_relative(

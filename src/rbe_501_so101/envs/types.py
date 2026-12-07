@@ -11,11 +11,20 @@ __all__ = [
     "JointLimits",
     "ObjectState",
     "ObservationLayout",
+    "PhaseStepResult",
     "PickLiftObservationLayout",
     "PickLiftRewardTerms",
     "RewardTerms",
     "RobotState",
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class PhaseStepResult:
+    """Outcome of running one scripted environment phase (`ok`, accumulated `reward`)."""
+
+    ok: bool
+    reward: float
 
 
 @dataclass(frozen=True)

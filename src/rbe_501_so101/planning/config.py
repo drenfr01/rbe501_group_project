@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from math import radians
 from pathlib import Path
-from typing import Literal
 
 from rbe_501_so101.core.config import (
     DATA_DIR,
@@ -13,6 +12,7 @@ from rbe_501_so101.core.config import (
     CubeCvConfig,
     CubeDetectorMode,
 )
+from rbe_501_so101.core.enums import TimeScalingProfile
 
 
 @dataclass(frozen=True)
@@ -28,7 +28,7 @@ class PhysicalPickPlaceConfig:
     grasp_z_offset_m: float = 0.0
     cartesian_step_m: float = 0.004
     carry_arc_step_m: float = 0.005
-    time_scaling: Literal["minimum_jerk", "trapezoidal", "linear"] = "minimum_jerk"
+    time_scaling: TimeScalingProfile | str = TimeScalingProfile.MINIMUM_JERK
     arm_rate_rad: float = 0.020
     gripper_rate_rad: float = 0.030
     lag_gate_rad: float = radians(9.0)

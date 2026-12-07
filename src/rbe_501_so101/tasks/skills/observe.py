@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from rbe_501_so101.core.enums import SkillPhase
 from rbe_501_so101.core.types import SceneObservation
 from rbe_501_so101.tasks.skills.context import ObserveOutcome, RecoverableSkillFailure, SkillContext
 from rbe_501_so101.tasks.skills.park import ParkSkill
@@ -55,7 +56,7 @@ class ObserveSkill:
         ctx.abort.check()
         if ensure_parked and not ctx.is_parked:
             self._park.run(ctx)
-        ctx.transition("observe", "stationary_capture")
+        ctx.transition(SkillPhase.OBSERVE, "stationary_capture")
         ctx.abort.check()
         obs = ctx.observer.capture(prior=ctx.world if ctx.world.objects else None)
         self._validate_required(obs, required_objects, required_zones)

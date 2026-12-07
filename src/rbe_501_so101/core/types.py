@@ -9,7 +9,57 @@ from typing import Any
 
 import numpy as np
 
-from rbe_501_so101.core.enums import LoweringStatus, TouchdownTrigger
+from rbe_501_so101.core.arrays import freeze_array
+from rbe_501_so101.core.config import ARM_DOF
+from rbe_501_so101.core.config import SkillConfig as SkillConfig
+from rbe_501_so101.core.enums import (
+    ActionMode as ActionMode,
+)
+from rbe_501_so101.core.enums import (
+    AnchorMode as AnchorMode,
+)
+from rbe_501_so101.core.enums import (
+    AprilTagDictionary as AprilTagDictionary,
+)
+from rbe_501_so101.core.enums import (
+    LocalizationSource as LocalizationSource,
+)
+from rbe_501_so101.core.enums import (
+    LoweringStatus as LoweringStatus,
+)
+from rbe_501_so101.core.enums import (
+    MassMode as MassMode,
+)
+from rbe_501_so101.core.enums import (
+    ObsSchema as ObsSchema,
+)
+from rbe_501_so101.core.enums import (
+    PhysicalSetupStatus as PhysicalSetupStatus,
+)
+from rbe_501_so101.core.enums import (
+    PlannedSegmentPhase as PlannedSegmentPhase,
+)
+from rbe_501_so101.core.enums import (
+    RenderMode as RenderMode,
+)
+from rbe_501_so101.core.enums import (
+    RlResidualPhase as RlResidualPhase,
+)
+from rbe_501_so101.core.enums import (
+    SkillPhase as SkillPhase,
+)
+from rbe_501_so101.core.enums import (
+    TaskName as TaskName,
+)
+from rbe_501_so101.core.enums import (
+    TimeScalingProfile as TimeScalingProfile,
+)
+from rbe_501_so101.core.enums import (
+    TouchdownTrigger as TouchdownTrigger,
+)
+from rbe_501_so101.core.enums import (
+    WorkspaceZoneId as WorkspaceZoneId,
+)
 from rbe_501_so101.core.geometry import FrameConverter, FramePose
 
 
@@ -32,7 +82,7 @@ class PlanningError(RuntimeError):
     """Raised when workspace bounds, IK convergence, or up-front clearance validation fails."""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class RobotState:
     """Snapshot of the robot after a control step (arm joints first, then gripper)."""
 
@@ -41,22 +91,63 @@ class RobotState:
     q_cmd: np.ndarray
     tcp_pos: np.ndarray
 
+    def __post_init__(self) -> None:
+        """Freeze joint and TCP arrays so snapshots cannot be mutated across layers."""
+        object.__setattr__(self, "qpos", freeze_array(self.qpos))
+        object.__setattr__(self, "qvel", freeze_array(self.qvel))
+        object.__setattr__(self, "q_cmd", freeze_array(self.q_cmd))
+        object.__setattr__(self, "tcp_pos", freeze_array(self.tcp_pos, shape=(3,)))
 
-@dataclass(frozen=True)
+    @property
+    def arm_qpos(self) -> np.ndarray:
+        """Read-only 5-DOF measured arm joint angles (rad)."""
+        return self.qpos[:ARM_DOF]
+
+    @property
+    def gripper_qpos(self) -> float:
+        """Measured gripper joint angle (rad)."""
+        return float(self.qpos[ARM_DOF])
+
+    @property
+    def arm_qvel(self) -> np.ndarray:
+        """Read-only 5-DOF measured arm joint velocities (rad/s)."""
+        return self.qvel[:ARM_DOF]
+
+    @property
+    def arm_q_cmd(self) -> np.ndarray:
+        """Read-only 5-DOF commanded arm joint angles (rad)."""
+        return self.q_cmd[:ARM_DOF]
+
+    @property
+    def gripper_q_cmd(self) -> float:
+        """Commanded gripper joint angle (rad)."""
+        return float(self.q_cmd[ARM_DOF])
+
+
+@dataclass(frozen=True, slots=True)
 class JointLimits:
     """Lower and upper position limits (radians) for the arm joints."""
 
     lower: np.ndarray
     upper: np.ndarray
 
+    def __post_init__(self) -> None:
+        """Freeze arm limit arrays."""
+        object.__setattr__(self, "lower", freeze_array(self.lower))
+        object.__setattr__(self, "upper", freeze_array(self.upper))
 
-@dataclass(frozen=True)
+
+@dataclass(frozen=True, slots=True)
 class ObjectState:
     """Pose summary of one simulated object: center `p_s` in world frame, resting height, and mass."""
 
     p_s: np.ndarray
     rest_z: float
     mass_kg: float
+
+    def __post_init__(self) -> None:
+        """Freeze world-frame object center array."""
+        object.__setattr__(self, "p_s", freeze_array(self.p_s, shape=(3,), finite=False))
 
     @property
     def lift_m(self) -> float:
@@ -107,6 +198,11 @@ class PlannedSegment:
     waypoints_q: tuple[np.ndarray, ...]
     waypoints_xyz: tuple[np.ndarray, ...]
     min_clearance_m: float
+
+    def __post_init__(self) -> None:
+        """Freeze waypoint joint and Cartesian arrays."""
+        object.__setattr__(self, "waypoints_q", tuple(freeze_array(q) for q in self.waypoints_q))
+        object.__setattr__(self, "waypoints_xyz", tuple(freeze_array(p, shape=(3,)) for p in self.waypoints_xyz))
 
 
 @dataclass(frozen=True)
@@ -170,7 +266,7 @@ class TransferPlan:
     place: PlacePlan | None = None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class TrackingCommand:
     """Output of one 30 Hz residual tracking control step."""
 
@@ -178,6 +274,162 @@ class TrackingCommand:
     raw_residual_rad: np.ndarray
     applied_residual_rad: np.ndarray
     shield_alpha: float
+
+    def __post_init__(self) -> None:
+        """Freeze command and residual arrays."""
+        object.__setattr__(self, "delta_arm_rad", freeze_array(self.delta_arm_rad))
+        object.__setattr__(self, "raw_residual_rad", freeze_array(self.raw_residual_rad))
+        object.__setattr__(self, "applied_residual_rad", freeze_array(self.applied_residual_rad))
+
+
+@dataclass(frozen=True, slots=True)
+class BodyVelocity:
+    """World-frame linear (m/s) and angular (rad/s) velocity of a rigid body."""
+
+    linear_m_s: np.ndarray
+    angular_rad_s: np.ndarray
+
+    def __post_init__(self) -> None:
+        """Freeze `(3,)` linear and angular velocity vectors."""
+        object.__setattr__(self, "linear_m_s", freeze_array(self.linear_m_s, shape=(3,)))
+        object.__setattr__(self, "angular_rad_s", freeze_array(self.angular_rad_s, shape=(3,)))
+
+
+@dataclass(frozen=True, slots=True)
+class ObjectPlacement:
+    """World-frame resting placement and mass of one simulated object."""
+
+    xyz_world_m: np.ndarray
+    yaw_rad: float
+    mass_kg: float
+
+    def __post_init__(self) -> None:
+        """Freeze `(3,)` world position and validate positive mass."""
+        object.__setattr__(self, "xyz_world_m", freeze_array(self.xyz_world_m, shape=(3,)))
+        if self.mass_kg <= 0.0:
+            raise ValueError(f"mass_kg must be positive, got {self.mass_kg}")
+
+
+@dataclass(frozen=True, slots=True)
+class ShieldProjection:
+    """Safety-shielded 5D arm residual (rad) and scaling factor `alpha in [0, 1]`."""
+
+    residual_rad: np.ndarray
+    alpha: float
+
+    def __post_init__(self) -> None:
+        """Freeze residual vector and validate `alpha in [0, 1]`."""
+        object.__setattr__(self, "residual_rad", freeze_array(self.residual_rad))
+        if not (0.0 <= self.alpha <= 1.0):
+            raise ValueError(f"Shield alpha must be in [0, 1], got {self.alpha}")
+
+
+@dataclass(frozen=True, slots=True)
+class GraspTelemetrySample:
+    """One jaw position (%) and normalized motor load fraction reading for grasp confirmation."""
+
+    measured_pct: float
+    load_fraction: float
+
+
+@dataclass(frozen=True, slots=True)
+class ArmObservationPoseDeg:
+    """Six-joint observation/park posture in LeRobot degrees/percent."""
+
+    shoulder_pan: float
+    shoulder_lift: float
+    elbow_flex: float
+    wrist_flex: float
+    wrist_roll: float
+    gripper: float
+
+    def as_tuple(self) -> tuple[float, float, float, float, float, float]:
+        """Return joint angles as a 6-tuple in canonical joint order."""
+        return (
+            self.shoulder_pan,
+            self.shoulder_lift,
+            self.elbow_flex,
+            self.wrist_flex,
+            self.wrist_roll,
+            self.gripper,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class StackRunOutcome:
+    """Aggregate result of executing all requested stacking levels."""
+
+    success: bool
+    failure_reason: str
+    stacked_levels: int
+    level_errors_mm: tuple[float, ...]
+    retries_used: int
+
+
+@dataclass(frozen=True, slots=True)
+class StackLevelOutcome:
+    """Result of picking, placing, and verifying one level in a multi-cube stack."""
+
+    success: bool
+    failure_reason: str
+    xy_error_mm: float | None
+    retries_used: int
+
+
+@dataclass(frozen=True, slots=True)
+class LevelStabilityVerdict:
+    """Post-placement stability check verdict for one stacked cube."""
+
+    stable: bool
+    reason: str
+    xy_error_mm: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class RungCOutcome:
+    """Result of executing full pick-and-place Rung C."""
+
+    success: bool
+    final_xy_error_mm: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class GraspConfirmResult:
+    """Outcome of closing the gripper and confirming grasp contact."""
+
+    confirmed: bool
+    measured_pct: float
+
+
+@dataclass(frozen=True, slots=True)
+class SceneObservationSummary:
+    """Compact JSON-compatible summary of one `SceneObservation` persisted on `TaskTrialResult`."""
+
+    object_ids: tuple[str, ...]
+    anchor_ids: tuple[int, ...]
+    timestamp_s: float
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize to the canonical trial JSON schema."""
+        return {
+            "objects": list(self.object_ids),
+            "anchors": list(self.anchor_ids),
+            "timestamp_s": float(self.timestamp_s),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class AnomalySnapshot:
+    """Fallback JSON-compatible anomaly summary when a detector record has no `.to_dict()`."""
+
+    detail: str
+    payload: Mapping[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize anomaly snapshot to a JSON dictionary."""
+        if self.payload:
+            return dict(self.payload)
+        return {"detail": self.detail}
 
 
 @dataclass(frozen=True, slots=True)
@@ -283,7 +535,7 @@ class TrackedObject:
     source: str = ""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ObstacleBox:
     """Axis-aligned (or yaw-oriented) static obstacle bounding box used by `CollisionScene`."""
 
@@ -292,13 +544,22 @@ class ObstacleBox:
     half_extents_m: np.ndarray
     yaw_rad: float = 0.0
 
+    def __post_init__(self) -> None:
+        """Freeze center and half-extent vectors."""
+        object.__setattr__(self, "center_world_m", freeze_array(self.center_world_m, shape=(3,)))
+        object.__setattr__(self, "half_extents_m", freeze_array(self.half_extents_m, shape=(3,)))
 
-@dataclass(frozen=True)
+
+@dataclass(frozen=True, slots=True)
 class HeldObjectSpec:
     """Geometry of an object currently grasped between the gripper jaws."""
 
     object_id: str
     half_extents_m: np.ndarray
+
+    def __post_init__(self) -> None:
+        """Freeze half-extent vector."""
+        object.__setattr__(self, "half_extents_m", freeze_array(self.half_extents_m, shape=(3,)))
 
 
 @dataclass(frozen=True)
@@ -424,7 +685,7 @@ class PhaseTransitionRecord:
     metrics: dict[str, float] = field(default_factory=dict)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class StepTraceRecord:
     """One 30 Hz control-loop trace sample for sim-vs-real replay and debugging."""
 
@@ -440,40 +701,6 @@ class StepTraceRecord:
     is_cube_grasped: bool
     loop_dt_ms: float
     residual_deg: tuple[float, ...] = (0.0, 0.0, 0.0, 0.0, 0.0)
-
-
-@dataclass(frozen=True)
-class SkillConfig:
-    """Pure Layer 0 parameter bundle shared by composable manipulation skills."""
-
-    observation_deg: tuple[float, float, float, float, float, float] = (-60.0, -45.0, 60.0, 20.0, 0.0, 45.0)
-    park_duration_s: float = 2.0
-    table_z_world_m: float = 0.48241
-    cube_side_m: float = 0.0254
-    open_rad: float = 0.7853981633974483
-    grasp_rad: float = -0.17453292519943295
-    close_steps: int = 30
-    open_steps: int = 20
-    settle_steps: int = 12
-    hold_steps: int = 30
-    max_retries: int = 2
-    xy_success_tol_m: float = 0.010
-    lift_height_m: float = 0.050
-    carry_clearance_m: float = 0.050
-    retreat_clearance_m: float = 0.040
-    hover_clearance_m: float = 0.040
-    arm_step_rad: float = 0.025
-    guard_window_m: float = 0.015
-    lower_floor_margin_m: float = -0.002
-    lower_step_m: float = 0.002
-    lower_max_steps: int = 60
-    relax_steps: int = 6
-    touchdown_speed_rad_s: float = 0.08
-    touchdown_stall_z_m: float = 0.003
-    touchdown_stall_steps: int = 4
-    grasp_confirm_steps: int = 4
-    slip_confirm_steps: int = 5
-    control_dt_s: float = 1.0 / 30.0
 
 
 @dataclass(frozen=True)

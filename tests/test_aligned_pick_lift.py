@@ -2,9 +2,14 @@
 
 import numpy as np
 
-from rbe_501_so101.legacy.control.aligned_pick_lift import AlignedPickLift, MotionOptions, quarter_turn_error, compensate
-from rbe_501_so101.legacy.control.scripted_pick_lift import ScriptedPickLift
 from rbe_501_so101.envs.pick_lift_env import SO101PickLiftEnv
+from rbe_501_so101.legacy.control.aligned_pick_lift import (
+    AlignedPickLift,
+    MotionOptions,
+    compensate,
+    quarter_turn_error,
+)
+from rbe_501_so101.legacy.control.scripted_pick_lift import ScriptedPickLift
 
 
 def test_cube_yaw_error_uses_quarter_turn_symmetry():
@@ -17,8 +22,9 @@ def test_cube_yaw_error_uses_quarter_turn_symmetry():
 def test_opposite_wrist_seed_acquires_previous_failure_without_table_contact():
     """Equivalent cube faces can have different stationary-finger clearance."""
     from dataclasses import replace
-    from scripts.sim2real.analyze.pick_lift_motion_ablation import VARIANTS, build
+
     from scripts.sim2real.analyze.pick_lift_calibration import evaluate_episode
+    from scripts.sim2real.analyze.pick_lift_motion_ablation import VARIANTS, build
 
     options = replace(VARIANTS[4], name="opposite", wrist_seed_offset_rad=-np.pi)
     env, policy, _ = build(options, True, .01, "scripted")
@@ -34,6 +40,7 @@ def test_opposite_wrist_seed_acquires_previous_failure_without_table_contact():
 def test_adaptive_seed_keeps_inner_placement_actions_unchanged():
     """The outer-reach rule must preserve the established inner workspace motion."""
     from dataclasses import replace
+
     from scripts.sim2real.analyze.pick_lift_motion_ablation import VARIANTS, build
 
     env, baseline, _ = build(VARIANTS[4], False, .01, "scripted")

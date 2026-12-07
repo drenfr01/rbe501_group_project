@@ -5,8 +5,8 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from rbe_501_so101.legacy.rl.calibrated_pick_lift import CalibratedLiftPreset, LiftPresetRepository, make_env
 from rbe_501_so101.config import TrainConfig
+from rbe_501_so101.legacy.rl.calibrated_pick_lift import CalibratedLiftPreset, LiftPresetRepository, make_env
 
 
 def test_preset_round_trip_and_fresh_directory(tmp_path):

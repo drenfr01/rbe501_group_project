@@ -20,6 +20,7 @@ def test_settling_has_a_deadline_and_preserves_real_time_dwell() -> None:
 def test_recorded_grid_timeout_is_repaired_without_relaxing_gates() -> None:
     """The arm must keep settling after step 100 and lift within the original horizon."""
     from dataclasses import replace
+
     from rbe_501_so101.legacy.rl.cartesian_zero_training import CartesianZeroPreset
     from scripts.sim2real.analyze.pick_lift_coverage import DiagnosticPlacer, PoseCase
 
@@ -71,6 +72,7 @@ def test_alignment_failure_aborts_open_at_deadline() -> None:
 def test_missing_contacts_cannot_release_lift() -> None:
     """A closing command cannot substitute for sensed stable two-pad contact."""
     from dataclasses import replace
+
     from rbe_501_so101.legacy.rl.cartesian_zero_training import CartesianZeroPreset
 
     env = make_timed_env(CartesianZeroPreset())

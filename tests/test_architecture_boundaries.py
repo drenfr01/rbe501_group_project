@@ -120,8 +120,8 @@ def test_layer_import_allowlist_and_zero_layer2_sibling_imports() -> None:
     assert not violations, "Architecture layer violations:\n" + "\n".join(violations)
 
 
-def test_zero_circular_package_dependencies() -> None:
-    """The active subpackage import graph must be a strict DAG with zero cycles."""
+def _build_package_graph() -> dict[str, set[str]]:
+    """Build adjacency map of cross-subpackage imports across all active modules."""
     graph: dict[str, set[str]] = defaultdict(set)
     for path in _iter_active_py_files():
         rel = path.relative_to(SRC_PKG)
@@ -129,10 +129,13 @@ def test_zero_circular_package_dependencies() -> None:
             continue
         src_pkg = rel.parts[0]
         internal, _ = _top_level_imports(path)
-        for dst_pkg in internal:
-            if dst_pkg != src_pkg:
-                graph[src_pkg].add(dst_pkg)
+        graph[src_pkg].update(dst for dst in internal if dst != src_pkg)
+    return graph
 
+
+def test_zero_circular_package_dependencies() -> None:
+    """The active subpackage import graph must be a strict DAG with zero cycles."""
+    graph = _build_package_graph()
     cycles: list[list[str]] = []
     visited: set[str] = set()
     stack: list[str] = []
@@ -144,8 +147,7 @@ def test_zero_circular_package_dependencies() -> None:
         in_stack.add(node)
         for nxt in sorted(graph.get(node, ())):
             if nxt in in_stack:
-                idx = stack.index(nxt)
-                cycles.append([*stack[idx:], nxt])
+                cycles.append([*stack[stack.index(nxt) :], nxt])
             elif nxt not in visited:
                 _dfs(nxt)
         stack.pop()

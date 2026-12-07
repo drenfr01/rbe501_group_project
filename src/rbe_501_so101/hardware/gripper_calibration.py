@@ -277,24 +277,30 @@ class PoweredSweepRunner:
         cmd = float(start_pct)
         firm_confirmed = False
         while cmd >= floor_pct - 1e-6:
-            measured, mean_load, max_load = self.measure_hold(cmd)
-            if max_load > self._cfg.max_safe_load_fraction:
-                step = PoweredGraspStep(cmd, measured, mean_load, max_load, held_firmly=False)
-                steps.append(step)
-                if on_step is not None:
-                    on_step(step)
-                break
-            probe = PoweredGraspStep(cmd, measured, mean_load, max_load, held_firmly=firm_confirmed)
-            if not firm_confirmed:
-                firm_confirmed = bool(confirm_firm(probe))
-            step = PoweredGraspStep(cmd, measured, mean_load, max_load, held_firmly=firm_confirmed)
+            step, firm_confirmed, stop = self._run_sweep_step(cmd, firm_confirmed, confirm_firm)
             steps.append(step)
             if on_step is not None:
                 on_step(step)
-            if firm_confirmed and (measured - cmd) >= self._cfg.min_squeeze_pct:
+            if stop:
                 break
             cmd -= self._cfg.step_pct
         return tuple(steps)
+
+    def _run_sweep_step(
+        self,
+        cmd: float,
+        firm_confirmed: bool,
+        confirm_firm: Callable[[PoweredGraspStep], bool],
+    ) -> tuple[PoweredGraspStep, bool, bool]:
+        """Execute one sweep hold measurement and return `(step, firm_confirmed, should_stop)`."""
+        measured, mean_load, max_load = self.measure_hold(cmd)
+        if max_load > self._cfg.max_safe_load_fraction:
+            return PoweredGraspStep(cmd, measured, mean_load, max_load, held_firmly=False), firm_confirmed, True
+        probe = PoweredGraspStep(cmd, measured, mean_load, max_load, held_firmly=firm_confirmed)
+        firm = firm_confirmed or bool(confirm_firm(probe))
+        step = PoweredGraspStep(cmd, measured, mean_load, max_load, held_firmly=firm)
+        done = firm and (measured - cmd) >= self._cfg.min_squeeze_pct
+        return step, firm, done
 
     def _read_gripper_load(self) -> float:
         """Read `load_fraction` for the gripper motor from `JointBus.read_status()`."""

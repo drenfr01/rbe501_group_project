@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 import numpy as np
 
@@ -132,6 +132,43 @@ class MultiColorCubeLocalizer:
     ) -> dict[str, DetectedObject]:
         """Localize every remaining `ObjectSpec` defining `color_hsv`."""
         from rbe_501_so101.config import PhysicalEnvironmentConfig
+
+        env_cfg = self._env_cfg if isinstance(self._env_cfg, PhysicalEnvironmentConfig) else PhysicalEnvironmentConfig()
+        found: dict[str, DetectedObject] = {}
+        for spec in ctx.object_specs:
+            if spec.object_id not in remaining_ids or spec.color_hsv is None:
+                continue
+            detected = self._localize_spec(spec, ctx, env_cfg)
+            if detected is not None:
+                found[spec.object_id] = detected
+        return found
+
+    def _localize_spec(
+        self,
+        spec: ObjectSpec,
+        ctx: MultiObjectLocalizationContext,
+        env_cfg: object,
+    ) -> DetectedObject | None:
+        """Try candidate stack levels for one color-tagged cube and return the first valid fit."""
+        assert spec.color_hsv is not None
+        hsv_lo, hsv_hi = spec.color_hsv
+        cv_cfg = replace(self._base_cv_cfg, hsv_lower=hsv_lo, hsv_upper=hsv_hi)
+        for level, support_xy in _candidate_stack_levels(spec, ctx.prior, ctx.max_stack_height):
+            detected = self._try_localize_at_level(spec, ctx, env_cfg, cv_cfg, level, support_xy)
+            if detected is not None:
+                return detected
+        return None
+
+    def _try_localize_at_level(
+        self,
+        spec: ObjectSpec,
+        ctx: MultiObjectLocalizationContext,
+        env_cfg: object,
+        cv_cfg: CubeCvConfig,
+        level: int,
+        support_xy: np.ndarray | None,
+    ) -> DetectedObject | None:
+        """Segment and fit one candidate cube at stack `level`, enforcing support XY consistency."""
         from rbe_501_so101.perception.cube_cv import (
             fit_cube_pose_iou,
             initial_cube_xy_from_mask,
@@ -139,57 +176,63 @@ class MultiColorCubeLocalizer:
             segment_blue_cube_mask,
         )
 
-        env_cfg = self._env_cfg if isinstance(self._env_cfg, PhysicalEnvironmentConfig) else PhysicalEnvironmentConfig()
-        found: dict[str, DetectedObject] = {}
-        for spec in ctx.object_specs:
-            if spec.object_id not in remaining_ids or spec.color_hsv is None:
-                continue
-            hsv_lo, hsv_hi = spec.color_hsv
-            cv_cfg = replace(self._base_cv_cfg, hsv_lower=hsv_lo, hsv_upper=hsv_hi)
-            for level, support_xy in _candidate_stack_levels(spec, ctx.prior, ctx.max_stack_height):
-                base_z = ctx.table_z_base_m + level * spec.side_m
-                ws_mask = project_workspace_mask(
-                    ctx.frame, ctx.base_from_camera, base_z, spec.side_m, cv_cfg, env_cfg
-                )
-                cube_mask = segment_blue_cube_mask(ctx.frame.image, ws_mask, cv_cfg)
-                if cube_mask is None:
-                    continue
-                try:
-                    init_xy = (
-                        support_xy.copy()
-                        if support_xy is not None
-                        else initial_cube_xy_from_mask(
-                            cube_mask,
-                            ctx.frame,
-                            ctx.base_from_camera,
-                            base_z,
-                            spec.side_m,
-                            cv_cfg.initial_ray_offset_fraction,
-                            cv_cfg.initial_ray_height_fraction,
-                        )
-                    )
-                except LocalizationError:
-                    continue
-                fitted = fit_cube_pose_iou(
-                    cube_mask, init_xy, ctx.frame, ctx.base_from_camera, base_z, spec.side_m, cv_cfg
-                )
-                if fitted is None:
-                    continue
-                cx, cy, yaw, best_iou = fitted
-                if support_xy is not None and float(np.linalg.norm(np.array([cx, cy]) - support_xy)) > spec.side_m * SUPPORT_MATCH_RADIUS_FACTOR:
-                    continue
-                pose = Pose.euler_z(yaw, [cx, cy, base_z + spec.side_m / 2.0])
-                found[spec.object_id] = DetectedObject(
-                    object_id=spec.object_id,
-                    pose=FramePose(FrameId.ROBOT_MOUNT, pose),
-                    side_m=spec.side_m,
-                    source=self.name,
-                    confidence=float(best_iou),
-                    yaw_mod90=True,
-                    stack_level=level,
-                )
-                break
-        return found
+        base_z = ctx.table_z_base_m + level * spec.side_m
+        ws_mask = project_workspace_mask(ctx.frame, ctx.base_from_camera, base_z, spec.side_m, cv_cfg, env_cfg)
+        cube_mask = segment_blue_cube_mask(ctx.frame.image, ws_mask, cv_cfg)
+        if cube_mask is None:
+            return None
+        init_xy = _initial_xy_for_level(cube_mask, ctx, base_z, spec.side_m, cv_cfg, support_xy, initial_cube_xy_from_mask)
+        if init_xy is None:
+            return None
+        fitted = fit_cube_pose_iou(cube_mask, init_xy, ctx.frame, ctx.base_from_camera, base_z, spec.side_m, cv_cfg)
+        if fitted is None:
+            return None
+        cx, cy, yaw, best_iou = fitted
+        if not _within_support_radius(cx, cy, support_xy, spec.side_m):
+            return None
+        pose = Pose.euler_z(yaw, [cx, cy, base_z + spec.side_m / 2.0])
+        return DetectedObject(
+            object_id=spec.object_id,
+            pose=FramePose(FrameId.ROBOT_MOUNT, pose),
+            side_m=spec.side_m,
+            source=self.name,
+            confidence=float(best_iou),
+            yaw_mod90=True,
+            stack_level=level,
+        )
+
+
+def _initial_xy_for_level(
+    cube_mask: np.ndarray,
+    ctx: MultiObjectLocalizationContext,
+    base_z: float,
+    side_m: float,
+    cv_cfg: CubeCvConfig,
+    support_xy: np.ndarray | None,
+    ray_fn: Any,
+) -> np.ndarray | None:
+    """Compute initial `(x, y)` seed from support prior or mask raycast, returning None on error."""
+    if support_xy is not None:
+        return support_xy.copy()
+    try:
+        return ray_fn(
+            cube_mask,
+            ctx.frame,
+            ctx.base_from_camera,
+            base_z,
+            side_m,
+            cv_cfg.initial_ray_offset_fraction,
+            cv_cfg.initial_ray_height_fraction,
+        )
+    except LocalizationError:
+        return None
+
+
+def _within_support_radius(cx: float, cy: float, support_xy: np.ndarray | None, side_m: float) -> bool:
+    """Return True when no support constraint exists or `(cx, cy)` lies within support radius."""
+    if support_xy is None:
+        return True
+    return float(np.linalg.norm(np.array([cx, cy]) - support_xy)) <= side_m * SUPPORT_MATCH_RADIUS_FACTOR
 
 
 class MultiObjectLocalizer:

@@ -36,6 +36,7 @@ def test_contact_aware_tracking_repairs_both_recorded_failures(seed, mass, yaw) 
 def test_supported_cube_keeps_vertical_bias_fixed_while_xy_is_corrected() -> None:
     """Table support must stop downward integration even before lateral readiness is met."""
     from types import SimpleNamespace
+
     from rbe_501_so101.legacy.control.timed_oracle_acquisition import make_timed_env
     from rbe_501_so101.legacy.rl.cartesian_zero_training import CartesianZeroPreset
 

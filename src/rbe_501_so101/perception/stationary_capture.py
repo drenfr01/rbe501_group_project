@@ -15,8 +15,8 @@ from rbe_501_so101.config import (
     CubeCvConfig,
     CubeDetectorMode,
     PhysicalEnvironmentConfig,
-    PhysicalPickPlaceConfig,
 )
+from rbe_501_so101.core.config import StationaryCaptureConfig as StationaryCaptureConfig
 from rbe_501_so101.core.geometry import FrameId, FramePose
 from rbe_501_so101.core.types import DetectedObject, SceneObservation, WorldModel
 from rbe_501_so101.perception.camera import CameraFrame
@@ -44,34 +44,6 @@ class EstimateSource(Protocol):
     def capture_estimate(self) -> SceneEstimate:
         """Capture and localize one stationary frame or raise `LocalizationError`."""
         ...
-
-
-@dataclass(frozen=True)
-class StationaryCaptureConfig:
-    """Aggregation count and consistency thresholds for Photo 1 / Photo 2 captures."""
-
-    num_frames: int = 5
-    max_xy_spread_m: float = 0.0015
-    max_yaw_spread_rad: float = math.radians(2.0)
-    max_cv_yaw_spread_rad: float = math.radians(5.0)
-    required_anchors: tuple[int, ...] = (0, 6)
-
-    def __post_init__(self) -> None:
-        """Reject non-positive frame counts or spread limits."""
-        if self.num_frames < 1:
-            raise ValueError("num_frames must be >= 1")
-        if self.max_xy_spread_m <= 0.0 or self.max_yaw_spread_rad <= 0.0 or self.max_cv_yaw_spread_rad <= 0.0:
-            raise ValueError("spread thresholds must be positive")
-
-    @classmethod
-    def from_pick_place(cls, cfg: PhysicalPickPlaceConfig) -> StationaryCaptureConfig:
-        """Build stationary capture thresholds from `PhysicalPickPlaceConfig`."""
-        return cls(
-            num_frames=cfg.stationary_frames,
-            max_xy_spread_m=cfg.stationary_max_xy_spread_m,
-            max_yaw_spread_rad=cfg.stationary_max_yaw_spread_rad,
-            max_cv_yaw_spread_rad=cfg.stationary_max_cv_yaw_spread_rad,
-        )
 
 
 @dataclass(frozen=True)

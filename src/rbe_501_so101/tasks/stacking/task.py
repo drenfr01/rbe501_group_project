@@ -6,20 +6,24 @@ from typing import Any
 
 import numpy as np
 
+from rbe_501_so101.core.enums import TaskName
 from rbe_501_so101.core.geometry import Pose
 from rbe_501_so101.core.protocols import ResidualPolicy
 from rbe_501_so101.core.types import (
+    LevelStabilityVerdict,
     PlanningError,
     RungMode,
     SafetyAbort,
     SceneObservation,
+    StackLevelOutcome,
+    StackRunOutcome,
     TaskTrialResult,
 )
 from rbe_501_so101.tasks.skills.context import RecoverableSkillFailure, SkillContext
 from rbe_501_so101.tasks.skills.kit import SkillKit
 from rbe_501_so101.tasks.stacking.config import StackingConfig
 
-TASK_NAME = "stacking"
+TASK_NAME = TaskName.STACKING
 
 
 class StackingTask:
@@ -63,9 +67,13 @@ class StackingTask:
                 success = True
             else:
                 target_levels = 1 if rung is RungMode.PICK_LIFT else (self._cfg.max_stack_height - 1)
-                final_xy_mm, success, failure_reason, retries_used = self._run_stack_levels(
+                run_outcome = self._run_stack_levels(
                     ctx, target_levels=target_levels, policy=policy, metrics=metrics
                 )
+                success = run_outcome.success
+                failure_reason = run_outcome.failure_reason
+                retries_used = run_outcome.retries_used
+                final_xy_mm = run_outcome.level_errors_mm[-1] if run_outcome.level_errors_mm else None
         except (RecoverableSkillFailure, PlanningError) as exc:
             failure_reason = str(exc)
             self._safe_park(ctx)
@@ -115,19 +123,19 @@ class StackingTask:
         target_levels: int,
         policy: ResidualPolicy | None,
         metrics: dict[str, Any],
-    ) -> tuple[float | None, bool, str, int]:
+    ) -> StackRunOutcome:
         """Sequentially stack `level = 1 .. target_levels`, re-observing after every placement."""
         cube_ids = self._cfg.cube_ids
         self._skills.park.run(ctx)
         obs = self._skills.observe.run(ctx, required_objects=cube_ids[: target_levels + 1]).observation
         base_init_xy = ctx.converter.to_world(obs.object(cube_ids[0]).pose).pose.position[:2].copy()
         retries_used = 0
-        last_xy_mm: float | None = None
+        level_errors: list[float] = []
 
         for level in range(1, target_levels + 1):
             support_id = cube_ids[level - 1]
             top_id = cube_ids[level]
-            obs, xy_mm, ok, reason, level_retries = self._stack_one_level(
+            obs, level_outcome = self._stack_one_level(
                 ctx,
                 obs=obs,
                 level=level,
@@ -136,13 +144,28 @@ class StackingTask:
                 base_init_xy=base_init_xy,
                 policy=policy,
             )
-            retries_used += level_retries
-            last_xy_mm = xy_mm
-            metrics["level_errors_mm"].append({"level": level, "object_id": top_id, "xy_mm": xy_mm})
-            if not ok:
-                return last_xy_mm, False, reason, retries_used
+            retries_used += level_outcome.retries_used
+            if level_outcome.xy_error_mm is not None:
+                level_errors.append(level_outcome.xy_error_mm)
+            metrics["level_errors_mm"].append(
+                {"level": level, "object_id": top_id, "xy_mm": level_outcome.xy_error_mm}
+            )
+            if not level_outcome.success:
+                return StackRunOutcome(
+                    success=False,
+                    failure_reason=level_outcome.failure_reason,
+                    stacked_levels=level - 1,
+                    level_errors_mm=tuple(level_errors),
+                    retries_used=retries_used,
+                )
             metrics["stacked_levels"] = level
-        return last_xy_mm, True, "", retries_used
+        return StackRunOutcome(
+            success=True,
+            failure_reason="",
+            stacked_levels=target_levels,
+            level_errors_mm=tuple(level_errors),
+            retries_used=retries_used,
+        )
 
     def _stack_one_level(
         self,
@@ -154,7 +177,7 @@ class StackingTask:
         top_id: str,
         base_init_xy: np.ndarray,
         policy: ResidualPolicy | None,
-    ) -> tuple[SceneObservation, float | None, bool, str, int]:
+    ) -> tuple[SceneObservation, StackLevelOutcome]:
         """Plan, pick, place, park, and re-observe one stacking level with clean topple detection."""
         retries = 0
         for attempt in range(self._cfg.max_retries + 1):
@@ -194,17 +217,22 @@ class StackingTask:
                 )
                 self._skills.park.run(ctx)
                 next_obs = self._skills.observe.run(ctx, required_objects=(support_id, top_id)).observation
-                ok, xy_mm, reason = self._verify_level_stability(
+                verdict = self._verify_level_stability(
                     ctx, next_obs, level=level, support_id=support_id, top_id=top_id, base_init_xy=base_init_xy
                 )
-                return next_obs, xy_mm, ok, reason, retries
+                return next_obs, StackLevelOutcome(
+                    success=verdict.stable,
+                    failure_reason=verdict.reason,
+                    xy_error_mm=verdict.xy_error_mm,
+                    retries_used=retries,
+                )
             except (RecoverableSkillFailure, PlanningError) as exc:
                 retries += 1
                 self._safe_park(ctx)
                 if attempt >= self._cfg.max_retries:
-                    return obs, None, False, f"level_{level}_{top_id}: {exc}", retries
+                    return obs, StackLevelOutcome(False, f"level_{level}_{top_id}: {exc}", None, retries)
                 obs = self._skills.observe.run(ctx, required_objects=(support_id, top_id)).observation
-        return obs, None, False, f"level_{level}_{top_id}_exhausted", retries
+        return obs, StackLevelOutcome(False, f"level_{level}_{top_id}_exhausted", None, retries)
 
     def _verify_level_stability(
         self,
@@ -215,7 +243,7 @@ class StackingTask:
         support_id: str,
         top_id: str,
         base_init_xy: np.ndarray,
-    ) -> tuple[bool, float, str]:
+    ) -> LevelStabilityVerdict:
         """Check post-placement tower integrity, base shift, XY alignment, and Z stack height."""
         support_w = ctx.converter.to_world(obs.object(support_id).pose).pose
         top_obj = obs.object(top_id)
@@ -227,12 +255,14 @@ class StackingTask:
         if base_id in {o.object_id for o in obs.objects}:
             base_now_xy = ctx.converter.to_world(obs.object(base_id).pose).pose.position[:2]
             if float(np.linalg.norm(base_now_xy - base_init_xy)) > self._cfg.tower_shift_abort_m:
-                return False, xy_err_m * 1000.0, f"{top_id}_shifted_base_tower"
+                return LevelStabilityVerdict(False, f"{top_id}_shifted_base_tower", xy_err_m * 1000.0)
         if top_obj.stack_level < level or z_err_m > self._cfg.z_tol_m:
-            return False, xy_err_m * 1000.0, f"{top_id}_toppled_or_wrong_height(z_err={z_err_m * 1000:.1f}mm)"
+            return LevelStabilityVerdict(
+                False, f"{top_id}_toppled_or_wrong_height(z_err={z_err_m * 1000:.1f}mm)", xy_err_m * 1000.0
+            )
         if xy_err_m > self._cfg.xy_tol_m:
-            return False, xy_err_m * 1000.0, f"{top_id}_xy_err_{xy_err_m * 1000:.1f}mm_exceeds_tol"
-        return True, xy_err_m * 1000.0, ""
+            return LevelStabilityVerdict(False, f"{top_id}_xy_err_{xy_err_m * 1000:.1f}mm_exceeds_tol", xy_err_m * 1000.0)
+        return LevelStabilityVerdict(True, "", xy_err_m * 1000.0)
 
     def _safe_park(self, ctx: SkillContext) -> None:
         """Attempt safe jaw open and park on recoverable failure."""

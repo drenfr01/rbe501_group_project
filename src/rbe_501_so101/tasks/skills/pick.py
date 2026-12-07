@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import numpy as np
 
+from rbe_501_so101.core.config import ARM_DOF
+from rbe_501_so101.core.enums import SkillPhase
 from rbe_501_so101.core.protocols import ResidualPolicy
-from rbe_501_so101.core.types import DetectedObject, PickPlan, RobotState
+from rbe_501_so101.core.types import DetectedObject, GraspConfirmResult, PickPlan, RobotState
 from rbe_501_so101.tasks.skills.context import PickOutcome, RecoverableSkillFailure, SkillContext
 
 
@@ -29,20 +31,20 @@ class PickSkill:
         ctx.grasp_guard.reset()
         ctx.sync_collision_scene(exempt_object_ids=frozenset({target.object_id}))
 
-        ctx.track_segment(pick_plan.hover, phase_name="hover", policy=None, is_grasped=False)
+        ctx.track_segment(pick_plan.hover, phase_name=SkillPhase.HOVER, policy=None, is_grasped=False)
         self._settle(ctx, pick_plan.hover.waypoints_q[-1])
-        ctx.track_segment(pick_plan.descend, phase_name="descend", policy=policy, is_grasped=False)
+        ctx.track_segment(pick_plan.descend, phase_name=SkillPhase.DESCEND, policy=policy, is_grasped=False)
 
-        confirmed, closed_state = self._close_and_confirm(ctx, pick_plan.descend.waypoints_q[-1])
-        if not confirmed:
-            self._open_jaw(ctx, closed_state.q_cmd[:5])
+        grasp_result, closed_state = self._close_and_confirm(ctx, pick_plan.descend.waypoints_q[-1])
+        if not grasp_result.confirmed:
+            self._open_jaw(ctx, closed_state.arm_q_cmd)
             raise RecoverableSkillFailure(f"Grasp not confirmed for '{target.object_id}'")
 
         ctx.world = ctx.world.mark_picked(target.object_id)
         ctx.sync_collision_scene()
         lift_state = ctx.track_segment(
             pick_plan.lift,
-            phase_name="lift",
+            phase_name=SkillPhase.LIFT,
             policy=policy,
             is_grasped=True,
             check_slip=True,
@@ -74,44 +76,45 @@ class PickSkill:
 
     def _settle(self, ctx: SkillContext, q_hold: np.ndarray) -> RobotState:
         """Hold hover pose briefly so structural vibration damps before descent."""
-        ctx.transition("settle", "damp_hover_motion")
+        ctx.transition(SkillPhase.SETTLE, "damp_hover_motion")
         state = ctx.last_state if ctx.last_state is not None else ctx.backend.step()
         for idx in range(ctx.config.settle_steps):
             ctx.abort.check()
             q_ff = ctx.planner.apply_gravity_ff(q_hold)
-            delta = np.clip(q_ff[:5] - state.q_cmd[:5], -ctx.config.arm_step_rad, ctx.config.arm_step_rad)
+            delta = np.clip(q_ff[:ARM_DOF] - state.arm_q_cmd, -ctx.config.arm_step_rad, ctx.config.arm_step_rad)
             ctx.backend.apply_delta(delta)
-            ctx.backend.set_gripper_rad(float(q_hold[5]))
-            state = ctx.step_and_trace(phase_step=idx + 1, is_grasped=False)
+            ctx.backend.set_gripper_rad(float(q_hold[ARM_DOF]))
+            state = ctx.step_and_trace(phase_step=idx + 1, phase_budget=ctx.config.settle_steps, is_grasped=False)
         return state
 
-    def _close_and_confirm(self, ctx: SkillContext, q_grasp_arm: np.ndarray) -> tuple[bool, RobotState]:
+    def _close_and_confirm(self, ctx: SkillContext, q_grasp_arm: np.ndarray) -> tuple[GraspConfirmResult, RobotState]:
         """Close the gripper smoothly and verify held-cube encoder feedback."""
-        ctx.transition("close", "close_jaw_and_confirm")
+        ctx.transition(SkillPhase.CLOSE, "close_jaw_and_confirm")
         state = ctx.last_state if ctx.last_state is not None else ctx.backend.step()
         confirmed = False
+        jaw_pct = float(ctx.backend.gripper_pct_from_rad(state.gripper_qpos))
         q_ff = ctx.planner.apply_gravity_ff(q_grasp_arm)
         for idx in range(ctx.config.close_steps):
             ctx.abort.check()
-            delta = np.clip(q_ff[:5] - state.q_cmd[:5], -ctx.config.arm_step_rad, ctx.config.arm_step_rad)
+            delta = np.clip(q_ff[:ARM_DOF] - state.arm_q_cmd, -ctx.config.arm_step_rad, ctx.config.arm_step_rad)
             ctx.backend.apply_delta(delta)
             ctx.backend.set_gripper_rad(ctx.config.grasp_rad)
-            state = ctx.step_and_trace(phase_step=idx + 1, is_grasped=confirmed)
-            jaw_pct = float(ctx.backend.gripper_pct_from_rad(float(state.qpos[5])))
+            state = ctx.step_and_trace(phase_step=idx + 1, phase_budget=ctx.config.close_steps, is_grasped=confirmed)
+            jaw_pct = float(ctx.backend.gripper_pct_from_rad(state.gripper_qpos))
             grip_load = self._gripper_load(ctx)
             if ctx.grasp_guard.update_confirm(jaw_pct, grip_load):
                 confirmed = True
-        return confirmed, state
+        return GraspConfirmResult(confirmed=confirmed, measured_pct=jaw_pct), state
 
     def _open_jaw(self, ctx: SkillContext, arm_cmd: np.ndarray) -> None:
         """Release the jaw in place after a rejected grasp before retrying."""
         state = ctx.last_state if ctx.last_state is not None else ctx.backend.step()
         for idx in range(ctx.config.open_steps):
             ctx.abort.check()
-            delta = np.clip(arm_cmd - state.q_cmd[:5], -ctx.config.arm_step_rad, ctx.config.arm_step_rad)
+            delta = np.clip(arm_cmd - state.arm_q_cmd, -ctx.config.arm_step_rad, ctx.config.arm_step_rad)
             ctx.backend.apply_delta(delta)
             ctx.backend.set_gripper_rad(ctx.config.open_rad)
-            state = ctx.step_and_trace(phase_step=idx + 1, is_grasped=False)
+            state = ctx.step_and_trace(phase_step=idx + 1, phase_budget=ctx.config.open_steps, is_grasped=False)
 
     @staticmethod
     def _gripper_load(ctx: SkillContext) -> float:

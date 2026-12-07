@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from enum import StrEnum
 from math import pi, radians
 from pathlib import Path
 from typing import Literal, Self
@@ -14,11 +15,41 @@ from rbe_501_so101.core.config import (
 )
 
 
+class RlAlgorithm(StrEnum):
+    """Supported reinforcement learning algorithms."""
+
+    SAC = "sac"
+    PPO = "ppo"
+
+
+class BaselineName(StrEnum):
+    """Classical baseline controller names for reach/manipulation benchmarks."""
+
+    IK_HOLD = "ik_hold"
+    GRAVITY_COMP = "gravity_comp"
+    INTEGRAL = "integral"
+
+
+class CorrectionKind(StrEnum):
+    """Classification of a learned residual policy's compensation mechanism."""
+
+    FEEDBACK = "feedback"
+    FEEDFORWARD = "feedforward"
+    INCONCLUSIVE = "inconclusive"
+
+
+class CheckpointTag(StrEnum):
+    """Standard RL checkpoint selection tags."""
+
+    BEST = "best"
+    FINAL = "final"
+
+
 @dataclass(frozen=True)
 class TrainConfig:
     """RL training hyperparameters, evaluation protocol, and success thresholds."""
 
-    algo: Literal["sac", "ppo"] = "sac"
+    algo: RlAlgorithm | str = RlAlgorithm.SAC
     timesteps: int = 300_000
     seeds: tuple[int, ...] = (0, 1, 2)
     learning_rate: float = 3e-4
@@ -170,6 +201,9 @@ class RealPickPlaceTrainConfig:
             raise ValueError("eval_freq >= 1, eval_episodes >= 1, plan_pool_size >= 0 required")
         if not (0.0 < self.gamma <= 1.0):
             raise ValueError(f"gamma must be in (0, 1], got {self.gamma}")
+
+
+TaskTrainConfig = RealPickPlaceTrainConfig
 
 
 @dataclass(frozen=True)

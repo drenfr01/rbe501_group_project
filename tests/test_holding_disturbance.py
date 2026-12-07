@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from scripts.sim2real.analyze.acquisition_holding_checks import Pulse, force_at, temporary_force, displacement_rms
+from scripts.sim2real.analyze.acquisition_holding_checks import Pulse, displacement_rms, force_at, temporary_force
 
 
 def test_force_pulse_timing_and_restore_after_failure():
@@ -60,10 +60,10 @@ def test_paired_metric_subtracts_each_controllers_unforced_drift():
 
 def test_zero_force_rollout_matches_existing_baseline():
     """Additional measurement calls and force restoration must not change physics."""
-    from scripts.sim2real.analyze.acquisition_holding_checks import holding_episode, HoldingProtocol, fixed_env
+    from rbe_501_so101.legacy.rl.limited_lift_training import LimitedLiftPreset
+    from scripts.sim2real.analyze.acquisition_holding_checks import HoldingProtocol, fixed_env, holding_episode
     from scripts.sim2real.analyze.calibrated_lift_pilot import ZeroResidual
     from scripts.sim2real.analyze.pick_lift_calibration import evaluate_episode
-    from rbe_501_so101.legacy.rl.limited_lift_training import LimitedLiftPreset
 
     env, baseline = fixed_env(LimitedLiftPreset(), .01), fixed_env(LimitedLiftPreset(), .01)
     try:

@@ -28,6 +28,7 @@ def test_release_requires_support_position_and_low_speed() -> None:
 def test_recorded_cube_is_carried_released_and_left_on_table() -> None:
     """Require physical placement after retreat, not merely moving while still grasped."""
     from dataclasses import replace
+
     from rbe_501_so101.legacy.control.carry_place import CarryPlace
     from rbe_501_so101.legacy.control.timed_oracle_acquisition import make_timed_env
     from rbe_501_so101.legacy.rl.cartesian_zero_training import CartesianZeroPreset

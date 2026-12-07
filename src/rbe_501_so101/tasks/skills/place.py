@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from rbe_501_so101.core.enums import LoweringStatus
+from rbe_501_so101.core.config import ARM_DOF
+from rbe_501_so101.core.enums import LoweringStatus, SkillPhase
 from rbe_501_so101.core.geometry import FrameId, FramePose, Pose
 from rbe_501_so101.core.protocols import ResidualPolicy
 from rbe_501_so101.core.types import PlacePlan, RobotState
@@ -31,7 +32,7 @@ class PlaceSkill:
         place_plan = plan if plan is not None else self._plan_standalone(
             ctx, target_pose_world, jaw_axis_world, support_id
         )
-        ctx.track_segment(place_plan.carry, phase_name="carry", policy=policy, is_grasped=True, check_slip=True)
+        ctx.track_segment(place_plan.carry, phase_name=SkillPhase.CARRY, policy=policy, is_grasped=True, check_slip=True)
 
         exempt = frozenset({support_id}) if support_id is not None else frozenset()
         ctx.sync_collision_scene(exempt_object_ids=exempt)
@@ -46,7 +47,7 @@ class PlaceSkill:
             self._open_jaw(ctx)
             retreat_state = ctx.track_segment(
                 place_plan.retreat,
-                phase_name="retreat",
+                phase_name=SkillPhase.RETREAT,
                 policy=None,
                 is_grasped=False,
             )
@@ -98,11 +99,11 @@ class PlaceSkill:
     ) -> str:
         """Run RL `lower_full` when a policy is active, otherwise run proprioceptive guarded lowering."""
         if policy is not None:
-            ctx.track_segment(place_plan.lower_full, phase_name="lower", policy=policy, is_grasped=True)
+            ctx.track_segment(place_plan.lower_full, phase_name=SkillPhase.LOWER, policy=policy, is_grasped=True)
             return "rl_lower_full"
         ctx.track_segment(
             place_plan.lower_approach,
-            phase_name="lower_approach",
+            phase_name=SkillPhase.LOWER_APPROACH,
             policy=None,
             is_grasped=True,
             check_slip=True,
@@ -117,7 +118,7 @@ class PlaceSkill:
         support_z_world_m: float,
     ) -> str:
         """Descend incrementally inside the guard window until touchdown or calibrated floor."""
-        ctx.transition("lower_guarded", "proprioceptive_touchdown_search")
+        ctx.transition(SkillPhase.LOWER_GUARDED, "proprioceptive_touchdown_search")
         rest_z = float(support_z_world_m) + ctx.config.cube_side_m / 2.0
         controller = ctx.lowering_factory(rest_z)
         state = ctx.last_state if ctx.last_state is not None else ctx.backend.step()
@@ -126,19 +127,19 @@ class PlaceSkill:
         for idx in range(ctx.config.lower_max_steps):
             ctx.abort.check()
             z_actual = float(ctx.planner.pinch_forward(state.qpos)[2])
-            max_speed = float(np.max(np.abs(state.qvel[:5])))
+            max_speed = float(np.max(np.abs(state.arm_qvel)))
             decision = controller.step(z_cmd, z_actual, max_speed)
             if decision.status in (LoweringStatus.READY_TO_RELEASE, LoweringStatus.TIMEOUT):
                 return str(decision.trigger_reason)
             z_cmd = float(decision.next_z_cmd_m)
             if decision.status is LoweringStatus.RELAXING:
-                delta = np.clip(state.qpos[:5] - state.q_cmd[:5], -ctx.config.arm_step_rad, ctx.config.arm_step_rad)
+                delta = np.clip(state.arm_qpos - state.arm_q_cmd, -ctx.config.arm_step_rad, ctx.config.arm_step_rad)
             else:
                 xyz = np.array([target_pose_world.position[0], target_pose_world.position[1], z_cmd], dtype=float)
                 q_goal = ctx.planner.solve_cartesian_q(xyz, place_plan.jaw_axis_dest, q_seed, ctx.config.grasp_rad)
                 q_seed = q_goal
                 q_ff = ctx.planner.apply_gravity_ff(q_goal)
-                delta = np.clip(q_ff[:5] - state.q_cmd[:5], -ctx.config.arm_step_rad, ctx.config.arm_step_rad)
+                delta = np.clip(q_ff[:ARM_DOF] - state.arm_q_cmd, -ctx.config.arm_step_rad, ctx.config.arm_step_rad)
             ctx.backend.apply_delta(delta)
             ctx.backend.set_gripper_rad(ctx.config.grasp_rad)
             state = ctx.step_and_trace(
@@ -150,13 +151,13 @@ class PlaceSkill:
 
     def _open_jaw(self, ctx: SkillContext) -> RobotState:
         """Open the jaw smoothly while holding the arm stationary at touchdown."""
-        ctx.transition("release", "open_jaw")
+        ctx.transition(SkillPhase.RELEASE, "open_jaw")
         state = ctx.last_state if ctx.last_state is not None else ctx.backend.step()
-        arm_hold = state.q_cmd[:5].copy()
+        arm_hold = state.arm_q_cmd.copy()
         for idx in range(ctx.config.open_steps):
             ctx.abort.check()
-            delta = np.clip(arm_hold - state.q_cmd[:5], -ctx.config.arm_step_rad, ctx.config.arm_step_rad)
+            delta = np.clip(arm_hold - state.arm_q_cmd, -ctx.config.arm_step_rad, ctx.config.arm_step_rad)
             ctx.backend.apply_delta(delta)
             ctx.backend.set_gripper_rad(ctx.config.open_rad)
-            state = ctx.step_and_trace(phase_step=idx + 1, is_grasped=False)
+            state = ctx.step_and_trace(phase_step=idx + 1, phase_budget=ctx.config.open_steps, is_grasped=False)
         return state

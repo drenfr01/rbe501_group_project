@@ -9,6 +9,8 @@ from typing import Any
 
 import numpy as np
 
+from rbe_501_so101.core.config import ARM_DOF
+from rbe_501_so101.core.enums import SkillPhase
 from rbe_501_so101.core.geometry import FrameConverter
 from rbe_501_so101.core.protocols import (
     AbortToken,
@@ -82,7 +84,7 @@ class SkillContext:
     config: SkillConfig = field(default_factory=SkillConfig)
     world: WorldModel = field(default_factory=WorldModel)
     last_state: RobotState | None = None
-    phase: str = "init"
+    phase: SkillPhase | str = SkillPhase.INIT
     step_count: int = 0
     elapsed_s: float = 0.0
     is_parked: bool = False
@@ -90,14 +92,14 @@ class SkillContext:
     transitions: list[PhaseTransitionRecord] = field(default_factory=list)
     steps: list[StepTraceRecord] = field(default_factory=list)
 
-    def transition(self, next_phase: str, reason: str, metrics: dict[str, float] | None = None) -> None:
+    def transition(self, next_phase: SkillPhase | str, reason: str, metrics: dict[str, float] | None = None) -> None:
         """Record a phase transition with current step and timestamp."""
         self.transitions.append(
             PhaseTransitionRecord(
                 step=self.step_count,
                 t_s=float(self.elapsed_s),
-                from_phase=self.phase,
-                to_phase=next_phase,
+                from_phase=str(self.phase),
+                to_phase=str(next_phase),
                 reason=reason,
                 metrics=dict(metrics or {}),
             )
@@ -129,8 +131,8 @@ class SkillContext:
         self.is_parked = False
         dt_s = float(self.backend.last_loop_dt_s)
         self.elapsed_s += dt_s if dt_s > 0.0 else self.config.control_dt_s
-        jaw_pct = float(self.backend.gripper_pct_from_rad(float(state.qpos[5])))
-        jaw_cmd_pct = float(self.backend.gripper_pct_from_rad(float(state.q_cmd[5])))
+        jaw_pct = float(self.backend.gripper_pct_from_rad(state.gripper_qpos))
+        jaw_cmd_pct = float(self.backend.gripper_pct_from_rad(state.gripper_q_cmd))
         self.anomaly.record_step(
             AnomalyStepInput(
                 q_cmd=state.q_cmd,
@@ -138,7 +140,7 @@ class SkillContext:
                 q_vel=state.qvel,
                 status=self.backend.latest_status(),
                 loop_dt_s=dt_s,
-                phase=self.phase,
+                phase=str(self.phase),
                 phase_step=phase_step,
                 phase_budget=phase_budget,
                 jaw_pct=jaw_pct,
@@ -148,15 +150,15 @@ class SkillContext:
         )
         pinch = self.planner.pinch_forward(state.qpos)
         res_deg = (
-            tuple(0.0 for _ in range(5))
+            tuple(0.0 for _ in range(ARM_DOF))
             if residual_rad is None
-            else tuple(float(math.degrees(v)) for v in residual_rad[:5])
+            else tuple(float(math.degrees(v)) for v in residual_rad[:ARM_DOF])
         )
         self.steps.append(
             StepTraceRecord(
                 step=self.step_count,
                 t_s=float(self.elapsed_s),
-                phase=self.phase,
+                phase=str(self.phase),
                 phase_step=phase_step,
                 qpos=tuple(float(v) for v in state.qpos),
                 q_cmd=tuple(float(v) for v in state.q_cmd),
@@ -174,7 +176,7 @@ class SkillContext:
         self,
         segment: PlannedSegment,
         *,
-        phase_name: str,
+        phase_name: SkillPhase | str,
         policy: ResidualPolicy | None = None,
         is_grasped: bool = False,
         check_slip: bool = False,
@@ -198,13 +200,13 @@ class SkillContext:
             cmd = self.tracker.compute_step(
                 state=state,
                 q_ref=q_ref,
-                phase=phase_name,
+                phase=str(phase_name),
                 phase_progress=progress,
                 is_grasped=is_grasped,
                 policy=policy,
             )
             self.backend.apply_delta(cmd.delta_arm_rad)
-            self.backend.set_gripper_rad(float(q_ref[5]))
+            self.backend.set_gripper_rad(float(q_ref[ARM_DOF]))
             state = self.step_and_trace(
                 phase_step=idx + 1,
                 phase_budget=n,
@@ -212,7 +214,7 @@ class SkillContext:
                 residual_rad=cmd.applied_residual_rad,
             )
             if check_slip:
-                jaw_pct = float(self.backend.gripper_pct_from_rad(float(state.qpos[5])))
+                jaw_pct = float(self.backend.gripper_pct_from_rad(state.gripper_qpos))
                 if not self.grasp_guard.check_retained(jaw_pct):
                     raise RecoverableSkillFailure(f"Carry slip detected during {phase_name} (jaw={jaw_pct:.1f}%)")
         return state

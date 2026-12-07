@@ -38,6 +38,7 @@ from rbe_501_so101.core.config import (
     DATA_DIR,
     DEFAULT_CALIBRATION_FILE,
     DEFAULT_CAMERA_CALIBRATION_FILE,
+    DEFAULT_CAMERA_WARMUP_FRAMES,
     DEFAULT_GRIPPER_CALIBRATION_FILE,
     DEFAULT_JOINT_MAPPING_FILE,
     DEFAULT_PHYSICAL_SETUP_FILE,
@@ -46,6 +47,7 @@ from rbe_501_so101.core.config import (
     EXPERIMENTS_DIR,
     MEASURED_SETUP_STATUS,
     MODELS_DIR,
+    PHYSICAL_CUBE_SIDE_M,
     PICK_LIFT_CHECKPOINTS_DIR,
     PROJECT_ROOT,
     REPORTS_DIR,
@@ -84,6 +86,14 @@ ActionMode = Literal["delta", "residual_ik"]
 MassMode = Literal["fixed", "random"]
 
 
+def _require_finite_scalar(value: float, name: str, *, strictly_positive: bool = False) -> None:
+    """Validate that a numeric config scalar is finite and either > 0 or >= 0."""
+    if strictly_positive and (not np.isfinite(value) or value <= 0.0):
+        raise ValueError(f"{name} must be finite and positive")
+    if not strictly_positive and (not np.isfinite(value) or value < 0.0):
+        raise ValueError(f"{name} must be finite and non-negative")
+
+
 @dataclass(frozen=True)
 class PhysicalEnvironmentConfig:
     """Measured physical desk, cube, clearance, and camera defaults.
@@ -94,14 +104,14 @@ class PhysicalEnvironmentConfig:
 
     robot_mount_pos_m: tuple[float, float, float] = SIM_ROBOT_MOUNT_POS_M
     table_z_base_m: float = 0.00491
-    cube_side_m: float = 0.0254
+    cube_side_m: float = PHYSICAL_CUBE_SIDE_M
     manipulation_table_clearance_m: float = 0.004
     reach_table_clearance_m: float = 0.020
     abort_retreat_z_m: float = 0.050
     camera_device: int = 0
     camera_focus: int = 50
     camera_fourcc: str = "MJPG"
-    camera_warmup_frames: int = 12
+    camera_warmup_frames: int = DEFAULT_CAMERA_WARMUP_FRAMES
     camera_exposure: int | None = None
     setup_path: Path = field(default_factory=lambda: resolve_project_path(DEFAULT_PHYSICAL_SETUP_FILE))
 
@@ -111,14 +121,10 @@ class PhysicalEnvironmentConfig:
             raise ValueError("robot_mount_pos_m must contain three finite coordinates")
         if not np.isfinite(self.table_z_base_m):
             raise ValueError("table_z_base_m must be finite")
-        if not np.isfinite(self.cube_side_m) or self.cube_side_m <= 0.0:
-            raise ValueError("cube_side_m must be finite and positive")
-        if not np.isfinite(self.manipulation_table_clearance_m) or self.manipulation_table_clearance_m < 0.0:
-            raise ValueError("manipulation_table_clearance_m must be finite and non-negative")
-        if not np.isfinite(self.reach_table_clearance_m) or self.reach_table_clearance_m < 0.0:
-            raise ValueError("reach_table_clearance_m must be finite and non-negative")
-        if not np.isfinite(self.abort_retreat_z_m) or self.abort_retreat_z_m <= 0.0:
-            raise ValueError("abort_retreat_z_m must be finite and positive")
+        _require_finite_scalar(self.cube_side_m, "cube_side_m", strictly_positive=True)
+        _require_finite_scalar(self.manipulation_table_clearance_m, "manipulation_table_clearance_m")
+        _require_finite_scalar(self.reach_table_clearance_m, "reach_table_clearance_m")
+        _require_finite_scalar(self.abort_retreat_z_m, "abort_retreat_z_m", strictly_positive=True)
         if self.camera_warmup_frames < 1:
             raise ValueError("camera_warmup_frames must be at least 1")
 

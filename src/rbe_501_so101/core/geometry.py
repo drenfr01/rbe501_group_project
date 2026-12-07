@@ -8,6 +8,25 @@ from enum import StrEnum
 
 import numpy as np
 
+from rbe_501_so101.core.arrays import freeze_array
+
+
+@dataclass(frozen=True, slots=True)
+class TcpPose:
+    """World-frame TCP position (m) and 3x3 rotation matrix."""
+
+    position_m: np.ndarray
+    rotation: np.ndarray
+
+    def __post_init__(self) -> None:
+        """Store immutable float64 position `(3,)` and rotation `(3, 3)` arrays."""
+        object.__setattr__(self, "position_m", freeze_array(self.position_m, shape=(3,)))
+        object.__setattr__(self, "rotation", freeze_array(self.rotation, shape=(3, 3)))
+
+    def as_tuple(self) -> tuple[np.ndarray, np.ndarray]:
+        """Return `(position_m, rotation)` for interoperability."""
+        return (self.position_m, self.rotation)
+
 
 class FrameId(StrEnum):
     """Canonical coordinate frames used across perception, planning, and control."""

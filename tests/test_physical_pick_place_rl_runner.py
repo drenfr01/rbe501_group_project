@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
+from rbe_501_so101.app.wiring import build_physical_planner
 from rbe_501_so101.config import (
     HardwareConfig,
     IKConfig,
@@ -15,7 +16,6 @@ from rbe_501_so101.config import (
     PhysicalPickPlaceConfig,
     RealPickPlaceRLConfig,
 )
-from rbe_501_so101.kinematics.model_indices import ModelIndices, load_sim_model
 from rbe_501_so101.envs.real_pick_place_obs import ACTIVE_PHASES, ARM_DOF
 from rbe_501_so101.hardware.bus import FakeJointBus
 from rbe_501_so101.hardware.clock import FakeClock
@@ -32,15 +32,15 @@ from rbe_501_so101.hardware.pick_place_runner import (
     TrialArtifactRepository,
 )
 from rbe_501_so101.hardware.real_backend import LeRobotSo101Backend
-from rbe_501_so101.safety.monitor import SafetyMonitor
 from rbe_501_so101.kinematics import PositionIKSolver
+from rbe_501_so101.kinematics.model_indices import ModelIndices, load_sim_model
 from rbe_501_so101.perception.geometry import Pose
 from rbe_501_so101.perception.localization import SceneEstimate
 from rbe_501_so101.perception.stationary_capture import StationaryCaptureConfig, StationarySceneCapturer
-from rbe_501_so101.app.wiring import build_physical_planner
-from rbe_501_so101.planning import PhysicalTrajectoryPlanner
 from rbe_501_so101.rl.real_pick_place_train import RealPickPlacePolicyRepository
-from scripts.sim2real.collect.run_physical_pick_place import build_parser, main as cli_main
+from rbe_501_so101.safety.monitor import SafetyMonitor
+from scripts.sim2real.collect.run_physical_pick_place import build_parser
+from scripts.sim2real.collect.run_physical_pick_place import main as cli_main
 
 
 class _CubeAwareFakeBus(FakeJointBus):

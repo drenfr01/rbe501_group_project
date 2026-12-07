@@ -6,10 +6,12 @@ from typing import Any
 
 import numpy as np
 
+from rbe_501_so101.core.enums import SkillPhase, TaskName, WorkspaceZoneId
 from rbe_501_so101.core.geometry import Pose
 from rbe_501_so101.core.protocols import ResidualPolicy
 from rbe_501_so101.core.types import (
     PlanningError,
+    RungCOutcome,
     RungMode,
     SafetyAbort,
     TaskTrialResult,
@@ -17,7 +19,7 @@ from rbe_501_so101.core.types import (
 from rbe_501_so101.tasks.skills.context import RecoverableSkillFailure, SkillContext
 from rbe_501_so101.tasks.skills.kit import SkillKit
 
-TASK_NAME = "pick_place"
+TASK_NAME = TaskName.PICK_PLACE
 
 
 class PickPlaceTask:
@@ -28,7 +30,7 @@ class PickPlaceTask:
         *,
         skills: SkillKit | None = None,
         object_id: str = "cube_0",
-        destination_zone: str = "destination",
+        destination_zone: WorkspaceZoneId | str = WorkspaceZoneId.DESTINATION,
         calibration_provenance: dict[str, Any] | None = None,
         policy_info: dict[str, Any] | None = None,
     ) -> None:
@@ -58,24 +60,12 @@ class PickPlaceTask:
 
         for attempt in range(ctx.config.max_retries + 1):
             try:
-                if rung is RungMode.HOVER:
-                    self._run_rung_a(ctx)
-                    success = True
-                    break
-                if rung is RungMode.PICK_LIFT:
-                    self._run_rung_b(ctx, policy=policy)
-                    success = True
-                    break
-                final_xy_mm, success = self._run_rung_c(ctx, policy=policy)
-                if not success:
-                    failure_reason = f"xy_error_{final_xy_mm:.2f}mm_exceeds_tol"
+                success, final_xy_mm, failure_reason = self._execute_rung(ctx, rung=rung, policy=policy)
                 break
             except (RecoverableSkillFailure, PlanningError) as exc:
                 failure_reason = str(exc)
                 retries_used = attempt + 1
                 self._safe_park(ctx)
-                if attempt >= ctx.config.max_retries:
-                    break
             except SafetyAbort as exc:
                 failure_reason = f"safety_abort: {exc}"
                 break
@@ -94,6 +84,26 @@ class PickPlaceTask:
             policy_info=self._policy_info,
             calibration_provenance=self._provenance,
         )
+
+    def _execute_rung(
+        self,
+        ctx: SkillContext,
+        *,
+        rung: RungMode,
+        policy: ResidualPolicy | None,
+    ) -> tuple[bool, float | None, str]:
+        """Dispatch one attempt of Rung A, B, or C and return `(success, final_xy_mm, reason)`."""
+        if rung is RungMode.HOVER:
+            self._run_rung_a(ctx)
+            return True, None, ""
+        if rung is RungMode.PICK_LIFT:
+            self._run_rung_b(ctx, policy=policy)
+            return True, None, ""
+        outcome = self._run_rung_c(ctx, policy=policy)
+        reason = ""
+        if not outcome.success and outcome.final_xy_error_mm is not None:
+            reason = f"xy_error_{outcome.final_xy_error_mm:.2f}mm_exceeds_tol"
+        return outcome.success, outcome.final_xy_error_mm, reason
 
     def _run_rung_a(self, ctx: SkillContext) -> None:
         """Rung A: `Park -> Observe -> Hover -> Park`."""
@@ -130,7 +140,7 @@ class PickPlaceTask:
         )
         self._skills.park.run(ctx)
 
-    def _run_rung_c(self, ctx: SkillContext, *, policy: ResidualPolicy | None) -> tuple[float | None, bool]:
+    def _run_rung_c(self, ctx: SkillContext, *, policy: ResidualPolicy | None) -> RungCOutcome:
         """Rung C: `Park -> Observe -> plan_transfer -> Pick -> Place -> Park -> Observe verify`."""
         self._skills.park.run(ctx)
         obs1 = self._skills.observe.run(
@@ -169,19 +179,19 @@ class PickPlaceTask:
         obs2 = self._skills.observe.run(ctx, required_objects=(self._object_id,))
         final_cube = ctx.converter.to_world(obs2.observation.object(self._object_id).pose).pose
         xy_err_m = float(np.linalg.norm(final_cube.position[:2] - target_world.position[:2]))
-        return xy_err_m * 1000.0, xy_err_m <= ctx.config.xy_success_tol_m
+        return RungCOutcome(success=xy_err_m <= ctx.config.xy_success_tol_m, final_xy_error_mm=xy_err_m * 1000.0)
 
     def _hold_in_place(self, ctx: SkillContext, arm_cmd: np.ndarray) -> None:
         """Hold lifted cube statically for `hold_steps` ticks while checking slip."""
-        ctx.transition("hold", "verify_grasp_retention")
+        ctx.transition(SkillPhase.HOLD, "verify_grasp_retention")
         state = ctx.last_state if ctx.last_state is not None else ctx.backend.step()
         for idx in range(ctx.config.hold_steps):
             ctx.abort.check()
-            delta = np.clip(arm_cmd - state.q_cmd[:5], -ctx.config.arm_step_rad, ctx.config.arm_step_rad)
+            delta = np.clip(arm_cmd - state.arm_q_cmd, -ctx.config.arm_step_rad, ctx.config.arm_step_rad)
             ctx.backend.apply_delta(delta)
             ctx.backend.set_gripper_rad(ctx.config.grasp_rad)
-            state = ctx.step_and_trace(phase_step=idx + 1, is_grasped=True)
-            jaw_pct = float(ctx.backend.gripper_pct_from_rad(float(state.qpos[5])))
+            state = ctx.step_and_trace(phase_step=idx + 1, phase_budget=ctx.config.hold_steps, is_grasped=True)
+            jaw_pct = float(ctx.backend.gripper_pct_from_rad(state.gripper_qpos))
             if not ctx.grasp_guard.check_retained(jaw_pct):
                 raise RecoverableSkillFailure(f"Slip detected during hold (jaw={jaw_pct:.1f}%)")
 

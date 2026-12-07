@@ -9,8 +9,25 @@ from enum import StrEnum
 
 import numpy as np
 
-from rbe_501_so101.core.config import AnomalyThresholdsConfig
+from rbe_501_so101.core.config import ARM_DOF, AnomalyThresholdsConfig
 from rbe_501_so101.core.types import AnomalyStepInput, MotorStatus
+
+
+class AnomalyKind(StrEnum):
+    """Canonical runtime anomaly event categories."""
+
+    ENCODER_JUMP = "encoder_jump"
+    COMMAND_DISCONTINUITY = "command_discontinuity"
+    ARM_TRACKING_ERROR = "arm_tracking_error"
+    JAW_TRACKING_ERROR = "jaw_tracking_error"
+    SUSTAINED_STALL = "sustained_stall"
+    COMMAND_DITHER = "command_dither"
+    PRE_ABORT_LOAD = "pre_abort_load"
+    PRE_ABORT_TEMPERATURE = "pre_abort_temperature"
+    PRE_ABORT_VOLTAGE = "pre_abort_voltage"
+    EMPTY_JAW_JAM = "empty_jaw_jam"
+    LOOP_JITTER = "loop_jitter"
+    PHASE_NEAR_TIMEOUT = "phase_near_timeout"
 
 
 class AnomalySeverity(StrEnum):
@@ -28,7 +45,7 @@ class AnomalyRecord:
     step: int
     t_s: float
     phase: str
-    kind: str
+    kind: AnomalyKind
     severity: AnomalySeverity
     value: float
     threshold: float
@@ -37,6 +54,7 @@ class AnomalyRecord:
     def to_dict(self) -> dict[str, object]:
         """Serialize anomaly entry for JSON logging."""
         data = asdict(self)
+        data["kind"] = str(self.kind)
         data["severity"] = str(self.severity)
         return data
 
@@ -136,23 +154,23 @@ class RuntimeAnomalyDetector:
     ) -> None:
         """Flag corrupt encoder jumps or sudden command discontinuities."""
         if self._prev_q is not None:
-            jump_deg = float(np.max(np.abs(np.rad2deg(qpos[:5] - self._prev_q[:5]))))
+            jump_deg = float(np.max(np.abs(np.rad2deg(qpos[:ARM_DOF] - self._prev_q[:ARM_DOF]))))
             if jump_deg > self._cfg.encoder_jump_deg:
                 events.append(
                     AnomalyRecord(
-                        step, t_s, phase, "encoder_jump", AnomalySeverity.SOFT_ABORT,
+                        step, t_s, phase, AnomalyKind.ENCODER_JUMP, AnomalySeverity.SOFT_ABORT,
                         jump_deg, self._cfg.encoder_jump_deg,
                         f"Arm encoder jumped {jump_deg:.2f} deg in one step",
                     )
                 )
         if self._prev_cmd is not None:
-            delta_arm = np.rad2deg(q_cmd[:5] - self._prev_cmd[:5])
+            delta_arm = np.rad2deg(q_cmd[:ARM_DOF] - self._prev_cmd[:ARM_DOF])
             self._cmd_deltas.append(delta_arm)
             max_step = float(np.max(np.abs(delta_arm)))
             if max_step > self._cfg.max_cmd_step_deg:
                 events.append(
                     AnomalyRecord(
-                        step, t_s, phase, "command_discontinuity", AnomalySeverity.SOFT_ABORT,
+                        step, t_s, phase, AnomalyKind.COMMAND_DISCONTINUITY, AnomalySeverity.SOFT_ABORT,
                         max_step, self._cfg.max_cmd_step_deg,
                         f"Arm command stepped {max_step:.2f} deg in one tick",
                     )
@@ -171,11 +189,11 @@ class RuntimeAnomalyDetector:
         jaw_cmd_pct: float,
     ) -> None:
         """Flag large arm/jaw tracking lag and sustained stiction stalls."""
-        arm_err_deg = float(np.max(np.abs(np.rad2deg(q_cmd[:5] - qpos[:5]))))
+        arm_err_deg = float(np.max(np.abs(np.rad2deg(q_cmd[:ARM_DOF] - qpos[:ARM_DOF]))))
         if arm_err_deg > self._cfg.arm_tracking_error_deg:
             events.append(
                 AnomalyRecord(
-                    step, t_s, phase, "arm_tracking_error", AnomalySeverity.WARN,
+                    step, t_s, phase, AnomalyKind.ARM_TRACKING_ERROR, AnomalySeverity.WARN,
                     arm_err_deg, self._cfg.arm_tracking_error_deg,
                     f"Arm tracking error {arm_err_deg:.2f} deg",
                 )
@@ -184,18 +202,18 @@ class RuntimeAnomalyDetector:
         if jaw_err > self._cfg.jaw_tracking_error_pct:
             events.append(
                 AnomalyRecord(
-                    step, t_s, phase, "jaw_tracking_error", AnomalySeverity.WARN,
+                    step, t_s, phase, AnomalyKind.JAW_TRACKING_ERROR, AnomalySeverity.WARN,
                     jaw_err, self._cfg.jaw_tracking_error_pct,
                     f"Gripper tracking lag {jaw_err:.1f}%",
                 )
             )
-        max_speed = float(np.max(np.abs(qvel[:5])))
+        max_speed = float(np.max(np.abs(qvel[:ARM_DOF])))
         stalled = arm_err_deg > self._cfg.stall_error_deg and max_speed < self._cfg.stall_speed_rad_s
         self._stall_ticks = self._stall_ticks + 1 if stalled else 0
         if self._stall_ticks == self._stall_threshold_ticks:
             events.append(
                 AnomalyRecord(
-                    step, t_s, phase, "sustained_stall", AnomalySeverity.WARN,
+                    step, t_s, phase, AnomalyKind.SUSTAINED_STALL, AnomalySeverity.WARN,
                     arm_err_deg, self._cfg.stall_error_deg,
                     f"Stalled at {arm_err_deg:.2f} deg for {self._cfg.stall_duration_s:.2f} s",
                 )
@@ -213,7 +231,7 @@ class RuntimeAnomalyDetector:
             if flips >= self._cfg.dither_min_sign_flips and mean_step > self._cfg.dither_step_deg:
                 events.append(
                     AnomalyRecord(
-                        step, t_s, phase, "command_dither", AnomalySeverity.WARN,
+                        step, t_s, phase, AnomalyKind.COMMAND_DITHER, AnomalySeverity.WARN,
                         mean_step, self._cfg.dither_step_deg,
                         f"Joint {j} dithered ({flips} sign flips, mean {mean_step:.2f} deg/step)",
                     )
@@ -238,14 +256,14 @@ class RuntimeAnomalyDetector:
         if loads and max(loads) > self._cfg.warn_load_fraction:
             events.append(
                 AnomalyRecord(
-                    step, t_s, phase, "pre_abort_load", AnomalySeverity.WARN,
+                    step, t_s, phase, AnomalyKind.PRE_ABORT_LOAD, AnomalySeverity.WARN,
                     max(loads), self._cfg.warn_load_fraction, f"Motor load {max(loads):.0%}",
                 )
             )
         if temps and max(temps) > self._cfg.warn_temperature_c:
             events.append(
                 AnomalyRecord(
-                    step, t_s, phase, "pre_abort_temperature", AnomalySeverity.WARN,
+                    step, t_s, phase, AnomalyKind.PRE_ABORT_TEMPERATURE, AnomalySeverity.WARN,
                     max(temps), self._cfg.warn_temperature_c, f"Motor temp {max(temps):.1f} C",
                 )
             )
@@ -269,7 +287,7 @@ class RuntimeAnomalyDetector:
         if min_v < self._cfg.warn_voltage_min_v or dropped:
             events.append(
                 AnomalyRecord(
-                    step, t_s, phase, "pre_abort_voltage", AnomalySeverity.WARN,
+                    step, t_s, phase, AnomalyKind.PRE_ABORT_VOLTAGE, AnomalySeverity.WARN,
                     min_v, self._cfg.warn_voltage_min_v, f"Bus voltage {min_v:.2f} V",
                 )
             )
@@ -289,7 +307,7 @@ class RuntimeAnomalyDetector:
                 if motor.load_fraction > self._cfg.empty_jaw_jam_load_fraction:
                     events.append(
                         AnomalyRecord(
-                            step, t_s, phase, "empty_jaw_jam", AnomalySeverity.HALT_RECOVER,
+                            step, t_s, phase, AnomalyKind.EMPTY_JAW_JAM, AnomalySeverity.HALT_RECOVER,
                             motor.load_fraction, self._cfg.empty_jaw_jam_load_fraction,
                             f"Gripper load {motor.load_fraction:.0%} while jaw expected empty",
                         )
@@ -310,7 +328,7 @@ class RuntimeAnomalyDetector:
         if dt_ms > self._cfg.warn_loop_dt_ms:
             events.append(
                 AnomalyRecord(
-                    step, t_s, phase, "loop_jitter", AnomalySeverity.WARN,
+                    step, t_s, phase, AnomalyKind.LOOP_JITTER, AnomalySeverity.WARN,
                     dt_ms, self._cfg.warn_loop_dt_ms, f"Control tick took {dt_ms:.1f} ms",
                 )
             )
@@ -319,7 +337,7 @@ class RuntimeAnomalyDetector:
                 self._warned_timeout_phase = phase
                 events.append(
                     AnomalyRecord(
-                        step, t_s, phase, "phase_near_timeout", AnomalySeverity.WARN,
+                        step, t_s, phase, AnomalyKind.PHASE_NEAR_TIMEOUT, AnomalySeverity.WARN,
                         float(phase_step), float(phase_budget),
                         f"Phase {phase} reached {phase_step}/{phase_budget} steps",
                     )
