@@ -16,6 +16,7 @@ from rbe_501_so101.core.geometry import Pose
 CALIBRATION_SCHEMA_VERSION = 1
 CUBE_WIDTH_TOLERANCE_MM = 0.5
 REQUIRED_TAG_DICTIONARY = "DICT_APRILTAG_36h11"
+DEFAULT_ANCHOR_CONSISTENCY_M = 0.008
 
 
 @dataclass(frozen=True)
@@ -188,6 +189,7 @@ class PhysicalSetupConfig:
     tag_dictionary: str
     black_square_sizes_m: Mapping[int, float]
     planar_shape_residual_m: float = 0.003
+    anchor_consistency_m: float = DEFAULT_ANCHOR_CONSISTENCY_M
 
     @property
     def table_z_world_m(self) -> float:
@@ -225,6 +227,10 @@ def parse_physical_setup_record(
     dest_offset = _parse_destination_offset(record)
     sizes = _parse_black_square_sizes(record, has_anchor_b=anchor_b is not None)
     residual = _parse_positive_float(record.get("planar_shape_residual_m", 0.003), "planar_shape_residual_m")
+    anchor_consistency = _parse_positive_float(
+        record.get("anchor_consistency_m", DEFAULT_ANCHOR_CONSISTENCY_M),
+        "anchor_consistency_m",
+    )
     return PhysicalSetupConfig(
         status=str(record["status"]),
         measurements_verified=True,
@@ -241,6 +247,7 @@ def parse_physical_setup_record(
         tag_dictionary=str(record["tag_dictionary"]),
         black_square_sizes_m=sizes,
         planar_shape_residual_m=residual,
+        anchor_consistency_m=anchor_consistency,
     )
 
 

@@ -216,6 +216,24 @@ class StationaryObservationResult:
     yaw_spreads_rad: dict[str, float]
 
 
+class StationaryEstimateObserver:
+    """`SceneObserver` wrapping aggregated single-cube `StationarySceneCapturer` results."""
+
+    def __init__(self, capturer: StationarySceneCapturer, source: EstimateSource) -> None:
+        self._capturer = capturer
+        self._source = source
+
+    def capture(self, prior: WorldModel | None = None) -> SceneObservation:
+        """Capture, aggregate, and convert one stationary cube/destination observation."""
+        return self._capturer.capture_observation(prior)
+
+    def close(self) -> None:
+        """Release the underlying camera when the estimate source supports `close()`."""
+        closer = getattr(self._source, "close", None)
+        if callable(closer):
+            closer()
+
+
 class StationaryObservationCapturer:
     """Multi-object `SceneObserver` aggregating `N` stationary frames with spread rejection."""
 

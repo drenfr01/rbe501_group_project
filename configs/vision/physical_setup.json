@@ -33,6 +33,7 @@
   },
   "cube_dimensions_m": [0.0254, 0.0254, 0.0254],
   "planar_shape_residual_m": 0.003,
+  "anchor_consistency_m": 0.015,
   "destination_tag_from_cube_center_4x4": [
     [1.0, 0.0, 0.0, -0.08509],
     [0.0, 1.0, 0.0, 0.0],

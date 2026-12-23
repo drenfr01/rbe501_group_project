@@ -82,6 +82,10 @@ class PlanningError(RuntimeError):
     """Raised when workspace bounds, IK convergence, or up-front clearance validation fails."""
 
 
+class LocalizationError(ValueError):
+    """Raised when a required perception measurement is missing, stale, ambiguous, or inconsistent."""
+
+
 @dataclass(frozen=True, slots=True)
 class RobotState:
     """Snapshot of the robot after a control step (arm joints first, then gripper)."""

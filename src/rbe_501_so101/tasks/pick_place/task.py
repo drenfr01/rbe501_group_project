@@ -10,6 +10,7 @@ from rbe_501_so101.core.enums import SkillPhase, TaskName, WorkspaceZoneId
 from rbe_501_so101.core.geometry import Pose
 from rbe_501_so101.core.protocols import ResidualPolicy
 from rbe_501_so101.core.types import (
+    LocalizationError,
     PlanningError,
     RungCOutcome,
     RungMode,
@@ -66,6 +67,10 @@ class PickPlaceTask:
                 failure_reason = str(exc)
                 retries_used = attempt + 1
                 self._safe_park(ctx)
+            except LocalizationError as exc:
+                failure_reason = str(exc)
+                self._safe_park(ctx)
+                break
             except SafetyAbort as exc:
                 failure_reason = f"safety_abort: {exc}"
                 break
