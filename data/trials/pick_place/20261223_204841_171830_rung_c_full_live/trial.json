@@ -1,0 +1,54 @@
+{
+  "task": "pick_place",
+  "rung": "rung_c_full",
+  "success": false,
+  "failure_reason": "Inconsistent anchor poses",
+  "retries_used": 0,
+  "final_xy_error_mm": null,
+  "policy_info": {
+    "run_dir": "/workspaces/rbe501_group_project/models/real_pick_place/sac_100k_v2_s0",
+    "task": "pick_place",
+    "obs_schema": "real_pick_place_v1",
+    "obs_dim": 139
+  },
+  "calibration_provenance": {
+    "git_commit": "0041d57cadedb962222ccaba43f3736823eeb8df",
+    "file_sha256": {
+      "setup": "70f0fa3840429a5cd00113b163841dffd455af79c471677729a4fc9c7dca2922",
+      "joint_mapping": "af24cdc6774cf51436d594526205b690a056da14d1259baa7cd89af40e4bc6dc",
+      "actuator": "cfc5dccb8b6bfb1de15a78d915c03a73252f4f7680eec85590d339aa2a76ff5a",
+      "gripper": "0c2924ddd05a63ff4c77e531f113ac39c5e3517d739372b0ea13544fae8042a5",
+      "camera": "3e4fdbe49ebee3aea53cb2551998686b935684e32b5f4fc701df418323370122"
+    }
+  },
+  "metrics": {},
+  "observations": [],
+  "transitions": [
+    {
+      "step": 0,
+      "t_s": 0.0,
+      "from_phase": "init",
+      "to_phase": "park",
+      "reason": "ramp_to_observation_pose",
+      "metrics": {}
+    },
+    {
+      "step": 0,
+      "t_s": 0.0,
+      "from_phase": "park",
+      "to_phase": "observe",
+      "reason": "stationary_capture",
+      "metrics": {}
+    },
+    {
+      "step": 0,
+      "t_s": 0.0,
+      "from_phase": "observe",
+      "to_phase": "park",
+      "reason": "ramp_to_observation_pose",
+      "metrics": {}
+    }
+  ],
+  "anomalies": [],
+  "steps": []
+}

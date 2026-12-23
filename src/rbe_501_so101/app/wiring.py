@@ -33,7 +33,7 @@ from rbe_501_so101.control.guards import GuardedLoweringController, PhysicalGras
 from rbe_501_so101.control.residual_tracker import RealPickPlaceObservationBuilder, ResidualSegmentTracker
 from rbe_501_so101.core.calibration_models import RobotCalibrationBundle
 from rbe_501_so101.core.geometry import FrameConverter, FrameId, FramePose, Pose
-from rbe_501_so101.core.protocols import AbortToken, ManipulationTask, ResidualPolicy, TimeScaler
+from rbe_501_so101.core.protocols import AbortToken, JointBus, ManipulationTask, ResidualPolicy, TimeScaler
 from rbe_501_so101.core.types import JointLimits, ObjectSpec, RungMode, SkillConfig, TaskTrialResult
 from rbe_501_so101.hardware.joint_mapping import JointMap
 from rbe_501_so101.hardware.real_backend import LeRobotSo101Backend
@@ -112,10 +112,64 @@ def build_sim_abort_token() -> AbortToken:
 def build_live_abort_token(keys: KeyPoller | None = None) -> tuple[AbortToken, SignalAbortToken]:
     """Build a cooperative live abort token combining OS signals with optional keyboard polling."""
     sig_token = SignalAbortToken()
+    sig_token.__enter__()
     tokens: list[AbortToken] = [sig_token]
     if keys is not None:
         tokens.append(KeyAbortToken(keys))
     return CompositeAbortToken(tuple(tokens)), sig_token
+
+
+def confirm_live_hardware(port: str) -> None:
+    """Require an explicit `YES` before opening the physical motor bus."""
+    prompt = f"READY FOR LIVE PHYSICAL MOTION on {port}? Type 'YES' to proceed: "
+    if input(prompt).strip() != "YES":
+        raise SystemExit("Aborted by operator before opening physical motor bus.")
+
+
+def _connect_live_bus(hw_cfg: HardwareConfig) -> JointBus:
+    """Connect to the physical follower with staggered status reads."""
+    from rbe_501_so101.hardware.bus import LeRobotJointBus
+
+    return LeRobotJointBus.connect(hw_cfg, stagger_status_reads=True)
+
+
+def _build_live_observer(
+    env_cfg: PhysicalEnvironmentConfig,
+    pp_cfg: PhysicalPickPlaceConfig,
+) -> Any:
+    """Wire the USB camera estimate source into a stationary `SceneObserver`."""
+    from rbe_501_so101.core.config import StationaryCaptureConfig
+    from rbe_501_so101.perception.stationary_capture import (
+        StationaryEstimateObserver,
+        StationarySceneCapturer,
+        UsbEstimateSource,
+    )
+
+    source = UsbEstimateSource(
+        resolve_project_path(DEFAULT_PHYSICAL_SETUP_FILE),
+        env_cfg,
+        snapshot_path=pp_cfg.trials_dir / pp_cfg.debug_capture_filename,
+        cube_detector_mode=pp_cfg.cube_detector_mode,
+        cube_cv_cfg=pp_cfg.cube_cv,
+    )
+    capturer = StationarySceneCapturer(source, StationaryCaptureConfig.from_pick_place(pp_cfg))
+    return StationaryEstimateObserver(capturer, source)
+
+
+def _close_live_handles(observer: Any, sig_token: SignalAbortToken) -> None:
+    """Release the live camera and restore prior OS signal handlers."""
+    closer = getattr(observer, "close", None)
+    if callable(closer):
+        closer()
+    sig_token.__exit__(None, None, None)
+
+
+def _provenance_dict(bundle: RobotCalibrationBundle) -> dict[str, Any]:
+    """Serialize calibration hashes into the trial JSON provenance mapping."""
+    return {
+        "git_commit": bundle.provenance.git_commit,
+        "file_sha256": dict(bundle.provenance.file_sha256),
+    }
 
 
 @dataclass
@@ -378,6 +432,73 @@ def _build_sim_task_runner(
     return TaskRunnerHandle(task=task, ctx=ctx, policy=policy)
 
 
+def _open_live_backend(
+    *,
+    hw_cfg: HardwareConfig,
+    env_cfg: PhysicalEnvironmentConfig,
+    pp_cfg: PhysicalPickPlaceConfig,
+    planner: PhysicalTrajectoryPlanner,
+    abort: AbortToken,
+) -> LeRobotSo101Backend:
+    """Connect the follower bus, construct the guarded backend, and ramp to the observation pose."""
+    sim_cfg = env_cfg.sim_config()
+    model = load_sim_model(sim_cfg)
+    ids = ModelIndices.from_model(model, sim_cfg)
+    backend = LeRobotSo101Backend(
+        bus=_connect_live_bus(hw_cfg),
+        joint_map=JointMap.from_model(model, sim_cfg, hw_cfg),
+        safety=planner.safety,
+        kinematics=PositionIKSolver(model, ids, sim_cfg, IKConfig()),
+        model=model,
+        sim_cfg=sim_cfg,
+        hw_cfg=hw_cfg,
+        home_deg=pp_cfg.observation_deg,
+        abort=abort,
+    )
+    backend.reset(np.random.default_rng(0))
+    return backend
+
+
+def _build_live_skill_context(
+    *,
+    backend: LeRobotSo101Backend,
+    planner: PhysicalTrajectoryPlanner,
+    observer: Any,
+    abort: AbortToken,
+    bundle: RobotCalibrationBundle,
+    env_cfg: PhysicalEnvironmentConfig,
+    pp_cfg: PhysicalPickPlaceConfig,
+    rl_cfg: RealPickPlaceRLConfig,
+) -> SkillContext:
+    """Assemble the live `SkillContext` from the connected backend and USB observer."""
+    assert bundle.gripper is not None
+    sim_cfg = env_cfg.sim_config()
+    open_rad = backend.gripper_rad_from_pct(bundle.gripper.open_cmd_pct)
+    grasp_rad = backend.gripper_rad_from_pct(bundle.gripper.grasp_cmd_pct)
+    shield = ResidualSafetyShield(planner.safety, joint_limits=backend.joint_limits())
+    tracker = ResidualSegmentTracker(
+        pinch_fk=planner.pinch_forward,
+        gravity_ff=planner.apply_gravity_ff,
+        shield=shield,
+        obs_builder=RealPickPlaceObservationBuilder(rl_cfg.history_len),
+        arm_rate_rad=pp_cfg.arm_rate_rad,
+        max_residual_rad=rl_cfg.max_residual_rad,
+    )
+    return SkillContext(
+        backend=backend,
+        planner=planner,
+        tracker=tracker,
+        grasp_guard=PhysicalGraspGuard(bundle.gripper, pp_cfg),
+        lowering_factory=lambda rest_z: GuardedLoweringController(rest_z, pp_cfg),
+        anomaly=RuntimeAnomalyDetector(pp_cfg.anomalies, sim_cfg.control_dt),
+        observer=observer,
+        collision_scene=planner.safety,
+        abort=abort,
+        converter=FrameConverter(world_from_mount=Pose.euler_z(0.0, list(env_cfg.robot_mount_pos_m))),
+        config=_skill_config_from_pp(env_cfg, pp_cfg, open_rad=open_rad, grasp_rad=grasp_rad),
+    )
+
+
 def _build_live_task_runner(
     plugin: Any,
     *,
@@ -388,70 +509,38 @@ def _build_live_task_runner(
     rl_cfg: RealPickPlaceRLConfig,
 ) -> TaskRunnerHandle:
     """Build supervised live hardware runner using validated `RobotCalibrationBundle` and `SignalAbortToken`."""
-    from rbe_501_so101.hardware.bus import LeRobotJointBus
-    from rbe_501_so101.perception.stationary_capture import StationaryObservationCapturer
-
     bundle = load_calibration_bundle(require_live_vision=True, require_gripper=True)
-    sim_cfg = env_cfg.sim_config()
-    hw_cfg = HardwareConfig()
+    hw_cfg = env_cfg.hardware_config(manipulation=True)
     validate_safety_invariants(
         safety_cfg=env_cfg.safety_config(manipulation=True),
         anomaly_cfg=pp_cfg.anomalies,
         pp_cfg=pp_cfg,
         hw_cfg=hw_cfg,
-        control_dt_s=sim_cfg.control_dt,
+        control_dt_s=env_cfg.sim_config().control_dt,
         cube_side_m=env_cfg.cube_side_m,
     )
+    confirm_live_hardware(hw_cfg.port)
     planner = build_physical_planner(env_cfg, pp_cfg)
-    model = load_sim_model(sim_cfg)
-    ids = ModelIndices.from_model(model, sim_cfg)
-    fk = PositionIKSolver(model, ids, sim_cfg, IKConfig())
-    joint_map = JointMap.from_model(model, sim_cfg, hw_cfg)
     abort, sig_token = build_live_abort_token()
-    bus = LeRobotJointBus(hw_cfg)
-    backend = LeRobotSo101Backend(
-        bus=bus,
-        joint_map=joint_map,
-        safety=planner.safety,
-        kinematics=fk,
-        model=model,
-        sim_cfg=sim_cfg,
-        hw_cfg=hw_cfg,
-        home_deg=pp_cfg.observation_deg,
-        abort=abort,
-    )
-    backend.reset(np.random.default_rng(0))
-    assert bundle.gripper is not None
-    open_rad = backend.gripper_rad_from_pct(bundle.gripper.open_cmd_pct)
-    grasp_rad = backend.gripper_rad_from_pct(bundle.gripper.grasp_cmd_pct)
-    skill_cfg = _skill_config_from_pp(env_cfg, pp_cfg, open_rad=open_rad, grasp_rad=grasp_rad)
-    shield = ResidualSafetyShield(planner.safety, joint_limits=backend.joint_limits())
-    tracker = ResidualSegmentTracker(
-        pinch_fk=planner.pinch_forward,
-        gravity_ff=planner.apply_gravity_ff,
-        shield=shield,
-        obs_builder=RealPickPlaceObservationBuilder(rl_cfg.history_len),
-        arm_rate_rad=pp_cfg.arm_rate_rad,
-        max_residual_rad=rl_cfg.max_residual_rad,
-    )
-    converter = FrameConverter(world_from_mount=Pose.euler_z(0.0, list(env_cfg.robot_mount_pos_m)))
-    observer = StationaryObservationCapturer.from_environment(env_cfg=env_cfg, pp_cfg=pp_cfg)
-    ctx = SkillContext(
+    observer = _build_live_observer(env_cfg, pp_cfg)
+    try:
+        backend = _open_live_backend(hw_cfg=hw_cfg, env_cfg=env_cfg, pp_cfg=pp_cfg, planner=planner, abort=abort)
+    except Exception:
+        _close_live_handles(observer, sig_token)
+        raise
+    ctx = _build_live_skill_context(
         backend=backend,
         planner=planner,
-        tracker=tracker,
-        grasp_guard=PhysicalGraspGuard(bundle.gripper, pp_cfg),
-        lowering_factory=lambda rest_z: GuardedLoweringController(rest_z, pp_cfg),
-        anomaly=RuntimeAnomalyDetector(pp_cfg.anomalies, sim_cfg.control_dt),
         observer=observer,
-        collision_scene=planner.safety,
         abort=abort,
-        converter=converter,
-        config=skill_cfg,
+        bundle=bundle,
+        env_cfg=env_cfg,
+        pp_cfg=pp_cfg,
+        rl_cfg=rl_cfg,
     )
     task = plugin.build_task(
         skills=SkillKit.default(),
-        calibration_provenance=bundle.provenance(),
+        calibration_provenance=_provenance_dict(bundle),
         policy_info=policy_info,
     )
-    return TaskRunnerHandle(task=task, ctx=ctx, policy=policy, _cleanup=sig_token.close)
+    return TaskRunnerHandle(task=task, ctx=ctx, policy=policy, _cleanup=lambda: _close_live_handles(observer, sig_token))

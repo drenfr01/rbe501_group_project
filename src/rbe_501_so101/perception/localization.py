@@ -4,12 +4,9 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from rbe_501_so101.core.types import LocalizationError
 from rbe_501_so101.perception.detection import Detection
 from rbe_501_so101.perception.geometry import Pose, cube_tags, rotation_error
-
-
-class LocalizationError(ValueError):
-    """An essential measurement is missing, stale, ambiguous or inconsistent."""
 
 
 @dataclass(frozen=True)

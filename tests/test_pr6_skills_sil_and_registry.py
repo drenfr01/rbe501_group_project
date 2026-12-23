@@ -515,6 +515,23 @@ def test_pick_place_task_rungs_a_b_c_and_task_partitioned_repository(tmp_path: P
     assert loaded["calibration_provenance"] == provenance
 
 
+def test_pick_place_task_records_localization_error_as_failed_trial() -> None:
+    """Perception `LocalizationError` must abort the trial cleanly instead of crashing the runner."""
+    from rbe_501_so101.core.types import LocalizationError
+
+    class _FailingObserver:
+        def capture(self, prior: WorldModel | None = None) -> SceneObservation:
+            del prior
+            raise LocalizationError("Inconsistent anchor poses")
+
+    obs = _make_obs((0.22, -0.06), (0.22, 0.06))
+    ctx, kit, _, _ = _make_skill_ctx(obs_list=[obs])
+    ctx.observer = _FailingObserver()
+    result = PickPlaceTask(skills=kit).run(ctx, rung=RungMode.FULL)
+    assert result.success is False
+    assert "Inconsistent anchor poses" in result.failure_reason
+
+
 # ---------------------------------------------------------------------------
 # 3. Task-tagged PolicyRepository & zero-shot transfer guard
 # ---------------------------------------------------------------------------

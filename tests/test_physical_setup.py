@@ -124,3 +124,32 @@ def test_missing_tags_rejected_in_physical_preview(tmp_path):
 def test_camera_only_cli_can_show_help_without_opening_device():
     """Argument inspection never imports or constructs a robot backend."""
     assert cli_parser().parse_args(["--device", "2"]).device == 2
+
+
+def test_anchor_consistency_m_defaults_and_overrides(tmp_path):
+    """`anchor_consistency_m` falls back to 8 mm when omitted and propagates when configured."""
+    path, record = setup_file(tmp_path)
+    record.pop("anchor_consistency_m", None)
+    path.write_text(json.dumps(record), encoding="utf-8")
+    assert PhysicalSetup.load(path).localization.consistency_m == pytest.approx(0.008)
+
+    record["anchor_consistency_m"] = 0.015
+    path.write_text(json.dumps(record), encoding="utf-8")
+    assert PhysicalSetup.load(path).localization.consistency_m == pytest.approx(0.015)
+
+
+@pytest.mark.parametrize("bad_value", [0.0, -0.005, True, "0.015"])
+def test_invalid_anchor_consistency_m_refused(tmp_path, bad_value):
+    """Non-positive or non-numeric `anchor_consistency_m` values are rejected."""
+    path, record = setup_file(tmp_path)
+    record["anchor_consistency_m"] = bad_value
+    path.write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(ValueError, match="anchor_consistency_m"):
+        PhysicalSetup.load(path)
+
+
+def test_checked_in_physical_setup_uses_configured_anchor_consistency():
+    """The checked-in physical setup config exposes its configured anchor consistency gate."""
+    setup = PhysicalSetup.load(Path("configs/vision/physical_setup.json"), "joint")
+    assert setup.localization.consistency_m == pytest.approx(0.015)
+

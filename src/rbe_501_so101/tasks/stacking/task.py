@@ -11,6 +11,7 @@ from rbe_501_so101.core.geometry import Pose
 from rbe_501_so101.core.protocols import ResidualPolicy
 from rbe_501_so101.core.types import (
     LevelStabilityVerdict,
+    LocalizationError,
     PlanningError,
     RungMode,
     SafetyAbort,
@@ -74,7 +75,7 @@ class StackingTask:
                 failure_reason = run_outcome.failure_reason
                 retries_used = run_outcome.retries_used
                 final_xy_mm = run_outcome.level_errors_mm[-1] if run_outcome.level_errors_mm else None
-        except (RecoverableSkillFailure, PlanningError) as exc:
+        except (RecoverableSkillFailure, PlanningError, LocalizationError) as exc:
             failure_reason = str(exc)
             self._safe_park(ctx)
         except SafetyAbort as exc:

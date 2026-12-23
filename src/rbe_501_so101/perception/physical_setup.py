@@ -58,6 +58,7 @@ class PhysicalSetup:
         cfg = LocalizationConfig(
             anchors,
             setup_cfg.cube_side_m,
+            consistency_m=setup_cfg.anchor_consistency_m,
             destination_offset_m=tuple(setup_cfg.destination_tag_from_cube_center.position),
             anchor_black_sizes_m={i: sizes[i] for i in anchors},
         )
