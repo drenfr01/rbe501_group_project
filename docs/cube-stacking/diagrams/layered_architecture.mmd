@@ -1,0 +1,31 @@
+flowchart TB
+    L4["Layer 4: Composition Root & Entrypoints\napp/wiring.py · app/registry.py · scripts/runs/ · scripts/perception/"]
+
+    subgraph L3["Layer 3: Orchestration & Learning (Protocol-Pure)"]
+        direction LR
+        TASKS["tasks/\nskills/ · pick_place/ · stacking/"]
+        RL["rl/\nSAC training · eval gate · policy repo"]
+    end
+
+    subgraph L2["Layer 2: Independent Adapters & Subsystems (ZERO Sibling Imports)"]
+        direction LR
+        PER["perception/\nAprilTag · HSV · YOLO-seg\nGemini-ER · UsbObservationSource"]
+        AGT["agents/ (NEW)\nGeminiRoboticsErPlanner (Vertex AI)\nFsmPlanner · BoundedToolSandbox"]
+        CLD["cloud/ (NEW)\nLocalArtifactStore · GcsArtifactStore\nVertex AI Training Job Spec"]
+        CORE_L2["Existing Layer-2 Subsystems\ncalibration/ · safety/ · planning/\ncontrol/ · backends/ · envs/ · hardware/"]
+    end
+
+    L1["Layer 1: Robot Kinematics & Static Mechanics\nkinematics/"]
+    L0["Layer 0: Pure Domain Types & Port Protocols (Python + NumPy Only)\ncore/ (SceneImage, WorldModel, CollisionScene, ObjectMaskDetector, EmbodiedPlanner, ArtifactStore)"]
+
+    L4 --> L3
+    L4 --> L2
+    L3 ~~~ L2
+    TASKS --> L0
+    RL --> L0
+    PER --> L0
+    AGT --> L0
+    CLD --> L0
+    CORE_L2 --> L1
+    CORE_L2 --> L0
+    L1 --> L0
