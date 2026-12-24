@@ -1,0 +1,9 @@
+flowchart LR
+    Goal["Natural-Language Goal\nor Fixed Task Spec"] --> Sys2["System 2 Planner\nFSM or Vertex AI Gemini-ER 2"]
+    Img["Overhead C920s Frame\n+ WorldModel Summary"] --> Sys2
+    Sys2 -->|"Symbolic Tool Call Only\nobserve, pick, place_on,\nplace_on_table, park, finish, abort"| Sandbox["Bounded Tool Sandbox\nStep & API Budget\nOptional confirm-each-tool"]
+    Sandbox --> Skills["SkillKit\nPark · Observe · Pick · Place"]
+    Skills --> Per["Perception Stage\nAprilTag / HSV / YOLO-seg / Gemini-ER"]
+    Skills --> Sys1["System 1 Execution (30 Hz)\nClassical IK+Guards OR Residual SAC"]
+    Sys1 --> Safety["Deterministic Safety Layer\nSafetyMonitor (CollisionScene)\nResidualSafetyShield · AbortToken"]
+    Safety --> Bus["SimJointBus (sim)\nor LeRobotJointBus (live)"]
