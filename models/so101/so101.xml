@@ -562,13 +562,29 @@
                     solref="0.005 1"
                 />
 
-                <!-- Official SO-101 end-effector / gripper frame -->
+                <!--
+                  Official SO-101 end-effector / gripper local frame convention
+                  (shared by gripper_site and fixed_jaw_pad_site):
+                    +X_site: toward fixed jaw (inner pad surface at x_site = 0)
+                    -X_site: into jaw opening toward moving jaw (pinch points at x_site < 0)
+                    +Y_site: moving-jaw hinge axis (parallel to jaw pad faces)
+                    +Z_site: outward/downward approach vector ([0, 0, -1] in world when top-down)
+                -->
                 <site
                     name="gripper_site"
                     pos="-0.0079 -0.000218121 -0.0981274"
                     quat="0 0 1 0"
                     size="0.008"
                     rgba="1 0 0 0"
+                />
+
+                <!-- Fixed-jaw inner pad reference site aligned with gripper_site -->
+                <site
+                    name="fixed_jaw_pad_site"
+                    pos="-0.0079 -0.000218121 -0.0981274"
+                    quat="0 0 1 0"
+                    size="0.004"
+                    rgba="0 1 0 0"
                 />
                 <!-- =======================================
                      MOVING GRIPPER JAW

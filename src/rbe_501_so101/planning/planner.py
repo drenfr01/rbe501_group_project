@@ -11,7 +11,6 @@ import numpy as np
 
 from rbe_501_so101.config import (
     DEFAULT_CALIBRATION_FILE,
-    SIM_PAN_AXIS_XY,
     GripperConfig,
     PhysicalEnvironmentConfig,
     PhysicalPickPlaceConfig,
@@ -31,6 +30,7 @@ from rbe_501_so101.core.types import (
     SafetyAbort,
     TransferPlan,
 )
+from rbe_501_so101.kinematics.geometry import GripperFrameSpec, RobotGeometry
 from rbe_501_so101.kinematics.gravity import GravityTorqueModel, compensate
 from rbe_501_so101.kinematics.model_indices import ModelIndices, load_sim_model
 from rbe_501_so101.kinematics.oracle_jaw_ik import JawIKConfig, JawIKSolver, nearest_face_axis
@@ -60,6 +60,7 @@ class PhysicalTrajectoryPlanner:
         kp: np.ndarray | None = None,
         joint_limits: JointLimits | None = None,
         scaler: TimeScaler | None = None,
+        geometry: RobotGeometry | None = None,
     ) -> None:
         self._model = model
         self._ids = ids
@@ -69,7 +70,13 @@ class PhysicalTrajectoryPlanner:
         self._scaler = scaler or make_time_scaler(cfg.time_scaling)
         self._gravity = GravityTorqueModel(model, ids)
         self._kp = np.asarray(kp, dtype=float) if kp is not None else self._gravity.actuator_kp()
-        self._p_b = np.array(GripperConfig().pinch_point_b(env_cfg.cube_side_m), dtype=float)
+        sim_cfg = env_cfg.sim_config()
+        self._geom = geometry or RobotGeometry.from_model(
+            model,
+            sim_cfg,
+            gripper=GripperFrameSpec(site_name=sim_cfg.tcp_site, pinch_clearance_m=GripperConfig().pinch_clearance_m),
+        )
+        self._p_b = self._geom.gripper.pick_pinch_point_b(env_cfg.cube_side_m)
         self._solver = JawIKSolver(
             model,
             ids,
@@ -79,7 +86,7 @@ class PhysicalTrajectoryPlanner:
             JawIKConfig(planar_axis=True),
             joint_limits=joint_limits,
         )
-        self._pan_axis_xy = np.array(SIM_PAN_AXIS_XY, dtype=float)
+        self._pan_axis_xy = self._geom.pan_axis_xy_world_m
 
     @classmethod
     def from_environment(
@@ -90,6 +97,7 @@ class PhysicalTrajectoryPlanner:
         joint_limits: JointLimits | None = None,
         scaler: TimeScaler | None = None,
         safety: SafetyChecker | None = None,
+        geometry: RobotGeometry | None = None,
     ) -> Self:
         """Build planner on a shifted-table MuJoCo model using an injected `SafetyChecker`."""
         if safety is None:
@@ -102,7 +110,22 @@ class PhysicalTrajectoryPlanner:
         ids = ModelIndices.from_model(model, sim_cfg)
         default_kp = GravityTorqueModel(model, ids).actuator_kp()
         kp = _load_calibrated_kp(calibration_path, sim_cfg.arm_joints, default_kp)
-        return cls(model, ids, safety, env_cfg, cfg, kp=kp, joint_limits=joint_limits, scaler=scaler)
+        return cls(
+            model,
+            ids,
+            safety,
+            env_cfg,
+            cfg,
+            kp=kp,
+            joint_limits=joint_limits,
+            scaler=scaler,
+            geometry=geometry,
+        )
+
+    @property
+    def geometry(self) -> RobotGeometry:
+        """Authoritative robot-intrinsic CAD geometry queried from `MjModel`."""
+        return self._geom
 
     @property
     def safety(self) -> SafetyChecker:

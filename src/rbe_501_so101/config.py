@@ -103,6 +103,7 @@ class PhysicalEnvironmentConfig:
     """
 
     robot_mount_pos_m: tuple[float, float, float] = SIM_ROBOT_MOUNT_POS_M
+    pan_axis_xy_world_m: tuple[float, float] = SIM_PAN_AXIS_XY
     table_z_base_m: float = 0.00491
     cube_side_m: float = PHYSICAL_CUBE_SIDE_M
     manipulation_table_clearance_m: float = 0.004
@@ -119,6 +120,8 @@ class PhysicalEnvironmentConfig:
         """Reject non-finite geometry, non-positive cube/retreat sizes, or invalid camera warmup."""
         if len(self.robot_mount_pos_m) != 3 or not np.all(np.isfinite(self.robot_mount_pos_m)):
             raise ValueError("robot_mount_pos_m must contain three finite coordinates")
+        if len(self.pan_axis_xy_world_m) != 2 or not np.all(np.isfinite(self.pan_axis_xy_world_m)):
+            raise ValueError("pan_axis_xy_world_m must contain two finite coordinates")
         if not np.isfinite(self.table_z_base_m):
             raise ValueError("table_z_base_m must be finite")
         _require_finite_scalar(self.cube_side_m, "cube_side_m", strictly_positive=True)
@@ -127,6 +130,11 @@ class PhysicalEnvironmentConfig:
         _require_finite_scalar(self.abort_retreat_z_m, "abort_retreat_z_m", strictly_positive=True)
         if self.camera_warmup_frames < 1:
             raise ValueError("camera_warmup_frames must be at least 1")
+
+    @property
+    def pan_axis_xy_base_m(self) -> np.ndarray:
+        """`shoulder_pan` XY offset in the `robot_mount` frame (m)."""
+        return np.asarray(self.pan_axis_xy_world_m, dtype=float) - np.asarray(self.robot_mount_pos_m[:2], dtype=float)
 
     @property
     def table_z_world_m(self) -> float:

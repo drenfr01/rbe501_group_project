@@ -40,6 +40,11 @@ class SimSceneObserver:
         self._rng = rng if rng is not None else np.random.default_rng(0)
         self._capture_count = 0
 
+    @property
+    def sim_world(self) -> SimWorldBackend:
+        """Underlying simulated world backend observed by this capture adapter."""
+        return self._sim_world
+
     def capture(self, prior: WorldModel | None = None) -> SceneObservation:
         """Read current simulated object poses, convert to `ROBOT_MOUNT`, and return `SceneObservation`."""
         del prior

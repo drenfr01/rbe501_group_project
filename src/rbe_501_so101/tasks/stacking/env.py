@@ -33,6 +33,7 @@ from rbe_501_so101.core.types import (
     RobotState,
     TransferPlan,
 )
+from rbe_501_so101.kinematics.geometry import GripperFrameSpec, RobotGeometry
 from rbe_501_so101.kinematics.model_indices import ModelIndices, load_sim_model
 from rbe_501_so101.planning.planner import PhysicalTrajectoryPlanner
 from rbe_501_so101.safety.monitor import SafetyMonitor
@@ -111,7 +112,12 @@ class SO101StackRealEnv(gym.Env):
         )
         self._open_rad = math.radians(gripper_cfg.open_deg)
         self._grasp_rad = math.radians(gripper_cfg.close_deg)
-        self._pan_xy = np.array([env_cfg.robot_mount_pos_m[0] + 0.039, env_cfg.robot_mount_pos_m[1]], dtype=float)
+        self._geom = RobotGeometry.from_model(
+            nominal_model,
+            self._sim_cfg,
+            gripper=GripperFrameSpec(site_name=self._sim_cfg.tcp_site, pinch_clearance_m=gripper_cfg.pinch_clearance_m),
+        )
+        self._pan_xy = self._geom.pan_axis_xy_world_m
 
         self.observation_space = spaces.Box(-np.inf, np.inf, shape=(rl_cfg.obs_dim,), dtype=np.float32)
         self.action_space = spaces.Box(-1.0, 1.0, shape=(ARM_DOF,), dtype=np.float32)
@@ -136,6 +142,11 @@ class SO101StackRealEnv(gym.Env):
     def backend(self) -> RealisticSceneBackend:
         """Underlying multi-cube `RealisticSceneBackend`."""
         return self._backend
+
+    @property
+    def geometry(self) -> RobotGeometry:
+        """Authoritative robot-intrinsic CAD geometry queried from `MjModel`."""
+        return self._geom
 
     def reset(
         self,
