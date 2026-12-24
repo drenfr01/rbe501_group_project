@@ -110,7 +110,8 @@ Each phase is scoped to be independently spec'd, implemented via TDD, verified a
 
 | Phase | Stage | Name | What You Get (Plain English) | Primary Deliverable | Key Verification Gate |
 | :---: | :---: | :--- | :--- | :--- | :--- |
-| **Phase 0** | Foundation | **Core Contracts, `PlaceSkill` Parity, `WorldModel` State Machine & 3-Axis Wiring** | Your live camera and CLI track 3 identical cubes safely without ID swaps or collision gaps, `PlaceSkill` matches training parity, and plug-and-play switches are ready to swap detectors, planners, and controllers. | Layer-0 protocols/DTOs, `agents/` & `cloud/` boundary allow-list, `PlaceSkill` lowering/relax parity fixes, `WorldModel` collision/visibility contract + 3D Hungarian matching & burst quorum, schema-driven policy wiring, 3-axis CLI. | Full `pytest` (including AST boundaries, `pyright`, `ruff`, `complexipy <= 10`) green; `--task stacking --sim --rung c` passes on 3 identical blue cubes; live `--task stacking --live --rung a` captures multi-object observations cleanly. |
+| **Phase 0A** | Guardrails | **MJCF Single Source of Truth & Physics Invariant Safety Net** | Before refactoring skills or wiring, all robot-intrinsic geometry lives once in `so101.xml`, duplicated Python constants are deleted, MuJoCo physics-invariant tests catch sign/axis/frame bugs automatically, and a 3D debug overlay lets you visually inspect axes and obstacles. | `fixed_jaw_pad_site` in `so101.xml`, `kinematics/geometry.py` (`RobotGeometry` queried from `MjModel`), MuJoCo physical-invariant test suite (jaw direction, 4-branch symmetry, frame invariance), 1-frame 3D visual sanity renderer. | Zero duplicated robot geometry constants; all physical-invariant tests and existing `pytest`/`pyright`/`ruff`/`complexipy` gates green with zero behavior regressions. |
+| **Phase 0B** | Foundation | **Core Contracts, `PlaceSkill` Parity, `WorldModel` State Machine & 3-Axis Wiring** | Built on Phase 0A's safety net: your live camera and CLI track 3 identical cubes safely in one canonical `WORLD` frame without ID swaps or collision gaps, `PlaceSkill` and RL match training parity, and clean DI registries let you swap detectors, planners, and controllers. | Layer-0 protocols/DTOs (`ObservationBuilder`, `LoweringStrategy`, `ObjectAssociator`, `ToolSpec`), `agents/` & `cloud/` boundary allow-list, `PlaceSkill` lowering/relax/timeout/pick-vs-held parity fixes, `WORLD`-only `WorldModel` + burst quorum + V4L2/replay logging, 3-axis registries & CLI. | Full `pytest` (including 0A invariants & AST boundaries), `pyright`, `ruff`, `complexipy <= 10` green; `--task stacking --sim --rung c` passes on 3 identical blue cubes; live `--task stacking --live --rung a` captures multi-object observations with V4L2 readback & saved artifacts. |
 | **Phase 1** | Stage 1 (Data & Model) | **ROI-Cropped Hybrid Dataset, Tagless GT Protocol & Local YOLO-seg Training (5070 Ti)** | You have a custom `yolo11s/m-seg` model trained locally on workspace-cropped frames that sharply outlines each identical blue cube—even flush-aligned stacks—plus a physical ground-truth test set to score millimeter accuracy. | Workspace-ROI MuJoCo distortion-matched synthetic generator (1–3 blue cubes, offset & flush stacks), locked-exposure C920s capture + tagless calibrated-grid/jig GT protocol, session-split dataset & local 5070 Ti trainer. | Validation mask mAP & instance-separation gate met on held-out real session splits including tabletop + offset & flush-aligned 2-/3-cube stacked blue cubes. |
 | **Phase 2** | Stage 1 (Perception + Live) | **Occlusion-Aware 3D Localizer, Offline Ablation & Live Classical 3-Cube Stacking** | Your real SO-101 arm stacks 3 tagless blue cubes into a tower end-to-end using ROI-cropped YOLO-seg + occlusion-aware 3D fitting + classical control, backed by hard millimeter numbers against AprilTags and HSV. | `YoloCubeSegmenter` + `YoloMultiObjectLocalizer` (z-buffer occlusion-aware IoU, scene-level support solver w/ `WorldModel` soft prior, merged-stack fallback), offline perception ablation on tagless GT set, supervised live classical 3-cube stacking. | Offline ablation achieves `<2.0 mm` XY / `<2.0°` yaw & high recall on tagless tabletop + stacked GT frames; live `--task stacking --perception yolo_seg --controller classical --rung c` completes 3-cube stack; logged to `reports/`. |
 | **Phase 3** | Stage 1 (System-1 RL) | **3-Cube Sim2Real RL Environment & Classical-vs-Residual-SAC Benchmark** | You have a 3-cube Residual SAC policy trained on realistic stiction, contact friction, and perception noise on your 5070 Ti, and side-by-side results proving whether RL (`139D` / `141D`) beats classical control on Level 1 & Level 2. | 3-cube `SO101StackRealEnv` (Level 1+2 curriculum, calibrated dynamics + perception-noise DR, `cube_0`+`cube_1` shift/tilt penalties, nominal shield), 5070 Ti SAC training (`139D` & `141D`), paired sim & live Classical vs. Residual SAC benchmark. | Paired nominal + DR sim acceptance gate passes for Level 1 & Level 2; live Classical (static & downward-FF) vs. Residual SAC comparison & failure-mode attribution recorded in `reports/`. |
@@ -121,22 +122,34 @@ Each phase is scoped to be independently spec'd, implemented via TDD, verified a
 
 ## 4. Phase-by-Phase Scope Breakdown
 
-### Phase 0: Core Contracts, `PlaceSkill` Parity, `WorldModel` State Machine & 3-Axis Wiring
-- **What you get:** Your live camera and CLI track 3 identical cubes safely without ID swaps, ghost frames, or hidden-cube collision blind spots; `PlaceSkill` fixes latent lowering and RL release parity bugs; and plug-and-play switches (`--perception`, `--planner`, `--controller`) are ready to swap in YOLO, RL, and Gemini-ER without breaking pick-and-place.
-- **Why first:** Closes critical existing codebase gaps before adding ML or cloud dependencies — `app/wiring.py::_build_live_observer()` still hardcodes single-cube `UsbEstimateSource`, `PlaceSkill` omits `z_eff_cmd_m` and RL zero-stress relax, and `WorldModel.to_collision_scene()` currently drops `OCCLUDED` objects from obstacle safety checks.
+### Phase 0A: MJCF Single Source of Truth & Physics Invariant Safety Net
+- **What you get:** A verified geometric foundation and physics safety net *before* refactoring skills, `WorldModel`, or wiring—eliminating duplicated Python geometry constants and ensuring any future sign, axis, or frame mistake fails immediately in MuJoCo tests and jumps out visually in 3D overlays.
+- **Why before Phase 0B:** Refactoring `PlaceSkill`, `PhysicalTrajectoryPlanner`, `SafetyMonitor`, and `core/config.py` before unifying robot geometry in `so101.xml` means touching those files twice and refactoring without physical-invariant tests watching your back.
 - **Scope:**
-  - **Layer-0 Contracts & Boundaries:** Add pure Python/NumPy DTOs & protocols in `core/`: `SceneImage` (optional raw RGB attachment for VLM/CV inspection), `LocalizationSource.YOLO_SEG` and `LocalizationSource.GEMINI_ER`, `ObjectMaskDetector`, `EmbodiedPlanner`, `SymbolicToolCall`, `ArtifactStore`. Register `agents` and `cloud` in `tests/test_architecture_boundaries.py` as Layer-2 siblings (`frozenset({"core", "config"})`) and extend `app` allow-list.
-  - **Cluster 1 (`PlaceSkill` Lowering & Release Parity):**
+  - **MJCF Single Source of Truth:** Add `fixed_jaw_pad_site` (explicitly defining the fixed-jaw inner pad surface and jaw-opening axis) to `models/so101/so101.xml`, and introduce a single `RobotGeometry` helper in `kinematics/` queried from `MjModel` at load time (`robot_mount`, `pan_axis_xy`, `table_z`, jaw pad frame). Remove duplicated hardcoded constants (`SIM_PAN_AXIS_XY`, `robot_mount_pos_m[0] + 0.039`, duplicated `pinch_offset_x` in `SafetyMonitor`).
+  - **MuJoCo Physics & Geometry Invariant Test Suite:** Add automated physics-grounded tests against the real MJCF/STL meshes: (a) jaw-opening direction moves the actual fixed-jaw mesh away from the cube, (b) all 4 `wrist_roll` branches (`0°, ±90°, 180°`) land symmetrically in closed-loop MuJoCo pick-and-place, (c) `WorldModel` / `CollisionScene` behavior is invariant to `robot_mount` frame shifts, and (d) baseline `--sim` `pick_place` and `stacking` regressions stay green.
+  - **1-Frame 3D Visual Sanity Overlay:** Lightweight debug renderer drawing TCP axes (`+X` jaw-closing, `+Z` approach), pick/held pinch points, and `CollisionScene` obstacle boxes on `--sim` renders and debug captures.
+- **Risks & Mitigations:** Keep Phase 0A strictly behavior-preserving (`default=0.0` / zero functional changes to pick-and-place) so it merges quickly as a pure safety-net PR.
+
+### Phase 0B: Core Contracts, `PlaceSkill` Parity, `WorldModel` State Machine & 3-Axis Wiring
+- **What you get:** Protected by Phase 0A's guardrails, your live camera and CLI track 3 identical cubes safely in one canonical `WORLD` frame without ID swaps, ghost frames, or hidden-cube collision blind spots; `PlaceSkill` and RL match training parity by construction; and clean DI registries (`--perception`, `--planner`, `--controller`) are ready to swap in YOLO, RL, RBE 502 controllers, and Gemini-ER without breaking pick-and-place.
+- **Why next:** Closes critical existing codebase gaps before adding ML or cloud dependencies — `app/wiring.py::_build_live_observer()` still hardcodes single-cube `UsbEstimateSource`, `PlaceSkill` omits `z_eff_cmd_m`, RL zero-stress relax, and safe failure/timeout handling, and `WorldModel.to_collision_scene()` drops `OCCLUDED` objects while mixing `ROBOT_MOUNT` and `WORLD` frames.
+- **Scope:**
+  - **Layer-0 Contracts, Clean DI & Boundaries:** Add pure Python/NumPy DTOs & protocols in `core/`: `SceneImage`, `ObjectMask`, `ObjectMaskDetector`, `EmbodiedPlanner`, `ToolSpec` / `SymbolicToolCall`, `ArtifactStore`, shared `ObservationBuilder`, injectable `LoweringStrategy` & `ObjectAssociator`, `extents_m` on object DTOs (preparing for non-cube tasks), and `SafetyChecker.reset_timing()` watchdog isolation. Register `agents` and `cloud` in `tests/test_architecture_boundaries.py` as Layer-2 siblings (`frozenset({"core", "config"})`) and extend `app` allow-list.
+  - **Cluster 1 (`PlaceSkill`, Kinematics & RL Parity):**
     - Pass `z_eff_cmd_m` into `GuardedLoweringController.step()` inside `PlaceSkill._guarded_lower()`.
-    - Extract a shared zero-stress `relax_steps` sequence executed before `_open_jaw()` for **both** guarded lowering and RL `lower_full` (eliminating spring-loaded release snap and matching `SO101StackRealEnv`).
-    - Add a config toggle for **downward gravity-FF scaling** so naive static FF vs. downward-compensated classical vs. Residual SAC can be ablated cleanly.
-    - Calibrate and log the **asymmetric 1-DOF fixed-jaw grasp offset** across the 4 `wrist_roll` branches (plus an optional `~1 mm` lateral release-clearance nudge before vertical retreat).
-  - **Cluster 2 (`WorldModel` Belief & Observation State-Machine Contract):**
-    - Fix `WorldModel.to_collision_scene()` so **`OCCLUDED` / non-visible stationary cubes remain in `CollisionScene`** at their last known pose (only `IN_HAND` / exempted objects excluded).
-    - Separate physical existence from camera visibility by adding `is_visible` and `last_observed_s` on `TrackedObject`; keep `SceneObservation` strictly raw camera detections and update `StackingTask` verification to read `ctx.world` using `is_visible` (preventing tautological `0.0 mm` base-shift checks on carried-forward cubes).
-    - Implement `UsbObservationSource` wired to `PlanarLocalizer.observe_frame(require_destination=False)` + `MultiObjectLocalizer` + `StationaryObservationCapturer` with **pure-source burst filtering**, a **minimum frame quorum (`>= ceil(N/2)`)** to reject 1-frame ghosts, and **3D Hungarian assignment** (`(x, y, z)` + max-distance gate) both across burst frames and against the **post-action predicted `WorldModel`** across `Observe` calls.
-  - **Wiring & Sim Prep:** Extend `app/wiring.py` and `scripts/runs/run_task.py` with the 3-axis flags (`--perception`, `--planner`, `--controller`, `--goal`) using existing implementations as defaults, make `_load_optional_policy()` dispatch `obs_schema`/`obs_dim` (`139D` vs. `141D stack_v1`) from checkpoint metadata rather than hardcoding `139D`, add a **3-identical-blue-cubes** `--sim` scene layout, and keep `--controller` backed by an open-ended System-1 controller registry (`SegmentTracker` / `LoweringController` protocols) for future RBE 502 and VLA controllers.
-- **Risks & Mitigations:** Keep `core/` strictly free of `cv2`, `torch`, `ultralytics`, `scipy`, `google-genai`, and `google-cloud-storage` (enforced automatically by `test_core_layer_is_pure_python_and_numpy_only`; exact `N <= 3` Hungarian assignment runs directly in pure NumPy over `<= 6` permutations).
+    - Extract a shared zero-stress `relax_steps` sequence executed before `_open_jaw()` across all lowering strategies (injected via `LoweringStrategy`, eliminating `if policy is not None` branching in `PlaceSkill`).
+    - Fix `PlaceSkill` safety semantics: move `mark_placed()` out of `finally:` so aborted places never mark a held cube as `STACKED`; gate `TIMEOUT` release on a safe height check; verify gripper encoder reached `open_rad` before vertical retreat.
+    - Model true physical `pick_pinch_point_b` vs. `held_pinch_point_b` along the real `X_site` jaw-closing axis (derived from Phase 0A's `RobotGeometry` and shared with `SafetyMonitor._held_object_obb()`) without speculative Y-trim or lateral-nudge band-aids.
+    - Add a smooth, config-driven `downward_gravity_ff_scale` toggle (default `1.0`) for ablated classical control, matching `_close_and_confirm()` to avoid upward step jerks.
+    - Move `tracker.reset()` in `PickSkill` to post-`_settle()` and share one `ObservationBuilder` implementation + full `PolicyMetadata` contract (`obs_schema`, `obs_dim`, `history_len`, `max_stack_level`, `downward_ff_scale`) across Gym envs and live runners.
+  - **Cluster 2 (`WORLD`-Only `WorldModel`, Visibility & Multi-Object Live Capture):**
+    - Enforce `FrameId.WORLD` as the single canonical frame inside `WorldModel` (converting via `FrameConverter` at ingestion and failing fast on mismatched frames).
+    - Keep `OCCLUDED` / non-visible stationary cubes in `CollisionScene` at their last-known pose using existing `SafetyMonitor.obstacle_clearance_m` (no double-counted margins).
+    - Separate physical existence from visibility via `is_visible` and `last_observed_s` on `TrackedObject`; keep `SceneObservation` strictly raw camera detections; update **both** `StackingTask._stack_one_level()` and `_verify_level_stability()` to read `ctx.world`.
+    - Implement `UsbObservationSource` (with V4L2 camera-lock readback, STS3215 register provenance logging, and per-observation RGB/WorldModel artifact saving for offline replay) + `StationaryObservationCapturer` (within-burst pure-source filter, frame quorum `>= ceil(N/2)`, and pure-NumPy 3D matching), while delegating across-time ID matching to an injectable `ObjectAssociator`.
+  - **3-Axis Registries & Sim Prep:** Replace concrete `if/elif` stubs with open-ended `PerceptionRegistry`, `PlannerRegistry`, and `ControllerRegistry` in `app/` (mirroring `TaskRegistry`), inject `ResidualPolicy` inside `ResidualSegmentTracker` at construction time, switch `--sim` stacking to **3 identical blue cubes**, and expose `--perception`, `--planner`, `--controller`, `--goal`, and `--downward-ff-scale` on `scripts/runs/run_task.py`.
+- **Risks & Mitigations:** Keep `core/` strictly free of `cv2`, `torch`, `ultralytics`, `scipy`, `google-genai`, `PIL`, and `google-cloud-storage` (enforced automatically by `test_core_layer_is_pure_python_and_numpy_only`); scope Phase 0B live Rung A validation to desk anchors + distinct tags (or single-color multi-blob tabletop verification) until Phase 2's YOLO-seg localizer handles touching/stacked identical blue cubes.
 
 ### Phase 1: ROI-Cropped Hybrid Dataset, Tagless GT Protocol & Local YOLO-seg Training (5070 Ti)
 - **What you get:** A locally trained `yolo11s-seg` / `yolo11m-seg` model running on workspace-cropped C920s frames that sharply outlines each identical blue cube on your desk—even in flush-aligned 2- and 3-cube stacks—plus a real tagless ground-truth test set for millimeter-accurate offline scoring.
@@ -235,7 +248,33 @@ Because System-1 motion tracking (`SegmentTracker`), placement interaction (`Low
 
 ---
 
-## 7. Engineering Standards & Next Detailed Specs
+## 7. Production Robotics Guardrails (Preventing Geometry Drift & Heuristic Creep)
+
+Deterministic geometry, coordinate frames, and hand-tuned heuristics are the #1 source of subtle bugs and non-reproducible hardware failures in robotics. Across **Phases 0A–5**, all code and specs follow six production robotics guardrails designed to catch bugs structurally rather than relying on mental 3D math or band-aid stacking:
+
+1. **Single Source of Truth for Geometry (MJCF vs. Calibration JSON vs. Task Code):**
+   - **Robot-intrinsic CAD geometry** (link frames, `shoulder_pan` axis, `fixed_jaw_pad_site`, jaw-opening axis, nominal `robot_mount`) lives **once** in `models/so101/so101.xml` and is queried from `MjModel` via `RobotGeometry`—never duplicated as magic numbers across Python modules.
+   - **Measured physical calibration** (surveyed `table_z_world_m`, camera intrinsics/extrinsics, servo `kp`/stiction, V4L2 camera locks) lives in versioned `data/calibration/*.json` files and is injected into MuJoCo via `MjSpec` at startup.
+   - **Object-dependent geometry** (e.g., open-jaw `pick` vs. closed-jaw `held` pinch points) is computed dynamically from the MJCF pad site + object `extents_m` in one shared helper used identically by planning and `SafetyMonitor`.
+2. **Canonical Coordinate-Frame Hygiene (TF2-Style `WORLD`-Only Belief State):**
+   - All sensor boundaries convert incoming detections via `FrameConverter` into **`FrameId.WORLD`** upon entering `WorldModel`.
+   - `WorldModel`, planners, and collision checkers operate strictly in `FrameId.WORLD` and **fail fast** (`ValueError`) if mismatched frames are ever compared—making silent cross-frame distance bugs impossible.
+3. **Physics & Geometry Invariant Tests (Test Physical Truth, Not Hardcoded Numbers):**
+   - Unit tests that only assert a hardcoded offset value still pass when an axis is flipped (`+Y` vs. `+X`). Every geometric or kinematic contract must have a **MuJoCo physical-invariant test** against the actual meshes/physics (e.g., asserting a jaw-release motion strictly increases fixed-jaw-mesh-to-cube clearance, asserting 4-branch `wrist_roll` closed-loop placement symmetry, and asserting frame-shift invariance).
+4. **Anti-Band-Aid Policy (No Speculative Tweaks & No Double-Counted Margins):**
+   - **No tweak without a measured failure:** Never add a heuristic knob (extra margins, lateral nudges, ad-hoc trims) "just in case." Every non-zero adjustment must trace to a recorded hardware failure and demonstrate measurable lift in an A/B ablation—otherwise delete it.
+   - **Physical parameters only:** Prefer ruler/encoder-measurable physical quantities (`cube_side_m`, `pinch_clearance_m`, `kp`) over arbitrary fudge factors. Let closed-loop feedback (guarded lowering + relax, vision re-observation, Residual SAC, or compliant control) absorb remaining 1–2 mm mechanical slop.
+   - **One margin in one place:** Never stack safety padding across packages (e.g., `SafetyMonitor.obstacle_clearance_m` already pads all static obstacles—do not add a second hidden inflation inside `WorldModel`).
+   - **Frozen baseline + explicit override diffs:** Keep one minimal default config in Git and log only explicit experiment overrides (`axes` + non-default overrides) alongside structured failure-mode tags in `trial.json`.
+5. **Visual Verification ("See What the Robot Thinks") & Replayable Trial Artifacts:**
+   - Render TCP axes, pick/held pinch points, detected wireframes, and `CollisionScene` boxes directly onto debug snapshots and `--sim` renders so sign or axis bugs jump out visually in seconds.
+   - Save per-observation RGB frames, camera extrinsics, `WorldModel` snapshots, V4L2 readback settings, and STS3215 servo register readbacks per live trial so any failure can be replayed deterministically offline without re-running hardware.
+6. **Train–Deploy Parity by Construction:**
+   - Never duplicate observation math between Gym training environments and live runners; both instantiate the exact same `ObservationBuilder` class parameterized from an immutable checkpoint contract (`PolicyMetadata` in `run_config.json`) that fails fast on schema, scale, or control-rate mismatches.
+
+---
+
+## 8. Engineering Standards & Next Detailed Specs
 
 All phases adhere strictly to `AGENTS.md` and repository CI gates:
 - **TDD:** Write failing unit/integration tests first → implement → verify green.
@@ -245,9 +284,10 @@ All phases adhere strictly to `AGENTS.md` and repository CI gates:
 
 ### Planned Per-Phase Detailed Specs (in `docs/cube-stacking/`)
 Once this high-level plan is approved, we will author focused, implementation-ready specs sequentially:
-1. `docs/cube-stacking/phase_0_core_and_wiring_spec.md`
-2. `docs/cube-stacking/phase_1_yolo_dataset_and_training_spec.md`
-3. `docs/cube-stacking/phase_2_yolo_3d_perception_and_live_stacking_spec.md`
-4. `docs/cube-stacking/phase_3_three_cube_rl_env_and_benchmark_spec.md`
-5. `docs/cube-stacking/phase_4_gemini_er_agent_and_grounding_spec.md`
-6. `docs/cube-stacking/phase_5_gcp_adapters_and_axis1_benchmarks_spec.md`
+1. `docs/cube-stacking/phase_0a_geometry_and_guardrails_spec.md`
+2. `docs/cube-stacking/phase_0_core_and_wiring_spec.md` *(Phase 0B)*
+3. `docs/cube-stacking/phase_1_yolo_dataset_and_training_spec.md`
+4. `docs/cube-stacking/phase_2_yolo_3d_perception_and_live_stacking_spec.md`
+5. `docs/cube-stacking/phase_3_three_cube_rl_env_and_benchmark_spec.md`
+6. `docs/cube-stacking/phase_4_gemini_er_agent_and_grounding_spec.md`
+7. `docs/cube-stacking/phase_5_gcp_adapters_and_axis1_benchmarks_spec.md`
