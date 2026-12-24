@@ -13,7 +13,7 @@ Before refactoring `PlaceSkill`, `WorldModel`, and multi-object wiring in Phase 
 
 1. **Robot-intrinsic geometry is duplicated across `so101.xml` and multiple Python modules.**
    - `shoulder_pan` XY is hardcoded as `SIM_PAN_AXIS_XY = (-0.1611647, 0.0)` in `core/config.py`, approximated again as `env_cfg.robot_mount_pos_m[0] + 0.039` in `tasks/stacking/env.py`, and queried from MuJoCo in `kinematics/pinch_ik.py`.
-   - `SIM_ROBOT_MOUNT_POS_M` and `SIM_TABLE_Z_WORLD_M` duplicate values already declared in `models/so101/so101.xml`.
+   - `SIM_ROBOT_MOUNT_POS_M` duplicates the mount pose declared in `models/so101/so101.xml`, while `table_z_world_m` is environment desk calibration (`PhysicalEnvironmentConfig` / calibration JSON) and must stay cleanly separated from robot-intrinsic CAD geometry.
    - The fixed-jaw pinch offset (`-(side_m / 2 + pinch_clearance_m)` along `X_site`) is duplicated between `core/config.py::GripperConfig.pinch_point_b()` and `safety/monitor.py::SafetyMonitor._held_object_obb()`, with no named pad-surface site in `so101.xml` anchoring the jaw-closing axis.
 2. **Existing unit tests assert hardcoded numbers instead of MuJoCo physical invariants.**
    - Tests that check `pinch_point_b` numerically can still pass if a sign or axis (`+Y` vs. `+X`) is wrong relative to the real SO-101 jaw meshes.
@@ -29,18 +29,17 @@ Phase 0A introduces **zero behavioral changes** to existing pick-and-place or st
 
 1. **Make `models/so101/so101.xml` the single source of truth for robot-intrinsic geometry via `kinematics/geometry.py`.**
    - Add an explicit `fixed_jaw_pad_site` on `gripper_link` in `models/so101/so101.xml` documenting the jaw-closing frame (`+X_site` toward fixed jaw, `-X_site` into the jaw opening toward moving jaw, `+Z_site` downward approach when top-down, `+Y_site` along the jaw hinge axis).
-   - Add a small Layer-1 `RobotGeometry` frozen dataclass (`src/rbe_501_so101/kinematics/geometry.py`) constructed once from `(model: mujoco.MjModel, sim_cfg: SimConfig)` exposing:
+   - Add a small Layer-1 `RobotGeometry` frozen dataclass (`src/rbe_501_so101/kinematics/geometry.py`) constructed once from `(model: mujoco.MjModel, sim_cfg: SimConfig)` exposing **strictly robot-intrinsic CAD geometry** (keeping calibrated `table_z_world_m` in `PhysicalEnvironmentConfig` / calibration JSON, never mixed into CAD):
      - `robot_mount_pos_m: np.ndarray` (from `model.body(sim_cfg.robot_root_body).pos`)
      - `pan_axis_xy_world_m: np.ndarray` (from `data.xanchor[pan_joint][:2]` at reference kinematics)
-     - `table_z_world_m: float` (from `table_top` geom top surface)
-     - `pick_pinch_point_b(side_m: float, clearance_m: float) -> np.ndarray` and `held_pinch_point_b(side_m: float, held_jaw_offset_m: float = 0.0) -> np.ndarray` along the verified `X_site` jaw-closing axis.
+     - `pick_pinch_point_b(side_m: float, clearance_m: float) -> np.ndarray` (open-jaw phases: `hover`, `descend`, `retreat`) and `held_pinch_point_b(side_m: float, held_jaw_offset_m: float = 0.0) -> np.ndarray` (closed-jaw held phases: `lift`, `carry`, `lower`, and `SafetyMonitor._held_object_obb()`) along the verified `X_site` jaw-closing axis.
    - Replace hardcoded `SIM_PAN_AXIS_XY`, `robot_mount_pos_m[0] + 0.039`, and duplicated `pinch_offset_x` formulas in `planning/planner.py`, `tasks/stacking/env.py`, `safety/monitor.py`, and `perception/cube_cv.py` (keeping legacy constant aliases in `core/config.py` only if required for backward-compatible imports, verified against `MjModel` in tests).
 2. **Add a MuJoCo Physics & Geometry Invariant Test Suite (`tests/test_phase0a_geometry_invariants.py`).**
    - **Mesh-grounded jaw-axis invariant:** Query the actual `fixed_jaw_mesh` and `moving_jaw_mesh` world positions in MuJoCo at a top-down pose and assert:
      - `pick_pinch_point_b` lies *between* the fixed jaw pad and moving jaw pad (on the `-X_site` side of `gripper_site`).
      - Moving the gripper along `+X_site` (`+rotation[:, 0]`) strictly **increases** separation between the fixed-jaw mesh and a cube placed at `held_pinch_point_b`.
      - Moving along `Y_site` (`rotation[:, 1]`) stays parallel to the jaw pad face (confirming why `Y` is *not* the jaw-closing axis).
-   - **MJCF-vs-Config consistency invariant:** Assert that `RobotGeometry.from_model(...)` matches `SIM_ROBOT_MOUNT_POS_M`, `SIM_PAN_AXIS_XY`, and `SIM_TABLE_Z_WORLD_M` within `1e-5 m` so legacy constants can never silently drift from `so101.xml`.
+   - **MJCF-vs-Config consistency invariant:** Assert that `RobotGeometry.from_model(...)` matches `SIM_ROBOT_MOUNT_POS_M` and `SIM_PAN_AXIS_XY` within `1e-5 m` on **both** nominal `so101.xml` (`table_z = 0.475 m`) and shifted physical `load_sim_model(PhysicalEnvironmentConfig().sim_config())` (`table_z = 0.48241 m`) models — verifying robot CAD geometry is invariant to desk-height calibration while the shifted `table_top` geom matches `env_cfg.table_z_world_m`.
    - **4-branch `wrist_roll` closed-loop placement symmetry:** Execute closed-loop MuJoCo pick-and-place across all 4 branches (`0°, +90°, 180°, -90°`) and assert final cube world `(x, y)` dispersion stays tightly bounded.
    - **`robot_mount` frame-shift invariance:** Shift `world_from_mount` by an arbitrary 3D translation and assert `FrameConverter` + `WorldModel.to_collision_scene()` produces identical world-frame `ObstacleBox` poses.
    - **Baseline SIL regression:** Assert `--sim` `pick_place` and `stacking` Rung C succeed before Phase 0B begins.
@@ -71,14 +70,13 @@ All changes follow `AGENTS.md`: frozen dataclasses, Python 3.12+ syntax, functio
   - `site_name: str = "gripper_site"`
   - `pinch_clearance_m: float = 0.004`
   - `held_jaw_offset_m: float = 0.0` *(physical closed-jaw sweep toward `+X_site`, default `0.0` in Phase 0A to preserve exact baseline behavior)*
-  - `pick_pinch_point_b(side_m: float) -> np.ndarray`: returns `np.array([-(side_m / 2.0 + self.pinch_clearance_m), 0.0, 0.0])`
-  - `held_pinch_point_b(side_m: float) -> np.ndarray`: returns `np.array([-(side_m / 2.0 + self.pinch_clearance_m) + self.held_jaw_offset_m, 0.0, 0.0])`
+  - `pick_pinch_point_b(side_m: float) -> np.ndarray`: returns `np.array([-(side_m / 2.0 + self.pinch_clearance_m), 0.0, 0.0])` *(open-jaw phases: `hover`, `descend`, `retreat`)*
+  - `held_pinch_point_b(side_m: float) -> np.ndarray`: returns `np.array([-(side_m / 2.0 + self.pinch_clearance_m) + self.held_jaw_offset_m, 0.0, 0.0])` *(closed-jaw held phases: `lift`, `carry`, `lower`, and `SafetyMonitor._held_object_obb()`)*
 - `RobotGeometry(frozen=True, slots=True)`:
-  - Fields: `robot_mount_pos_m: np.ndarray`, `pan_axis_xy_world_m: np.ndarray`, `table_z_world_m: float`, `gripper: GripperFrameSpec`.
+  - Fields: `robot_mount_pos_m: np.ndarray`, `pan_axis_xy_world_m: np.ndarray`, `gripper: GripperFrameSpec`. *(Desk `table_z_world_m` stays in `PhysicalEnvironmentConfig` / calibration JSON — never conflated with robot CAD geometry.)*
   - `@classmethod def from_model(cls, model: mujoco.MjModel, sim_cfg: SimConfig, *, gripper: GripperFrameSpec = GripperFrameSpec()) -> RobotGeometry`:
     - Reads `robot_mount_pos_m` from `model.body(sim_cfg.robot_root_body).pos`.
     - Computes `pan_axis_xy_world_m` via `mujoco.mj_kinematics` + `data.xanchor[pan_joint][:2]`.
-    - Computes `table_z_world_m` from `table_top` geom `pos[2] + size[2]`.
 - Wire consumers to read from `RobotGeometry`:
   - `planning/planner.py`: replace `SIM_PAN_AXIS_XY` with `self._geom.pan_axis_xy_world_m` and `self._p_b` with `self._geom.gripper.pick_pinch_point_b(...)`.
   - `tasks/stacking/env.py`: replace hardcoded `env_cfg.robot_mount_pos_m[0] + 0.039` with `self._geom.pan_axis_xy_world_m`.
