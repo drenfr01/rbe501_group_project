@@ -56,7 +56,8 @@ class UsbCamera:
 
     def __init__(self, device: int, calibration: Calibration | None = None, fps: float = 30.,
                  *, width: int = 1920, height: int = 1080, backend: int = cv2.CAP_ANY,
-                 focus: int | None = None, fourcc: str | None = None) -> None:
+                 focus: int | None = None, fourcc: str | None = None,
+                 exposure: int | None = None) -> None:
         """Open only on explicit construction, and validate actual frame dimensions later."""
         self.calibration = calibration
         if not np.all(np.isfinite([width, height, fps])) or min(width, height, fps) <= 0:
@@ -74,6 +75,23 @@ class UsbCamera:
         if focus is not None:
             self.capture_device.set(cv2.CAP_PROP_AUTOFOCUS, 0)
             self.capture_device.set(cv2.CAP_PROP_FOCUS, focus)
+        if exposure is not None:
+            self.capture_device.set(cv2.CAP_PROP_AUTO_EXPOSURE, 1)
+            self.capture_device.set(cv2.CAP_PROP_EXPOSURE, exposure)
+
+    def read_camera_settings(self) -> dict[str, float | int | str]:
+        """Read back actual V4L2 camera focus, exposure, white-balance, fps, and resolution."""
+        dev = self.capture_device
+        return {
+            "focus": int(round(float(dev.get(cv2.CAP_PROP_FOCUS)))),
+            "auto_focus": int(round(float(dev.get(cv2.CAP_PROP_AUTOFOCUS)))),
+            "exposure": float(dev.get(cv2.CAP_PROP_EXPOSURE)),
+            "auto_exposure": int(round(float(dev.get(cv2.CAP_PROP_AUTO_EXPOSURE)))),
+            "wb_temperature": float(dev.get(cv2.CAP_PROP_WB_TEMPERATURE)),
+            "fps": float(dev.get(cv2.CAP_PROP_FPS)),
+            "width": int(round(float(dev.get(cv2.CAP_PROP_FRAME_WIDTH)))),
+            "height": int(round(float(dev.get(cv2.CAP_PROP_FRAME_HEIGHT)))),
+        }
 
     def read_rgb(self) -> RawFrame:
         """Timestamp host receipt, not exposure; inspect actual shape before physical calibration."""

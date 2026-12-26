@@ -11,6 +11,7 @@ from rbe_501_so101.core.config import (
     AnomalyThresholdsConfig,
     CubeCvConfig,
     CubeDetectorMode,
+    FeedforwardAndGraspConfig,
 )
 from rbe_501_so101.core.enums import TimeScalingProfile
 
@@ -58,6 +59,7 @@ class PhysicalPickPlaceConfig:
     cube_detector_mode: CubeDetectorMode = CubeDetectorMode.HYBRID
     cube_cv: CubeCvConfig = field(default_factory=CubeCvConfig)
     anomalies: AnomalyThresholdsConfig = field(default_factory=AnomalyThresholdsConfig)
+    feedforward_grasp: FeedforwardAndGraspConfig = field(default_factory=FeedforwardAndGraspConfig)
 
     def __post_init__(self) -> None:
         """Validate workspace bounds, positive heights/rates, and non-empty phase counts."""

@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 
 from rbe_501_so101.config import SIM_PAN_AXIS_XY, CubeCvConfig, PhysicalEnvironmentConfig
+from rbe_501_so101.core.types import RoiTransform
 from rbe_501_so101.perception.camera import CameraFrame
 from rbe_501_so101.perception.cube_localizer import CubeLocalizationContext, CubePoseEstimate
 from rbe_501_so101.perception.geometry import Pose
@@ -90,14 +91,19 @@ def project_workspace_mask(
     env_cfg: PhysicalEnvironmentConfig,
     *,
     pan_base_xy: np.ndarray | None = None,
+    pan_xy: np.ndarray | None = None,
+    max_stack_height: int = 1,
 ) -> np.ndarray:
-    """Project the 3D swept pan-centered workspace sector (`table_z` to `table_z + cube_side`) to a uint8 mask."""
+    """Project the height-aware 3D pan-centered workspace sector to a uint8 mask."""
     h, w = frame.image.shape[:2]
     mask = np.zeros((h, w), dtype=np.uint8)
     proj = _CameraProjection.from_frame(frame, base_from_camera)
-    xy = _sector_boundary_xy(cv_cfg, env_cfg, pan_base_xy=pan_base_xy)
+    resolved_pan = pan_xy if pan_xy is not None else pan_base_xy
+    xy = _sector_boundary_xy(cv_cfg, env_cfg, pan_base_xy=resolved_pan)
+    height_mult = 1.0 if max_stack_height <= 1 else (float(max_stack_height) + 0.5)
+    top_z = table_z_base_m + height_mult * cube_side_m
     bot_px = np.round(proj.project(np.column_stack([xy, np.full(len(xy), table_z_base_m)]))).astype(np.int32)
-    top_px = np.round(proj.project(np.column_stack([xy, np.full(len(xy), table_z_base_m + cube_side_m)]))).astype(np.int32)
+    top_px = np.round(proj.project(np.column_stack([xy, np.full(len(xy), top_z)]))).astype(np.int32)
     cv2.fillPoly(mask, [bot_px], 255)
     cv2.fillPoly(mask, [top_px], 255)
     n = len(xy)
@@ -106,6 +112,19 @@ def project_workspace_mask(
         quad = np.array([bot_px[i], bot_px[j], top_px[j], top_px[i]], dtype=np.int32)
         cv2.fillConvexPoly(mask, quad, 255)
     return mask
+
+
+def workspace_roi_transform(workspace_mask: np.ndarray, *, pad_px: int = 0) -> RoiTransform:
+    """Build a typed `RoiTransform` tightly bounding `workspace_mask` plus optional padding."""
+    img_h, img_w = workspace_mask.shape[:2]
+    x, y, w, h = cv2.boundingRect(workspace_mask)
+    if w <= 0 or h <= 0:
+        return RoiTransform(x0=0, y0=0, width=img_w, height=img_h, full_width=img_w, full_height=img_h)
+    x0 = max(0, x - pad_px)
+    y0 = max(0, y - pad_px)
+    x1 = min(img_w, x + w + pad_px)
+    y1 = min(img_h, y + h + pad_px)
+    return RoiTransform(x0=x0, y0=y0, width=x1 - x0, height=y1 - y0, full_width=img_w, full_height=img_h)
 
 
 def _normalize_workspace_white_balance(

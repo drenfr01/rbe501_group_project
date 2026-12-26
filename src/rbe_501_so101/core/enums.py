@@ -68,7 +68,6 @@ class LoweringStatus(StrEnum):
     """State of the proprioceptive Guarded Move during `LOWER`."""
 
     DESCENDING = "descending"
-    RELAXING = "relaxing"
     READY_TO_RELEASE = "ready_to_release"
     TIMEOUT = "timeout"
 
@@ -127,6 +126,29 @@ class LocalizationSource(StrEnum):
     APRILTAG_PLANAR = "apriltag_planar"
     CV_CUBE_3D = "cv_cube_3d"
     SIM_GROUND_TRUTH = "sim_ground_truth"
+    YOLO_SEG = "yolo_seg"
+    GEMINI_ER = "gemini_er"
+
+
+class FailureCategory(StrEnum):
+    """Typed failure taxonomy for deterministic experiment and paper-table aggregation."""
+
+    NONE = "none"
+    CALIBRATION_DRIFT = "calibration_drift"
+    HARDWARE_PREFLIGHT = "hardware_preflight"
+    PERCEPTION_MISS = "perception_miss"
+    OOD_SILHOUETTE = "ood_silhouette"
+    HEIGHT_MISCLASS = "height_misclass"
+    ID_SWAP = "id_swap"
+    IK_UNREACHABLE = "ik_unreachable"
+    GRASP_MISS = "grasp_miss"
+    CARRY_SLIP = "carry_slip"
+    LOWER_TIMEOUT_HIGH = "lower_timeout_high"
+    JAW_OPEN_FAILED = "jaw_open_failed"
+    TOWER_TOPPLE = "tower_topple"
+    SAFETY_ABORT = "safety_abort"
+    VLM_INVALID_TOOL = "vlm_invalid_tool"
+    VLM_API_ERROR = "vlm_api_error"
 
 
 class ActionMode(StrEnum):

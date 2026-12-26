@@ -8,19 +8,22 @@ from collections.abc import Callable
 import numpy as np
 
 from rbe_501_so101.control.config import ResidualObsScaleConfig
+from rbe_501_so101.control.step_helpers import blend_ff_scale, target_ff_scale_for_phase
 from rbe_501_so101.core.config import ARM_DOF as ARM_DOF
 from rbe_501_so101.core.enums import ObsSchema, RlResidualPhase
-from rbe_501_so101.core.protocols import ResidualPolicy, ResidualShield
-from rbe_501_so101.core.types import RobotState, SafetyAbort, TrackingCommand
+from rbe_501_so101.core.protocols import ObservationBuilder, ResidualPolicy, ResidualShield
+from rbe_501_so101.core.types import ObsBuildInput, RobotState, SafetyAbort, TrackingCommand, TrackingContext
 
 _OBS_SCALES = ResidualObsScaleConfig()
-FRAME_DIM = ARM_DOF * 4  # qpos(5), qvel(5), q_cmd - qpos(5), last_residual_rad(5)
+FRAME_DIM = ARM_DOF * 4  # 20 per frame: qpos(5), qvel(5), q_cmd - qpos(5), last_residual_rad(5)
 ACTIVE_PHASES: tuple[RlResidualPhase, ...] = (
     RlResidualPhase.DESCEND,
     RlResidualPhase.LIFT,
     RlResidualPhase.CARRY,
     RlResidualPhase.LOWER,
 )
+# 19 current-step features: q_ref-qpos(5), g_ff(5), cart_err_m(3), phase_oh(4), progress(1), is_grasped(1).
+# With history_len=6, total observation length is 6 * 20 + 19 = 139 floats ("139D").
 CONTEXT_DIM = ARM_DOF * 2 + 3 + len(ACTIVE_PHASES) + 2
 
 # Fixed physical scales keep all 139 features stationary O(1) for off-policy SAC (no VecNormalize drift).
@@ -118,12 +121,15 @@ class ResidualSegmentTracker:
     def __init__(
         self,
         *,
-        pinch_fk: Callable[[np.ndarray], np.ndarray],
-        gravity_ff: Callable[[np.ndarray], np.ndarray],
+        pinch_fk: Callable[..., np.ndarray],
+        gravity_ff: Callable[..., np.ndarray],
         shield: ResidualShield,
-        obs_builder: RealPickPlaceObservationBuilder,
+        obs_builder: ObservationBuilder,
         arm_rate_rad: float,
         max_residual_rad: float,
+        policy: ResidualPolicy | None = None,
+        downward_ff_scale: float = 1.0,
+        ff_blend_steps: int = 3,
     ) -> None:
         self._pinch_fk = pinch_fk
         self._gravity_ff = gravity_ff
@@ -131,7 +137,14 @@ class ResidualSegmentTracker:
         self._obs_builder = obs_builder
         self._arm_rate_rad = float(arm_rate_rad)
         self._max_residual_rad = float(max_residual_rad)
+        self._policy = policy
+        self._downward_ff_scale = float(downward_ff_scale)
+        self._ff_blend_steps = max(1, int(ff_blend_steps))
         self._last_residual = np.zeros(ARM_DOF, dtype=float)
+        self._active_phase: str | None = None
+        self._phase_ff_from = 1.0
+        self._phase_ff_step = 0
+        self._current_ff_scale = 1.0
 
     @property
     def last_residual_rad(self) -> np.ndarray:
@@ -143,20 +156,44 @@ class ResidualSegmentTracker:
         """Dimension of observations produced by the underlying builder."""
         return self._obs_builder.obs_dim
 
+    @property
+    def current_ff_scale(self) -> float:
+        """Most recently applied blended gravity-FF scale."""
+        return self._current_ff_scale
+
     def reset(
         self,
-        qpos: np.ndarray,
-        q_cmd: np.ndarray,
+        qpos: np.ndarray | None = None,
+        q_cmd: np.ndarray | None = None,
         *,
         policy: ResidualPolicy | None = None,
     ) -> None:
-        """Reset last residual, observation frame history, and optional policy state."""
+        """Reset last residual, FF ramp state, observation frame history, and policy state."""
         self._last_residual = np.zeros(ARM_DOF, dtype=float)
-        self._obs_builder.reset(qpos, q_cmd)
-        if policy is not None:
-            reset_fn = getattr(policy, "reset", None)
+        self._active_phase = None
+        self._phase_ff_from = 1.0
+        self._phase_ff_step = 0
+        self._current_ff_scale = 1.0
+        q_arr = np.zeros(ARM_DOF, dtype=float) if qpos is None else qpos
+        cmd_arr = q_arr if q_cmd is None else q_cmd
+        self._obs_builder.reset(q_arr, cmd_arr)
+        active_policy = policy if policy is not None else self._policy
+        if active_policy is not None:
+            reset_fn = getattr(active_policy, "reset", None)
             if callable(reset_fn):
                 reset_fn()
+
+    def _ff_scale_for_step(self, phase: str) -> float:
+        """Compute smoothly blended gravity-FF scale for the current phase and step."""
+        target = target_ff_scale_for_phase(phase, self._downward_ff_scale)
+        if phase != self._active_phase:
+            self._phase_ff_from = self._current_ff_scale
+            self._active_phase = phase
+            self._phase_ff_step = 0
+        scale = blend_ff_scale(self._phase_ff_step, self._phase_ff_from, target, self._ff_blend_steps)
+        self._phase_ff_step += 1
+        self._current_ff_scale = scale
+        return scale
 
     def build_observation(
         self,
@@ -166,23 +203,28 @@ class ResidualSegmentTracker:
         phase: str,
         phase_progress: float,
         is_grasped: bool,
+        context: TrackingContext | None = None,
+        ff_scale: float | None = None,
     ) -> np.ndarray:
-        """Assemble the 139D hardware-observable vector for the current robot state and waypoint."""
-        q_ff = self._gravity_ff(q_ref)
+        """Assemble the hardware-observable vector for the current robot state and waypoint."""
+        scale = target_ff_scale_for_phase(phase, self._downward_ff_scale) if ff_scale is None else ff_scale
+        q_ff = np.asarray(self._gravity_ff(q_ref, scale=scale), dtype=float)
         g_ff = q_ff[:ARM_DOF] - q_ref[:ARM_DOF]
-        cart_err_m = self._pinch_fk(q_ref) - self._pinch_fk(state.qpos)
-        return self._obs_builder.build(
-            qpos=state.qpos,
-            qvel=state.qvel,
-            q_cmd=state.q_cmd,
-            last_residual_rad=self._last_residual,
+        pinch_actual = np.asarray(self._pinch_fk(state.qpos, held=is_grasped), dtype=float)
+        cart_err_m = np.asarray(self._pinch_fk(q_ref, held=is_grasped), dtype=float) - pinch_actual
+        step_in = ObsBuildInput(
+            state=state,
             q_ref=q_ref,
             g_ff=g_ff,
             cart_err_m=cart_err_m,
+            last_residual_rad=self._last_residual,
             phase=phase,
             phase_progress=phase_progress,
-            is_cube_grasped=is_grasped,
+            is_grasped=is_grasped,
+            pinch_z_actual_m=float(pinch_actual[2]),
+            context=context if context is not None else TrackingContext(),
         )
+        return self._obs_builder.build(step_in)
 
     def compute_step_from_action(
         self,
@@ -191,9 +233,11 @@ class ResidualSegmentTracker:
         q_ref: np.ndarray,
         action: np.ndarray | None,
         phase: str = "",
+        ff_scale: float | None = None,
     ) -> TrackingCommand:
         """Compute one rate-limited, safety-shielded arm delta from a normalized 5D action."""
-        q_ff = self._gravity_ff(q_ref)
+        scale = self._ff_scale_for_step(phase) if ff_scale is None else ff_scale
+        q_ff = np.asarray(self._gravity_ff(q_ref, scale=scale), dtype=float)
         if action is None:
             raw_res = np.zeros(ARM_DOF, dtype=float)
             applied_res = raw_res.copy()
@@ -225,19 +269,32 @@ class ResidualSegmentTracker:
         phase: str,
         phase_progress: float,
         is_grasped: bool,
-        policy: ResidualPolicy | None,
+        context: TrackingContext | None = None,
+        policy: ResidualPolicy | None = None,
     ) -> TrackingCommand:
-        """Query `policy` on the built 139D observation and return a rate-limited, shielded command."""
-        if policy is None:
-            return self.compute_step_from_action(state=state, q_ref=q_ref, action=None, phase=phase)
+        """Query injected (or override) `policy` only during active RL phases and return a safe command."""
+        ff_scale = self._ff_scale_for_step(phase)
+        active_policy = policy if policy is not None else self._policy
+        if active_policy is None or phase not in ACTIVE_PHASES:
+            return self.compute_step_from_action(
+                state=state, q_ref=q_ref, action=None, phase=phase, ff_scale=ff_scale
+            )
         obs = self.build_observation(
             state=state,
             q_ref=q_ref,
             phase=phase,
             phase_progress=phase_progress,
             is_grasped=is_grasped,
+            context=context,
+            ff_scale=ff_scale,
         )
-        return self.compute_step_from_action(state=state, q_ref=q_ref, action=policy.predict(obs), phase=phase)
+        return self.compute_step_from_action(
+            state=state,
+            q_ref=q_ref,
+            action=active_policy.predict(obs),
+            phase=phase,
+            ff_scale=ff_scale,
+        )
 
 
 def _pack_frame(q: np.ndarray, qd: np.ndarray, cmd: np.ndarray, res: np.ndarray) -> np.ndarray:

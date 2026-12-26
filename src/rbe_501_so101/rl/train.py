@@ -129,18 +129,13 @@ def train_task_sac(
     max_residual_rad: float,
     train_cfg: TaskTrainConfig = TaskTrainConfig(),
     calibration_provenance: dict[str, Any] | None = None,
+    max_stack_level: int = 1,
+    downward_ff_scale: float = 1.0,
+    held_jaw_offset_m: float = 0.0,
+    control_dt_s: float = 1.0 / 30.0,
 ) -> tuple[TaskPolicyRepository, TaskEvalSummary]:
     """Train SAC on any manipulation task using an injected picklable `env_factory`."""
     repo = TaskPolicyRepository(Path(run_dir))
-    repo.save_metadata(
-        task=task_name,
-        obs_schema=obs_schema,
-        obs_dim=obs_dim,
-        history_len=history_len,
-        max_residual_rad=max_residual_rad,
-        calibration_provenance=calibration_provenance,
-        extra={"total_timesteps": train_cfg.total_timesteps, "seed": train_cfg.seed},
-    )
 
     factories = [_MonitorEnvFactory(env_factory(train_cfg.seed + i)) for i in range(train_cfg.n_envs)]
     vec_cls = SubprocVecEnv if (train_cfg.use_subproc and train_cfg.n_envs > 1) else DummyVecEnv
@@ -170,6 +165,20 @@ def train_task_sac(
         model.learn(total_timesteps=train_cfg.total_timesteps)
         repo.save_checkpoint(model, vec_env, tag="final")
         repo.save_checkpoint(model, vec_env, tag="best")
+        repo.save_metadata(
+            task=task_name,
+            obs_schema=obs_schema,
+            obs_dim=obs_dim,
+            history_len=history_len,
+            max_residual_rad=max_residual_rad,
+            calibration_provenance=calibration_provenance,
+            extra={"total_timesteps": train_cfg.total_timesteps, "seed": train_cfg.seed},
+            max_stack_level=max_stack_level,
+            downward_ff_scale=downward_ff_scale,
+            held_jaw_offset_m=held_jaw_offset_m,
+            control_dt_s=control_dt_s,
+            vecnormalize_sha256=repo.vec_norm_sha256("best"),
+        )
     finally:
         vec_env.close()
 

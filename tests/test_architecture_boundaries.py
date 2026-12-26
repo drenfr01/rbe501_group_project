@@ -10,7 +10,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SRC_PKG = PROJECT_ROOT / "src" / "rbe_501_so101"
 
 FORBIDDEN_CORE_THIRD_PARTY: frozenset[str] = frozenset(
-    {"mujoco", "cv2", "torch", "stable_baselines3", "lerobot", "gymnasium"}
+    {"mujoco", "cv2", "torch", "stable_baselines3", "lerobot", "gymnasium", "scipy", "ultralytics", "google", "PIL"}
 )
 
 # Transitional `config` module at root re-exports domain configs for legacy callers.
@@ -20,6 +20,8 @@ ALLOWED_LAYER_IMPORTS: dict[str, frozenset[str]] = {
     "calibration": frozenset({"core", "kinematics", "config"}),
     "safety": frozenset({"core", "kinematics", "config"}),
     "perception": frozenset({"core", "config"}),
+    "agents": frozenset({"core", "config"}),
+    "cloud": frozenset({"core", "config"}),
     "planning": frozenset({"core", "kinematics", "config"}),
     "control": frozenset({"core", "kinematics", "config"}),
     "backends": frozenset({"core", "kinematics", "config"}),
@@ -34,6 +36,8 @@ ALLOWED_LAYER_IMPORTS: dict[str, frozenset[str]] = {
             "calibration",
             "safety",
             "perception",
+            "agents",
+            "cloud",
             "planning",
             "control",
             "backends",

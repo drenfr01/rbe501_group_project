@@ -16,13 +16,15 @@ from rbe_501_so101.config import (
     PhysicalEnvironmentConfig,
     PhysicalPickPlaceConfig,
 )
+from rbe_501_so101.control.obs_builders import PickPlaceObsBuilder, StackingObsBuilder
 from rbe_501_so101.control.residual_tracker import (
     ACTIVE_PHASES,
     ARM_DOF,
-    RealPickPlaceObservationBuilder,
     ResidualSegmentTracker,
 )
+from rbe_501_so101.control.step_helpers import zero_stress_relax_delta
 from rbe_501_so101.core.geometry import Pose
+from rbe_501_so101.core.protocols import ObservationBuilder
 from rbe_501_so101.core.types import (
     CollisionScene,
     HeldObjectSpec,
@@ -31,6 +33,7 @@ from rbe_501_so101.core.types import (
     PlannedSegment,
     PlanningError,
     RobotState,
+    TrackingContext,
     TransferPlan,
 )
 from rbe_501_so101.kinematics.geometry import GripperFrameSpec, RobotGeometry
@@ -90,7 +93,11 @@ class SO101StackRealEnv(gym.Env):
         self._geom = RobotGeometry.from_model(
             nominal_model,
             self._sim_cfg,
-            gripper=GripperFrameSpec(site_name=self._sim_cfg.tcp_site, pinch_clearance_m=gripper_cfg.pinch_clearance_m),
+            gripper=GripperFrameSpec(
+                site_name=self._sim_cfg.tcp_site,
+                pinch_clearance_m=gripper_cfg.pinch_clearance_m,
+                held_jaw_offset_m=pp_cfg.feedforward_grasp.held_jaw_offset_m,
+            ),
         )
         self._pan_xy = self._geom.pan_axis_xy_world_m
         self._safety = SafetyMonitor(
@@ -110,7 +117,12 @@ class SO101StackRealEnv(gym.Env):
             model=nominal_model,
             ids=nominal_ids,
         )
-        self._obs_builder = RealPickPlaceObservationBuilder(rl_cfg.history_len)
+        obs_builder: ObservationBuilder = (
+            StackingObsBuilder(rl_cfg.history_len, max_stack_level=rl_cfg.max_stack_level)
+            if rl_cfg.obs_schema == OBS_SCHEMA_STACK_V1
+            else PickPlaceObsBuilder(rl_cfg.history_len)
+        )
+        self._obs_builder = obs_builder
         self._shield = ResidualSafetyShield(self._safety, joint_limits=self._backend.joint_limits())
         self._tracker = ResidualSegmentTracker(
             pinch_fk=self._planner.pinch_forward,
@@ -119,9 +131,14 @@ class SO101StackRealEnv(gym.Env):
             obs_builder=self._obs_builder,
             arm_rate_rad=pp_cfg.arm_rate_rad,
             max_residual_rad=rl_cfg.max_residual_rad,
+            downward_ff_scale=pp_cfg.feedforward_grasp.downward_gravity_ff_scale,
+            ff_blend_steps=pp_cfg.feedforward_grasp.ff_blend_steps,
         )
         self._open_rad = math.radians(gripper_cfg.open_deg)
         self._grasp_rad = math.radians(gripper_cfg.close_deg)
+        jaw_travel_steps = math.ceil(abs(self._open_rad - self._grasp_rad) / max(pp_cfg.gripper_rate_rad, 1e-6))
+        self._close_steps = max(30, jaw_travel_steps + pp_cfg.grasp_settle_steps)
+        self._open_steps = max(20, jaw_travel_steps + pp_cfg.release_settle_steps)
 
         self.observation_space = spaces.Box(-np.inf, np.inf, shape=(rl_cfg.obs_dim,), dtype=np.float32)
         self.action_space = spaces.Box(-1.0, 1.0, shape=(ARM_DOF,), dtype=np.float32)
@@ -312,7 +329,12 @@ class SO101StackRealEnv(gym.Env):
         assert self._state is not None
         c = self._rl_cfg
         q_err = float(np.linalg.norm(self._state.qpos[:ARM_DOF] - q_ref[:ARM_DOF]))
-        p_err = float(np.linalg.norm(self._planner.pinch_forward(self._state.qpos) - self._planner.pinch_forward(q_ref)))
+        p_err = float(
+            np.linalg.norm(
+                self._planner.pinch_forward(self._state.qpos, held=self._grasped)
+                - self._planner.pinch_forward(q_ref, held=self._grasped)
+            )
+        )
         r_track = c.w_joint_track * math.exp(-q_err / c.joint_track_scale_rad) + c.w_cart_track * math.exp(
             -p_err / c.cart_track_scale_m
         )
@@ -362,8 +384,9 @@ class SO101StackRealEnv(gym.Env):
         """Close jaw on `cube_1`, confirm physical grasp, and update `CollisionScene`."""
         assert self._state is not None
         q_hold = self._segments["descend"].waypoints_q[-1]
-        for _ in range(30):
-            q_ff = self._planner.apply_gravity_ff(q_hold)
+        ff_scale = self._pp_cfg.feedforward_grasp.downward_gravity_ff_scale
+        for _ in range(self._close_steps):
+            q_ff = self._planner.apply_gravity_ff(q_hold, scale=ff_scale)
             delta = np.clip(q_ff[:ARM_DOF] - self._state.q_cmd[:ARM_DOF], -self._pp_cfg.arm_rate_rad, self._pp_cfg.arm_rate_rad)
             self._backend.apply_delta(delta)
             self._backend.set_gripper_rad(self._grasp_rad)
@@ -380,14 +403,14 @@ class SO101StackRealEnv(gym.Env):
         assert self._state is not None and self._plan is not None and self._plan.transfer.place is not None
         # Zero-stress relax
         for _ in range(self._pp_cfg.relax_steps):
-            delta = np.clip(self._state.qpos[:ARM_DOF] - self._state.q_cmd[:ARM_DOF], -self._pp_cfg.arm_rate_rad, self._pp_cfg.arm_rate_rad)
+            delta = zero_stress_relax_delta(self._state.qpos[:ARM_DOF], self._state.q_cmd[:ARM_DOF], self._pp_cfg.arm_rate_rad)
             self._backend.apply_delta(delta)
             self._backend.set_gripper_rad(self._grasp_rad)
             self._state = self._backend.step()
             self._update_base_shift()
         # Open jaw
         arm_hold = self._state.q_cmd[:ARM_DOF].copy()
-        for _ in range(20):
+        for _ in range(self._open_steps):
             delta = np.clip(arm_hold - self._state.q_cmd[:ARM_DOF], -self._pp_cfg.arm_rate_rad, self._pp_cfg.arm_rate_rad)
             self._backend.apply_delta(delta)
             self._backend.set_gripper_rad(self._open_rad)
@@ -424,28 +447,23 @@ class SO101StackRealEnv(gym.Env):
         return True, float(bonus)
 
     def _current_obs(self) -> np.ndarray:
-        """Build canonical 139D obs or opt-in 141D `stack_v1` obs."""
+        """Build canonical 139D obs or opt-in 141D `stack_v1` obs via shared `ObservationBuilder`."""
         assert self._state is not None and self._plan is not None
         phase = ACTIVE_PHASES[min(self._phase_idx, len(ACTIVE_PHASES) - 1)]
         seg = self._segments[phase]
         q_ref = self._current_waypoint()
         progress = float(self._wp_idx / max(len(seg.waypoints_q) - 1, 1))
-        base_obs = self._tracker.build_observation(
+        support_top_z = self._env_cfg.table_z_world_m + self._plan.target_level * self._env_cfg.cube_side_m
+        ctx = TrackingContext(support_top_z_m=support_top_z, target_level=self._plan.target_level)
+        return self._tracker.build_observation(
             state=self._state,
             q_ref=q_ref,
             phase=phase,
             phase_progress=progress,
             is_grasped=self._grasped,
+            context=ctx,
+            ff_scale=self._tracker.current_ff_scale,
         )
-        if self._rl_cfg.obs_schema != OBS_SCHEMA_STACK_V1:
-            return base_obs
-        support_top_z = self._env_cfg.table_z_world_m + self._plan.target_level * self._env_cfg.cube_side_m
-        z_above = float(self._planner.pinch_forward(self._state.qpos)[2]) - support_top_z
-        extra = np.array(
-            [float(self._plan.target_level) / max(self._rl_cfg.max_stack_level, 1), z_above / 0.10],
-            dtype=np.float32,
-        )
-        return np.concatenate([base_obs, extra]).astype(np.float32)
 
     def _build_info(self) -> dict[str, Any]:
         mean_alpha = float(np.mean(self._shield_alphas)) if self._shield_alphas else 1.0

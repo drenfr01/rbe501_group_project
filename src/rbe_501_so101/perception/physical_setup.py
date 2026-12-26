@@ -12,6 +12,7 @@ from rbe_501_so101.core.calibration_models import (
     parse_physical_setup_record,
 )
 from rbe_501_so101.core.config import MEASURED_SETUP_STATUS
+from rbe_501_so101.core.geometry import Pose
 from rbe_501_so101.perception.calibration import Calibration, CalibrationRepository
 from rbe_501_so101.perception.localization import LocalizationConfig
 from rbe_501_so101.perception.planar import PlaneConfig
@@ -28,6 +29,7 @@ class PhysicalSetup:
     plane: PlaneConfig
     sizes: dict[int, float]
     fps: float
+    base_from_camera: Pose | None = None
 
     @classmethod
     def load(cls, path: Path, anchor_mode: str = "primary") -> PhysicalSetup:
@@ -69,4 +71,4 @@ class PhysicalSetup:
             anchor_mode=anchor_mode,
             destination_black_m=sizes[7],
         )
-        return cls(calibration, cfg, plane, sizes, float(setup_cfg.fps))
+        return cls(calibration, cfg, plane, sizes, float(setup_cfg.fps), base_from_camera=setup_cfg.base_from_camera)

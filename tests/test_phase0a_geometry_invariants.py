@@ -406,7 +406,7 @@ def test_world_model_collision_scene_invariant_to_robot_mount_shift() -> None:
             for cid, fp in world_poses.items()
         )
         obs = SceneObservation(mount_dets, {}, FramePose(FrameId.ROBOT_MOUNT, Pose.identity()), (0, 6), 0.0)
-        scene = WorldModel().with_observation(obs).mark_picked("cube_2").to_collision_scene(converter=converter)
+        scene = WorldModel().with_observation(obs, converter=converter).mark_picked("cube_2").to_collision_scene()
         assert scene.held_object is not None and scene.held_object.object_id == "cube_2"
         assert len(scene.static_obstacles) == len(ref_scene.static_obstacles)
         for box in scene.static_obstacles:

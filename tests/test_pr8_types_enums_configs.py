@@ -593,10 +593,8 @@ def test_30hz_control_loop_timing_regression() -> None:
     """1,000 ticks of `ResidualSegmentTracker.compute_step()` must stay well below the 33.3 ms 30 Hz budget."""
     import time
 
-    from rbe_501_so101.control.residual_tracker import (
-        RealPickPlaceObservationBuilder,
-        ResidualSegmentTracker,
-    )
+    from rbe_501_so101.control.obs_builders import PickPlaceObsBuilder
+    from rbe_501_so101.control.residual_tracker import ResidualSegmentTracker
     from rbe_501_so101.core.enums import RlResidualPhase
     from rbe_501_so101.core.types import RobotState
 
@@ -617,10 +615,10 @@ def test_30hz_control_loop_timing_regression() -> None:
             return residual_arm_rad, 1.0
 
     tracker = ResidualSegmentTracker(
-        pinch_fk=lambda q: np.array([float(q[0]) * 0.1, float(q[1]) * 0.1, 0.50], dtype=float),
-        gravity_ff=lambda q: q,
+        pinch_fk=lambda q, *, held=False: np.array([float(q[0]) * 0.1, float(q[1]) * 0.1, 0.50], dtype=float),
+        gravity_ff=lambda q, *, scale=1.0: q,
         shield=_PassThroughShield(),
-        obs_builder=RealPickPlaceObservationBuilder(history_len=6),
+        obs_builder=PickPlaceObsBuilder(history_len=6),
         arm_rate_rad=0.025,
         max_residual_rad=0.10,
     )

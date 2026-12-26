@@ -199,11 +199,11 @@ def test_realistic_scene_backend_and_sim_scene_observer() -> None:
         assert isinstance(observer, SceneObserver)
         obs = observer.capture()
         assert len(obs.objects) == 2
-        assert obs.object("cube_0").pose.frame is FrameId.ROBOT_MOUNT
+        assert obs.object("cube_0").pose.frame is FrameId.WORLD
         assert obs.object("cube_0").stack_level == 0
         assert obs.object("cube_1").stack_level == 1
         assert "destination" in obs.zones
-        assert obs.zones["destination"].frame is FrameId.ROBOT_MOUNT
+        assert obs.zones["destination"].frame is FrameId.WORLD
     finally:
         backend.close()
 
@@ -245,12 +245,14 @@ def test_multi_object_apriltag_perception_with_world_model_prior_and_optional_de
         _project_square_detection(6, anchor_b, base_from_cam, intrinsic, 0.050),
         _project_square_detection(2, cube1_top, base_from_cam, intrinsic, 0.020),
     ]
-    # WorldModel prior knows cube_0 is at (0.22, -0.04) on table -> guides cube_1 to stack_level=1!
+    # WorldModel prior knows cube_0 is at (0.22, -0.04) in ROBOT_MOUNT -> converted to WORLD.
+    converter = FrameConverter.from_mount_position((-0.20, 0.0, 0.4775))
+    table_z_world = 0.4775 + table_z
     prior_obs = SceneObservation(
         objects=(
             DetectedObject(
                 object_id="cube_0",
-                pose=FramePose(FrameId.ROBOT_MOUNT, Pose.euler_z(0.15, [0.22, -0.04, table_z + side / 2.0])),
+                pose=converter.to_world(FramePose(FrameId.ROBOT_MOUNT, Pose.euler_z(0.15, [0.22, -0.04, table_z + side / 2.0]))),
                 side_m=side,
                 source="apriltag_planar",
                 confidence=1.0,
@@ -258,20 +260,21 @@ def test_multi_object_apriltag_perception_with_world_model_prior_and_optional_de
             ),
         ),
         zones={},
-        base_from_camera=FramePose(FrameId.ROBOT_MOUNT, base_from_cam),
+        base_from_camera=converter.to_world(FramePose(FrameId.ROBOT_MOUNT, base_from_cam)),
         anchor_ids=(0, 6),
         timestamp_s=0.0,
     )
     prior_world = WorldModel().with_observation(prior_obs)
 
     multi_loc = MultiObjectLocalizer((AprilTagMultiObjectLocalizer(plane_cfg),))
-    planar = PlanarLocalizer(loc_cfg, plane_cfg, require_destination=False)
+    planar = PlanarLocalizer(loc_cfg, plane_cfg, require_destination=False, converter=converter)
     obs = planar.observe_frame(frame, detections, object_specs=specs, multi_localizer=multi_loc, prior=prior_world)
     assert "destination" not in obs.zones
     det1 = obs.object("cube_1")
+    assert det1.pose.frame is FrameId.WORLD
     assert det1.stack_level == 1
-    np.testing.assert_allclose(det1.pose.position[:2], [0.22, -0.04], atol=0.002)
-    assert abs(det1.pose.position[2] - (table_z + 1.5 * side)) < 0.002
+    np.testing.assert_allclose(det1.pose.position[:2], [0.02, -0.04], atol=0.002)
+    assert abs(det1.pose.position[2] - (table_z_world + 1.5 * side)) < 0.002
 
     # Also test StationaryObservationCapturer aggregation and spread validation.
     class _StaticObsSource:
@@ -391,17 +394,18 @@ def test_multi_color_cube_localizer_detects_distinct_cubes_from_rgb() -> None:
     )
     ctx = MultiObjectLocalizationContext(
         frame=frame,
-        base_from_camera=base_from_camera,
-        detections=(),
+        world_from_camera=base_from_camera,
+        detections={},
         object_specs=specs,
-        table_z_base_m=table_z,
+        table_z_world_m=table_z,
         prior=None,
     )
     from rbe_501_so101.config import CubeCvConfig
 
-    found = MultiColorCubeLocalizer(base_cv_cfg=CubeCvConfig(include_top_face=True)).localize_all(
-        ctx, frozenset({"cube_0", "cube_1"})
-    )
+    found = MultiColorCubeLocalizer(
+        base_cv_cfg=CubeCvConfig(include_top_face=True),
+        pan_world_xy=np.array([0.0388353, 0.0]),
+    ).localize_all(ctx, frozenset({"cube_0", "cube_1"}))
     assert set(found.keys()) == {"cube_0", "cube_1"}
     assert np.linalg.norm(found["cube_0"].pose.pose.position[:2] - np.array([0.25, -0.05])) < 0.008
     assert np.linalg.norm(found["cube_1"].pose.pose.position[:2] - np.array([0.25, 0.05])) < 0.008

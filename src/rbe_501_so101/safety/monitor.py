@@ -236,6 +236,10 @@ class SafetyMonitor:
         if self._consecutive_overruns >= self._cfg.max_consecutive_overruns:
             raise SafetyAbort(f"{self._consecutive_overruns} consecutive control-loop overruns")
 
+    def reset_timing(self) -> None:
+        """Clear consecutive control-loop overrun counter after an intentional pause."""
+        self._consecutive_overruns = 0
+
 
 def _build_geom_local_box(model: mujoco.MjModel, geom_id: int) -> _GeomLocalBox:
     """Compute tight local AABB `(center, half_extents)` for one MuJoCo geom."""

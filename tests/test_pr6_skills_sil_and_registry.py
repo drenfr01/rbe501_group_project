@@ -154,8 +154,10 @@ class _FakeTracker:
         phase: str,
         phase_progress: float,
         is_grasped: bool,
-        policy: Any,
+        context: Any = None,
+        policy: Any = None,
     ) -> TrackingCommand:
+        del phase_progress, is_grasped, context, policy
         self.calls.append(phase)
         delta = np.clip(q_ref[:5] - state.q_cmd[:5], -0.1, 0.1)
         z = np.zeros(5, dtype=float)
@@ -180,6 +182,10 @@ class _FakeGraspGuard:
     def check_retained(self, measured_pct: float) -> bool:
         return self._retained
 
+    def is_holding(self, measured_pct: float) -> bool:
+        del measured_pct
+        return False
+
 
 class _FakeLowering:
     def __init__(self, target_rest_z_m: float) -> None:
@@ -199,8 +205,6 @@ class _FakeLowering:
         self.ticks += 1
         if self.ticks == 1:
             return LoweringDecision(LoweringStatus.DESCENDING, z_cmd_m - 0.005)
-        if self.ticks == 2:
-            return LoweringDecision(LoweringStatus.RELAXING, z_actual_m, "calibrated_floor")
         return LoweringDecision(LoweringStatus.READY_TO_RELEASE, z_actual_m, "calibrated_floor")
 
 
@@ -222,16 +226,27 @@ class _FakePlanner:
         self._dest = dest_xyz.copy()
         self.last_support_id: str | None = None
 
-    def pinch_forward(self, q: np.ndarray) -> np.ndarray:
+    def pinch_forward(self, q: np.ndarray, *, held: bool = False) -> np.ndarray:
+        del q, held
         return np.array([self._dest[0], self._dest[1], 0.50], dtype=float)
 
     def tcp_pose(self, q: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         return self.pinch_forward(q), np.eye(3)
 
-    def apply_gravity_ff(self, q_ref: np.ndarray) -> np.ndarray:
+    def apply_gravity_ff(self, q_ref: np.ndarray, *, scale: float = 1.0) -> np.ndarray:
+        del scale
         return np.asarray(q_ref, dtype=float).copy()
 
-    def solve_cartesian_q(self, xyz: np.ndarray, jaw_axis: np.ndarray, q_seed: np.ndarray, gripper_rad: float) -> np.ndarray:
+    def solve_cartesian_q(
+        self,
+        xyz: np.ndarray,
+        jaw_axis: np.ndarray,
+        q_seed: np.ndarray,
+        gripper_rad: float,
+        *,
+        held: bool = False,
+    ) -> np.ndarray:
+        del xyz, jaw_axis, held
         q = q_seed.copy()
         q[5] = gripper_rad
         return q
@@ -397,7 +412,9 @@ def _make_skill_ctx(
     cube_world = converter.to_world(obs_list[0].object("cube_0").pose).pose.position
     dest_world = converter.to_world(obs_list[0].zones["destination"]).pose.position
     planner = _FakePlanner(cube_world, dest_world)
-    cfg = SkillConfig(close_steps=2, open_steps=2, settle_steps=1, hold_steps=2)
+    cfg = SkillConfig(close_steps=12, open_steps=12, settle_steps=1, hold_steps=2)
+
+    from rbe_501_so101.tasks.skills.lowering import GuardedLoweringStrategy
 
     ctx = SkillContext(
         backend=backend,
@@ -411,6 +428,7 @@ def _make_skill_ctx(
         abort=abort,
         converter=converter,
         config=cfg,
+        lowering_strategy=GuardedLoweringStrategy(),
     )
     park = ParkSkill()
     observe = ObserveSkill(park=park)

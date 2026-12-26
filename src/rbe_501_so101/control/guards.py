@@ -107,9 +107,13 @@ class PhysicalGraspGuard:
             self._miss_streak = 0
         return self._miss_streak < self._cfg.slip_confirm_steps
 
+    def is_holding(self, measured_pct: float) -> bool:
+        """Return True iff `measured_pct` lies inside the calibrated held-cube window."""
+        return bool(self._cal.is_cube_grasped(measured_pct))
+
 
 class GuardedLoweringController:
-    """Guarded Move lowering: no Z integral windup, guard-window stall detection, zero-stress relax."""
+    """Pure proprioceptive touchdown detector (no internal relax state machine)."""
 
     def __init__(self, target_rest_z_m: float, cfg: _LoweringParams) -> None:
         self._rest_z = float(target_rest_z_m)
@@ -118,9 +122,6 @@ class GuardedLoweringController:
         self._floor_z = self._rest_z + cfg.lower_floor_margin_m
         self._steps = 0
         self._stall_streak = 0
-        self._relax_ticks = 0
-        self._relaxing = False
-        self._trigger_reason: TouchdownTrigger = TouchdownTrigger.NONE
 
     def step(
         self,
@@ -130,12 +131,10 @@ class GuardedLoweringController:
         *,
         z_eff_cmd_m: float | None = None,
     ) -> LoweringDecision:
-        """Advance one guarded-lowering tick and report whether to descend, relax, or release."""
+        """Advance one guarded-lowering tick and report `DESCENDING`, `READY_TO_RELEASE`, or `TIMEOUT`."""
         self._steps += 1
         if self._steps > self._cfg.lower_max_steps:
             return LoweringDecision(LoweringStatus.TIMEOUT, z_cmd_m, TouchdownTrigger.LOWER_TIMEOUT)
-        if self._relaxing:
-            return self._step_relax(z_actual_m)
         eff_cmd = float(z_cmd_m if z_eff_cmd_m is None else z_eff_cmd_m)
         ff_offset = max(0.0, eff_cmd - float(z_cmd_m))
         if z_actual_m <= self._guard_top_z + ff_offset:
@@ -150,29 +149,11 @@ class GuardedLoweringController:
         """Handle guarded-window touchdown detection, stall hold, or incremental descent."""
         trigger = self._check_touchdown(z_cmd_m, z_eff_cmd_m, z_actual_m, max_arm_speed_rad_s)
         if trigger is not TouchdownTrigger.NONE:
-            return self._enter_relax(z_actual_m, trigger)
+            return LoweringDecision(LoweringStatus.READY_TO_RELEASE, z_actual_m, trigger)
         if self._stall_streak > 0:
             return LoweringDecision(LoweringStatus.DESCENDING, float(z_cmd_m))
         next_z = max(self._floor_z, float(z_cmd_m) - self._cfg.lower_step_m)
         return LoweringDecision(LoweringStatus.DESCENDING, next_z)
-
-    def _enter_relax(self, z_actual_m: float, trigger: TouchdownTrigger) -> LoweringDecision:
-        """Transition into zero-stress relax phase on the first detected touchdown tick."""
-        self._relaxing = True
-        self._relax_ticks = 1
-        self._trigger_reason = trigger
-        status = LoweringStatus.READY_TO_RELEASE if self._relax_ticks >= self._cfg.relax_steps else LoweringStatus.RELAXING
-        return LoweringDecision(status, z_actual_m, trigger)
-
-    def _step_relax(self, z_actual_m: float) -> LoweringDecision:
-        """Hold zero-stress pose (`q_cmd <- q_actual`) for `relax_steps` ticks before release."""
-        self._relax_ticks += 1
-        status = (
-            LoweringStatus.READY_TO_RELEASE
-            if self._relax_ticks >= self._cfg.relax_steps
-            else LoweringStatus.RELAXING
-        )
-        return LoweringDecision(status, z_actual_m, self._trigger_reason)
 
     def _check_touchdown(
         self, z_cmd_m: float, z_eff_cmd_m: float, z_actual_m: float, max_arm_speed_rad_s: float

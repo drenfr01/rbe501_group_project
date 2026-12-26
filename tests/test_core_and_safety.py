@@ -42,7 +42,7 @@ def test_frame_pose_and_converter_round_trip_and_frame_safety() -> None:
 
 def test_world_model_lifecycle_and_collision_scene_generation() -> None:
     """`WorldModel` tracks observe -> pick -> place transitions and builds `CollisionScene`."""
-    from rbe_501_so101.core.geometry import FrameId, FramePose, Pose
+    from rbe_501_so101.core.geometry import FrameConverter, FrameId, FramePose, Pose
     from rbe_501_so101.core.types import (
         DetectedObject,
         ObjectStatus,
@@ -75,7 +75,7 @@ def test_world_model_lifecycle_and_collision_scene_generation() -> None:
     with pytest.raises(KeyError):
         obs.object("missing_cube")
 
-    world = WorldModel().with_observation(obs)
+    world = WorldModel().with_observation(obs, converter=FrameConverter.from_mount_position((-0.20, 0.0, 0.4775)))
     assert set(world.objects) == {"cube_0", "cube_1"}
     assert world.objects["cube_0"].status is ObjectStatus.ON_TABLE
     assert world.held_object_id is None
@@ -93,7 +93,7 @@ def test_world_model_lifecycle_and_collision_scene_generation() -> None:
     assert scene_exempt.active_obstacles() == ()
 
     # Place cube_1 onto cube_0 -> stacked status, no held object
-    stacked_pose = FramePose(FrameId.ROBOT_MOUNT, Pose.euler_z(0.0, [0.20, 0.0, 0.0430]))
+    stacked_pose = FramePose(FrameId.WORLD, Pose.euler_z(0.0, [0.0, 0.0, 0.52]))
     world_placed = world_picked.mark_placed("cube_1", stacked_pose, support_id="cube_0")
     assert world_placed.held_object_id is None
     assert world_placed.objects["cube_1"].status is ObjectStatus.STACKED
@@ -224,13 +224,14 @@ def test_app_registry_and_picklable_env_factory() -> None:
 
 
 def test_world_model_error_and_occlusion_edge_cases() -> None:
-    """`WorldModel` rejects unknown picks/places and omits occluded objects from `CollisionScene`."""
+    """`WorldModel` rejects unknown picks/places and keeps occluded objects in `CollisionScene`."""
     from rbe_501_so101.core.geometry import FrameConverter, FrameId, FramePose, Pose
     from rbe_501_so101.core.types import ObjectState, ObjectStatus, TrackedObject, WorldModel
 
     conv = FrameConverter.from_mount_position((-0.20, 0.0, 0.4775))
-    fp = FramePose(FrameId.ROBOT_MOUNT, Pose.of(np.eye(3), [0.20, 0.0, 0.0]))
-    assert conv.to_world(fp).position == pytest.approx([0.0, 0.0, 0.4775])
+    fp_mount = FramePose(FrameId.ROBOT_MOUNT, Pose.of(np.eye(3), [0.20, 0.0, 0.0]))
+    fp_world = conv.to_world(fp_mount)
+    assert fp_world.position == pytest.approx([0.0, 0.0, 0.4775])
 
     obj_state = ObjectState(p_s=np.array([0.0, 0.0, 0.55]), rest_z=0.49, mass_kg=0.05)
     assert obj_state.lift_m == pytest.approx(0.06)
@@ -239,17 +240,17 @@ def test_world_model_error_and_occlusion_edge_cases() -> None:
         objects={
             "hidden": TrackedObject(
                 object_id="hidden",
-                pose=fp,
+                pose=fp_world,
                 side_m=0.0254,
                 status=ObjectStatus.OCCLUDED,
             )
         }
     )
-    assert world.to_collision_scene().static_obstacles == ()
+    assert tuple(o.object_id for o in world.to_collision_scene().static_obstacles) == ("hidden",)
     with pytest.raises(KeyError):
         world.mark_picked("ghost")
     with pytest.raises(KeyError):
-        world.mark_placed("ghost", fp, support_id=None)
+        world.mark_placed("ghost", fp_world, support_id=None)
 
 
 def test_robot_calibration_bundle_validate_consistency_checks() -> None:

@@ -12,21 +12,31 @@ import numpy as np
 from rbe_501_so101.core.geometry import FramePose, Pose
 from rbe_501_so101.core.types import (
     AnomalyStepInput,
+    AssociationOutcome,
     CollisionScene,
+    DetectedObject,
     GraspState,
     JointLimits,
     LoweringDecision,
     MotorSettings,
     MotorStatus,
+    ObjectMask,
     ObjectState,
+    ObsBuildInput,
     PickPlan,
     PlacePlan,
     PlannedSegment,
+    PlannerDecision,
     RobotState,
+    RoiTransform,
     RungMode,
+    SceneImage,
     SceneObservation,
     TaskTrialResult,
+    ToolSpec,
+    TrackedObject,
     TrackingCommand,
+    TrackingContext,
     TransferPlan,
     WorldModel,
 )
@@ -236,6 +246,10 @@ class HardwareCapabilities(Protocol):
         """Smoothly ramp all joints to `goal_q_rad` under safety checks."""
         ...
 
+    def reset_control_clock(self) -> None:
+        """Reset monotonic loop deadline, velocity baseline, and overrun streak after pauses."""
+        ...
+
 
 @runtime_checkable
 class GraspHardwareBackend(RobotBackend, HardwareCapabilities, Protocol):
@@ -268,6 +282,10 @@ class SafetyChecker(Protocol):
 
     def record_timing(self, overran: bool) -> None:
         """Track consecutive control-loop overruns and abort at threshold."""
+        ...
+
+    def reset_timing(self) -> None:
+        """Reset consecutive overrun counter after an intentional stationary pause."""
         ...
 
 
@@ -347,16 +365,16 @@ class SceneObserver(Protocol):
 class MotionPlanner(Protocol):
     """Pre-plans and safety-verifies manipulation trajectories before motion."""
 
-    def pinch_forward(self, q: np.ndarray) -> np.ndarray:
-        """World-frame pinch-point XYZ (m) for joint configuration `q`."""
+    def pinch_forward(self, q: np.ndarray, *, held: bool = False) -> np.ndarray:
+        """World-frame pinch-point XYZ (m) for joint configuration `q` (`held=True` uses closed-jaw frame)."""
         ...
 
     def tcp_pose(self, q: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """World-frame `(position_m, rotation_3x3)` of the TCP site."""
         ...
 
-    def apply_gravity_ff(self, q_ref: np.ndarray) -> np.ndarray:
-        """Add bounded static gravity feedforward (`torque / kp`) to arm joints."""
+    def apply_gravity_ff(self, q_ref: np.ndarray, *, scale: float = 1.0) -> np.ndarray:
+        """Add bounded static gravity feedforward (`scale * torque / kp`) to arm joints."""
         ...
 
     def solve_cartesian_q(
@@ -365,6 +383,8 @@ class MotionPlanner(Protocol):
         jaw_axis_world: np.ndarray,
         q_seed: np.ndarray,
         gripper_rad: float,
+        *,
+        held: bool = False,
     ) -> np.ndarray:
         """Solve one Cartesian top-down pinch target from `q_seed`."""
         ...
@@ -466,9 +486,106 @@ class SegmentTracker(Protocol):
         phase: str,
         phase_progress: float,
         is_grasped: bool,
-        policy: ResidualPolicy | None,
+        context: TrackingContext | None = None,
+        policy: ResidualPolicy | None = None,
     ) -> TrackingCommand:
         """Compute one rate-limited, safety-shielded arm delta command."""
+        ...
+
+
+@runtime_checkable
+class ObjectMaskDetector(Protocol):
+    """Detects instance segmentation masks on a calibrated `SceneImage`."""
+
+    def detect_masks(self, image: SceneImage, *, roi: RoiTransform | None = None) -> tuple[ObjectMask, ...]:
+        """Return detected instance masks in full-frame (or ROI) coordinates."""
+        ...
+
+
+@runtime_checkable
+class EmbodiedPlanner(Protocol):
+    """System-2 embodied planner emitting validated symbolic tool calls."""
+
+    def next_action(
+        self,
+        *,
+        goal: str,
+        world: WorldModel,
+        image: SceneImage | None,
+        tools: tuple[ToolSpec, ...],
+        history: tuple[Mapping[str, Any], ...] = (),
+    ) -> PlannerDecision:
+        """Select the next symbolic action given goal, world belief, image, and tool specs."""
+        ...
+
+
+@runtime_checkable
+class ArtifactStore(Protocol):
+    """Storage abstraction for datasets, checkpoints, and trial artifacts (local or GCS)."""
+
+    def upload_file(self, local_path: Path, remote_key: str) -> str:
+        """Upload `local_path` to `remote_key` and return its URI."""
+        ...
+
+    def download_file(self, remote_key: str, local_path: Path) -> Path:
+        """Download `remote_key` into `local_path` and return the local path."""
+        ...
+
+    def list_keys(self, prefix: str = "") -> tuple[str, ...]:
+        """List stored object keys under `prefix`."""
+        ...
+
+
+@runtime_checkable
+class ObservationBuilder(Protocol):
+    """Shared RL observation builder used identically by Gym envs and live runners."""
+
+    @property
+    def obs_dim(self) -> int:
+        """Flat observation vector length."""
+        ...
+
+    @property
+    def obs_schema(self) -> str:
+        """Versioned observation schema identifier."""
+        ...
+
+    def reset(self, qpos_arm: np.ndarray, q_cmd_arm: np.ndarray) -> None:
+        """Pre-fill internal history buffers at the episode/segment start pose."""
+        ...
+
+    def build(self, step: ObsBuildInput) -> np.ndarray:
+        """Build the flat `float32` observation vector for one control tick."""
+        ...
+
+
+@runtime_checkable
+class LoweringStrategy(Protocol):
+    """Injectable lowering phase strategy decoupling `PlaceSkill` from specific controllers."""
+
+    def lower(
+        self,
+        ctx: Any,
+        place_plan: PlacePlan,
+        *,
+        target_pose_world: Pose,
+        support_z_world_m: float,
+        context: TrackingContext,
+    ) -> str:
+        """Execute lowering down to release readiness and return the trigger reason."""
+        ...
+
+
+@runtime_checkable
+class ObjectAssociator(Protocol):
+    """Across-time detection-to-track associator operating strictly in `FrameId.WORLD`."""
+
+    def associate(
+        self,
+        prior: Mapping[str, TrackedObject],
+        detections: tuple[DetectedObject, ...],
+    ) -> AssociationOutcome:
+        """Associate `detections` against `prior` tracked objects."""
         ...
 
 
@@ -490,6 +607,10 @@ class GraspGuard(Protocol):
 
     def check_retained(self, measured_pct: float) -> bool:
         """Return False if sustained jaw closure indicates object slip."""
+        ...
+
+    def is_holding(self, measured_pct: float) -> bool:
+        """Return True iff `measured_pct` lies inside the calibrated held-object band."""
         ...
 
 

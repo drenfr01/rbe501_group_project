@@ -32,5 +32,4 @@ class ParkSkill:
         state = ctx.backend.ramp_to(goal, dur)
         ctx.anomaly.reset_continuity()
         ctx.last_state = state
-        ctx.is_parked = True
         return state

@@ -171,3 +171,27 @@ def rotation_error(a: Pose, b: Pose) -> float:
     """Return full SO(3) geodesic rotation discrepancy (radians) between `a` and `b`."""
     cosine = (np.trace(a.matrix[:3, :3].T @ b.matrix[:3, :3]) - 1.0) / 2.0
     return float(np.arccos(np.clip(cosine, -1.0, 1.0)))
+
+
+def look_at_camera_pose_world(
+    cam_pos_world: np.ndarray,
+    target_world: np.ndarray,
+    up_world: np.ndarray | None = None,
+) -> Pose:
+    """Build OpenCV camera `world_from_camera` pose (`+Z` forward, `+X` right, `+Y` down)."""
+    origin = np.asarray(cam_pos_world, dtype=float)
+    target = np.asarray(target_world, dtype=float)
+    up = np.array([0.0, 0.0, 1.0], dtype=float) if up_world is None else np.asarray(up_world, dtype=float)
+    z_axis = target - origin
+    z_norm = float(np.linalg.norm(z_axis))
+    if z_norm <= 1e-9:
+        raise ValueError("Camera origin and target must be distinct")
+    z_axis /= z_norm
+    x_axis = np.cross(z_axis, up)
+    x_norm = float(np.linalg.norm(x_axis))
+    if x_norm <= 1e-9:
+        x_axis = np.cross(z_axis, np.array([0.0, 1.0, 0.0], dtype=float))
+        x_norm = float(np.linalg.norm(x_axis))
+    x_axis /= x_norm
+    y_axis = np.cross(z_axis, x_axis)
+    return Pose.of(np.column_stack([x_axis, y_axis, z_axis]), origin)
