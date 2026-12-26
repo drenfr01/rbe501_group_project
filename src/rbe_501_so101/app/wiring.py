@@ -250,6 +250,9 @@ def _build_live_observer(
     setup_path = resolve_project_path(DEFAULT_PHYSICAL_SETUP_FILE)
     cap_cfg = StationaryCaptureConfig.from_pick_place(pp_cfg)
     setup = PhysicalSetup.load(setup_path, "joint")
+    # Note: When adding a 3rd task, move `build_scene_layout` & `require_destination` onto
+    # `TaskPlugin` (app/registry.py) and `stages_map` into `PerceptionRegistry` (app/registries.py)
+    # so `wiring.py` remains free of task-name and detector branching.
     layout = _default_sim_scene_layout(task_name, env_cfg, pp_cfg.cube_cv)
     at_stage = AprilTagMultiObjectLocalizer(setup.plane)
     cv_stage = MultiColorCubeLocalizer(pp_cfg.cube_cv, env_cfg, pan_world_xy=pan_world_xy)
@@ -361,7 +364,11 @@ def _default_sim_scene_layout(
     env_cfg: PhysicalEnvironmentConfig,
     cube_cv: CubeCvConfig = CubeCvConfig(),
 ) -> SimSceneLayout:
-    """Return `SimSceneLayout` (specs, initial world placements, drop zones) for physics SIL and live stacking."""
+    """Return `SimSceneLayout` (specs, initial world placements, drop zones) for physics SIL and live runs.
+
+    Note: Kept here while only `pick_place` and `stacking` exist; move to `TaskPlugin.build_scene_layout`
+    in `app/registry.py` when a 3rd task is introduced.
+    """
     side = env_cfg.cube_side_m
     z0 = env_cfg.table_z_world_m + side / 2.0
     blue = (0.15, 0.35, 0.85, 1.0)
