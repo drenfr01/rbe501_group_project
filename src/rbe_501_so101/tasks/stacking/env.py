@@ -87,11 +87,18 @@ class SO101StackRealEnv(gym.Env):
         # Nominal shield isolation: separate unjittered MjModel for SafetyMonitor & ResidualSafetyShield.
         nominal_model = load_sim_model(self._sim_cfg)
         nominal_ids = ModelIndices.from_model(nominal_model, self._sim_cfg)
+        self._geom = RobotGeometry.from_model(
+            nominal_model,
+            self._sim_cfg,
+            gripper=GripperFrameSpec(site_name=self._sim_cfg.tcp_site, pinch_clearance_m=gripper_cfg.pinch_clearance_m),
+        )
+        self._pan_xy = self._geom.pan_axis_xy_world_m
         self._safety = SafetyMonitor(
             nominal_model,
             nominal_ids,
             self._sim_cfg,
             env_cfg.safety_config(manipulation=True),
+            geometry=self._geom,
         )
         self._planner = PhysicalTrajectoryPlanner.from_environment(
             env_cfg,
@@ -99,6 +106,9 @@ class SO101StackRealEnv(gym.Env):
             calibration_path=None,
             joint_limits=self._backend.joint_limits(),
             safety=self._safety,
+            geometry=self._geom,
+            model=nominal_model,
+            ids=nominal_ids,
         )
         self._obs_builder = RealPickPlaceObservationBuilder(rl_cfg.history_len)
         self._shield = ResidualSafetyShield(self._safety, joint_limits=self._backend.joint_limits())
@@ -112,12 +122,6 @@ class SO101StackRealEnv(gym.Env):
         )
         self._open_rad = math.radians(gripper_cfg.open_deg)
         self._grasp_rad = math.radians(gripper_cfg.close_deg)
-        self._geom = RobotGeometry.from_model(
-            nominal_model,
-            self._sim_cfg,
-            gripper=GripperFrameSpec(site_name=self._sim_cfg.tcp_site, pinch_clearance_m=gripper_cfg.pinch_clearance_m),
-        )
-        self._pan_xy = self._geom.pan_axis_xy_world_m
 
         self.observation_space = spaces.Box(-np.inf, np.inf, shape=(rl_cfg.obs_dim,), dtype=np.float32)
         self.action_space = spaces.Box(-1.0, 1.0, shape=(ARM_DOF,), dtype=np.float32)

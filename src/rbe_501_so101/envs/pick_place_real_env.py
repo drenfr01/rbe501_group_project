@@ -25,7 +25,7 @@ from rbe_501_so101.control.residual_tracker import (
 from rbe_501_so101.core.geometry import Pose
 from rbe_501_so101.core.types import RobotState
 from rbe_501_so101.envs.real_pick_place_backend import RealisticPickPlaceBackend
-from rbe_501_so101.kinematics.geometry import RobotGeometry
+from rbe_501_so101.kinematics.geometry import GripperFrameSpec, RobotGeometry
 from rbe_501_so101.kinematics.model_indices import ModelIndices, load_sim_model
 from rbe_501_so101.planning import PhysicalTrajectoryPlanner, PlannedPickPlace, PlannedSegment, PlanningError
 from rbe_501_so101.safety.monitor import SafetyAbort, SafetyMonitor
@@ -75,16 +75,26 @@ class SO101PickPlaceRealEnv(gym.Env[np.ndarray, np.ndarray]):
         sim_cfg = env_cfg.sim_config()
         nominal_model = load_sim_model(sim_cfg)
         nominal_ids = ModelIndices.from_model(nominal_model, sim_cfg)
-        self._geom = RobotGeometry.from_model(nominal_model, sim_cfg)
+        self._geom = RobotGeometry.from_model(
+            nominal_model,
+            sim_cfg,
+            gripper=GripperFrameSpec(site_name=sim_cfg.tcp_site, pinch_clearance_m=gripper_cfg.pinch_clearance_m),
+        )
         self._pan_xy = self._geom.pan_axis_xy_world_m
         self._pan_base_x = float(self._geom.pan_axis_xy_mount_m[0])
         safety_cfg = env_cfg.safety_config(manipulation=True)
-        planner_safety = SafetyMonitor(nominal_model, nominal_ids, sim_cfg, safety_cfg)
+        planner_safety = SafetyMonitor(nominal_model, nominal_ids, sim_cfg, safety_cfg, geometry=self._geom)
         self._planner = PhysicalTrajectoryPlanner.from_environment(
-            env_cfg, pp_cfg, joint_limits=self._backend.joint_limits(), safety=planner_safety
+            env_cfg,
+            pp_cfg,
+            joint_limits=self._backend.joint_limits(),
+            safety=planner_safety,
+            geometry=self._geom,
+            model=nominal_model,
+            ids=nominal_ids,
         )
         # Separate nominal (unjittered) model prevents table-Z jitter from leaking into the shield.
-        self._safety = SafetyMonitor(nominal_model, nominal_ids, sim_cfg, safety_cfg)
+        self._safety = SafetyMonitor(nominal_model, nominal_ids, sim_cfg, safety_cfg, geometry=self._geom)
         self._shield = ResidualSafetyShield(self._safety)
         self._obs_builder = RealPickPlaceObservationBuilder(rl_cfg.history_len)
         self._tracker = ResidualSegmentTracker(

@@ -7,6 +7,7 @@ import numpy as np
 
 from rbe_501_so101.core.types import JointLimits
 from rbe_501_so101.kinematics.config import PinchIKConfig
+from rbe_501_so101.kinematics.geometry import pan_axis_xy_from_model
 from rbe_501_so101.kinematics.model_indices import ModelIndices
 
 CARTESIAN_DIM = 3
@@ -149,5 +150,5 @@ class PinchIKSolver:
 
     def _pan_axis(self) -> np.ndarray:
         """World XY of the shoulder-pan axis at the reference pose."""
-        mujoco.mj_kinematics(self._model, self._data)
-        return self._data.xanchor[self._ids.arm_joint_ids[PAN_INDEX]][:2].copy()
+        pan_name = self._model.joint(int(self._ids.arm_joint_ids[PAN_INDEX])).name
+        return pan_axis_xy_from_model(self._model, pan_name, data=self._data)

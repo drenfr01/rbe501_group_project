@@ -9,7 +9,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from rbe_501_so101.config import CubeCvConfig, PhysicalEnvironmentConfig
+from rbe_501_so101.config import SIM_PAN_AXIS_XY, CubeCvConfig, PhysicalEnvironmentConfig
 from rbe_501_so101.perception.camera import CameraFrame
 from rbe_501_so101.perception.cube_localizer import CubeLocalizationContext, CubePoseEstimate
 from rbe_501_so101.perception.geometry import Pose
@@ -67,7 +67,11 @@ def _sector_boundary_xy(
     pan_base_xy: np.ndarray | None = None,
 ) -> np.ndarray:
     """Build closed `(2*N, 2)` polar sector boundary centered on `shoulder_pan` in base XY."""
-    pan_xy = env_cfg.pan_axis_xy_base_m if pan_base_xy is None else np.asarray(pan_base_xy, dtype=float)
+    pan_xy = (
+        np.asarray(SIM_PAN_AXIS_XY, dtype=float) - np.asarray(env_cfg.robot_mount_pos_m[:2], dtype=float)
+        if pan_base_xy is None
+        else np.asarray(pan_base_xy, dtype=float)
+    )
     r_inner = max(0.0, cv_cfg.workspace_r_min_m - cv_cfg.workspace_margin_m)
     r_outer = cv_cfg.workspace_r_max_m + cv_cfg.workspace_margin_m
     angles = np.deg2rad(np.linspace(-cv_cfg.workspace_az_limit_deg, cv_cfg.workspace_az_limit_deg, cv_cfg.workspace_arc_samples))

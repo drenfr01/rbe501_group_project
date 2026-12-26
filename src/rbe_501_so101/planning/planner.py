@@ -98,6 +98,8 @@ class PhysicalTrajectoryPlanner:
         scaler: TimeScaler | None = None,
         safety: SafetyChecker | None = None,
         geometry: RobotGeometry | None = None,
+        model: mujoco.MjModel | None = None,
+        ids: ModelIndices | None = None,
     ) -> Self:
         """Build planner on a shifted-table MuJoCo model using an injected `SafetyChecker`."""
         if safety is None:
@@ -106,13 +108,13 @@ class PhysicalTrajectoryPlanner:
                 "for default SafetyMonitor wiring."
             )
         sim_cfg = env_cfg.sim_config()
-        model = load_sim_model(sim_cfg)
-        ids = ModelIndices.from_model(model, sim_cfg)
-        default_kp = GravityTorqueModel(model, ids).actuator_kp()
+        resolved_model = load_sim_model(sim_cfg) if model is None else model
+        resolved_ids = ModelIndices.from_model(resolved_model, sim_cfg) if ids is None else ids
+        default_kp = GravityTorqueModel(resolved_model, resolved_ids).actuator_kp()
         kp = _load_calibrated_kp(calibration_path, sim_cfg.arm_joints, default_kp)
         return cls(
-            model,
-            ids,
+            resolved_model,
+            resolved_ids,
             safety,
             env_cfg,
             cfg,

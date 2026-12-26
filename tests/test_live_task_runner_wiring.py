@@ -21,8 +21,11 @@ from rbe_501_so101.perception.localization import SceneEstimate
 class _FakeUsbEstimateSource:
     """Stand-in USB estimate source that never opens a camera."""
 
+    last_pan_base_xy: np.ndarray | None = None
+
     def __init__(self, *args: Any, **kwargs: Any) -> None:
-        del args, kwargs
+        del args
+        type(self).last_pan_base_xy = kwargs.get("pan_base_xy")
         self.closed = False
 
     def capture_estimate(self) -> SceneEstimate:
@@ -88,6 +91,12 @@ def test_live_runner_connects_lerobot_bus_and_builds_usb_observer(monkeypatch: p
         assert connect_cfgs, "Live wiring must call LeRobotJointBus.connect()"
         assert connect_cfgs[0].port == "/dev/so101_follower"
         assert isinstance(runner.ctx.observer, SceneObserver)
+        assert _FakeUsbEstimateSource.last_pan_base_xy is not None
+        np.testing.assert_allclose(
+            _FakeUsbEstimateSource.last_pan_base_xy,
+            runner.ctx.planner.geometry.pan_axis_xy_mount_m,
+            atol=1e-9,
+        )
         observation = runner.ctx.observer.capture()
         assert observation.object("cube_0").object_id == "cube_0"
         assert "destination" in observation.zones
