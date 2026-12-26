@@ -38,6 +38,7 @@ from rbe_501_so101.core.types import JointLimits, ObjectSpec, RungMode, SkillCon
 from rbe_501_so101.hardware.joint_mapping import JointMap
 from rbe_501_so101.hardware.real_backend import LeRobotSo101Backend
 from rbe_501_so101.hardware.sim_bus import SimJointBus
+from rbe_501_so101.kinematics.geometry import GripperFrameSpec, RobotGeometry
 from rbe_501_so101.kinematics.ik import PositionIKSolver
 from rbe_501_so101.kinematics.model_indices import ModelIndices, load_sim_model
 from rbe_501_so101.perception.sim_observer import SimSceneObserver
@@ -88,12 +89,18 @@ def build_physical_planner(
     calibration_path: str | None = DEFAULT_CALIBRATION_FILE,
     joint_limits: JointLimits | None = None,
     scaler: TimeScaler | None = None,
+    gripper_cfg: GripperConfig = GripperConfig(),
 ) -> PhysicalTrajectoryPlanner:
-    """Wire a `PhysicalTrajectoryPlanner` with a dedicated shifted-table `SafetyMonitor`."""
+    """Wire a `PhysicalTrajectoryPlanner` and `SafetyMonitor` sharing one `MjModel` and `RobotGeometry`."""
     sim_cfg = env_cfg.sim_config()
     model = load_sim_model(sim_cfg)
     ids = ModelIndices.from_model(model, sim_cfg)
-    safety = SafetyMonitor(model, ids, sim_cfg, env_cfg.safety_config(manipulation=True))
+    geom = RobotGeometry.from_model(
+        model,
+        sim_cfg,
+        gripper=GripperFrameSpec(site_name=sim_cfg.tcp_site, pinch_clearance_m=gripper_cfg.pinch_clearance_m),
+    )
+    safety = SafetyMonitor(model, ids, sim_cfg, env_cfg.safety_config(manipulation=True), geometry=geom)
     return PhysicalTrajectoryPlanner.from_environment(
         env_cfg,
         cfg,
@@ -101,6 +108,9 @@ def build_physical_planner(
         joint_limits=joint_limits,
         scaler=scaler,
         safety=safety,
+        geometry=geom,
+        model=model,
+        ids=ids,
     )
 
 
@@ -136,6 +146,8 @@ def _connect_live_bus(hw_cfg: HardwareConfig) -> JointBus:
 def _build_live_observer(
     env_cfg: PhysicalEnvironmentConfig,
     pp_cfg: PhysicalPickPlaceConfig,
+    *,
+    pan_base_xy: np.ndarray | None = None,
 ) -> Any:
     """Wire the USB camera estimate source into a stationary `SceneObserver`."""
     from rbe_501_so101.core.config import StationaryCaptureConfig
@@ -151,6 +163,7 @@ def _build_live_observer(
         snapshot_path=pp_cfg.trials_dir / pp_cfg.debug_capture_filename,
         cube_detector_mode=pp_cfg.cube_detector_mode,
         cube_cv_cfg=pp_cfg.cube_cv,
+        pan_base_xy=pan_base_xy,
     )
     capturer = StationarySceneCapturer(source, StationaryCaptureConfig.from_pick_place(pp_cfg))
     return StationaryEstimateObserver(capturer, source)
@@ -358,7 +371,7 @@ def _build_sim_task_runner(
         control_dt_s=sim_cfg.control_dt,
         cube_side_m=env_cfg.cube_side_m,
     )
-    planner = build_physical_planner(env_cfg, pp_cfg, calibration_path=None)
+    planner = build_physical_planner(env_cfg, pp_cfg, calibration_path=None, gripper_cfg=gripper_cfg)
     model = load_sim_model(sim_cfg)
     ids = ModelIndices.from_model(model, sim_cfg)
     fk = PositionIKSolver(model, ids, sim_cfg, IKConfig())
@@ -391,7 +404,7 @@ def _build_sim_task_runner(
     for _ in range(5):
         sim_scene.step()
 
-    converter = FrameConverter(world_from_mount=Pose.euler_z(0.0, list(env_cfg.robot_mount_pos_m)))
+    converter = FrameConverter(world_from_mount=Pose.euler_z(0.0, planner.geometry.robot_mount_pos_m.tolist()))
     observer = SimSceneObserver(
         sim_scene,
         converter=converter,
@@ -494,7 +507,7 @@ def _build_live_skill_context(
         observer=observer,
         collision_scene=planner.safety,
         abort=abort,
-        converter=FrameConverter(world_from_mount=Pose.euler_z(0.0, list(env_cfg.robot_mount_pos_m))),
+        converter=FrameConverter(world_from_mount=Pose.euler_z(0.0, planner.geometry.robot_mount_pos_m.tolist())),
         config=_skill_config_from_pp(env_cfg, pp_cfg, open_rad=open_rad, grasp_rad=grasp_rad),
     )
 
@@ -522,7 +535,7 @@ def _build_live_task_runner(
     confirm_live_hardware(hw_cfg.port)
     planner = build_physical_planner(env_cfg, pp_cfg)
     abort, sig_token = build_live_abort_token()
-    observer = _build_live_observer(env_cfg, pp_cfg)
+    observer = _build_live_observer(env_cfg, pp_cfg, pan_base_xy=planner.geometry.pan_axis_xy_mount_m)
     try:
         backend = _open_live_backend(hw_cfg=hw_cfg, env_cfg=env_cfg, pp_cfg=pp_cfg, planner=planner, abort=abort)
     except Exception:

@@ -60,15 +60,24 @@ class _CameraProjection:
         return pts.reshape(-1, 2)
 
 
-def _sector_boundary_xy(cv_cfg: CubeCvConfig, env_cfg: PhysicalEnvironmentConfig) -> np.ndarray:
+def _sector_boundary_xy(
+    cv_cfg: CubeCvConfig,
+    env_cfg: PhysicalEnvironmentConfig,
+    *,
+    pan_base_xy: np.ndarray | None = None,
+) -> np.ndarray:
     """Build closed `(2*N, 2)` polar sector boundary centered on `shoulder_pan` in base XY."""
-    pan_base_xy = np.asarray(SIM_PAN_AXIS_XY, dtype=float) - np.asarray(env_cfg.robot_mount_pos_m[:2], dtype=float)
+    pan_xy = (
+        np.asarray(SIM_PAN_AXIS_XY, dtype=float) - np.asarray(env_cfg.robot_mount_pos_m[:2], dtype=float)
+        if pan_base_xy is None
+        else np.asarray(pan_base_xy, dtype=float)
+    )
     r_inner = max(0.0, cv_cfg.workspace_r_min_m - cv_cfg.workspace_margin_m)
     r_outer = cv_cfg.workspace_r_max_m + cv_cfg.workspace_margin_m
     angles = np.deg2rad(np.linspace(-cv_cfg.workspace_az_limit_deg, cv_cfg.workspace_az_limit_deg, cv_cfg.workspace_arc_samples))
     unit = np.column_stack([np.cos(angles), np.sin(angles)])
-    inner = pan_base_xy + r_inner * unit
-    outer = pan_base_xy + r_outer * unit[::-1]
+    inner = pan_xy + r_inner * unit
+    outer = pan_xy + r_outer * unit[::-1]
     return np.vstack([inner, outer])
 
 
@@ -79,12 +88,14 @@ def project_workspace_mask(
     cube_side_m: float,
     cv_cfg: CubeCvConfig,
     env_cfg: PhysicalEnvironmentConfig,
+    *,
+    pan_base_xy: np.ndarray | None = None,
 ) -> np.ndarray:
     """Project the 3D swept pan-centered workspace sector (`table_z` to `table_z + cube_side`) to a uint8 mask."""
     h, w = frame.image.shape[:2]
     mask = np.zeros((h, w), dtype=np.uint8)
     proj = _CameraProjection.from_frame(frame, base_from_camera)
-    xy = _sector_boundary_xy(cv_cfg, env_cfg)
+    xy = _sector_boundary_xy(cv_cfg, env_cfg, pan_base_xy=pan_base_xy)
     bot_px = np.round(proj.project(np.column_stack([xy, np.full(len(xy), table_z_base_m)]))).astype(np.int32)
     top_px = np.round(proj.project(np.column_stack([xy, np.full(len(xy), table_z_base_m + cube_side_m)]))).astype(np.int32)
     cv2.fillPoly(mask, [bot_px], 255)
@@ -461,15 +472,24 @@ class BlueCubeLocalizer:
         self,
         cv_cfg: CubeCvConfig = CubeCvConfig(),
         env_cfg: PhysicalEnvironmentConfig = PhysicalEnvironmentConfig(),
+        *,
+        pan_base_xy: np.ndarray | None = None,
     ) -> None:
         """Store validated CV parameters and physical environment geometry."""
         self._cv_cfg = cv_cfg
         self._env_cfg = env_cfg
+        self._pan_base_xy = None if pan_base_xy is None else np.asarray(pan_base_xy, dtype=float).copy()
 
     def localize(self, ctx: CubeLocalizationContext) -> CubePoseEstimate | None:
         """Segment the blue cube inside the desk workspace and fit its 3D silhouette pose."""
         ws_mask = project_workspace_mask(
-            ctx.frame, ctx.base_from_camera, ctx.table_z_base_m, ctx.cube_side_m, self._cv_cfg, self._env_cfg
+            ctx.frame,
+            ctx.base_from_camera,
+            ctx.table_z_base_m,
+            ctx.cube_side_m,
+            self._cv_cfg,
+            self._env_cfg,
+            pan_base_xy=self._pan_base_xy,
         )
         cube_mask = segment_blue_cube_mask(ctx.frame.image, ws_mask, self._cv_cfg)
         if cube_mask is None:

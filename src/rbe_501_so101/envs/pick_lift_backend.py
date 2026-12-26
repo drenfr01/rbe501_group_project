@@ -14,6 +14,7 @@ from rbe_501_so101.config import (
 from rbe_501_so101.envs.grasp_model import FIXED_PAD_GEOM, MOVING_PAD_GEOM, build_grasp_model
 from rbe_501_so101.envs.mujoco_backend import MujocoSo101Backend, RenderMode
 from rbe_501_so101.envs.types import GraspState, ObjectState
+from rbe_501_so101.kinematics.geometry import pan_axis_xy_from_model
 from rbe_501_so101.kinematics.model_indices import table_clearance_z
 
 FREE_QPOS_DIM = 7
@@ -30,9 +31,7 @@ def cube_inertia(mass_kg: float, side_m: float) -> np.ndarray:
 
 def joint_axis_xy(model: mujoco.MjModel, joint_name: str) -> np.ndarray:
     """World XY of a joint axis anchor at the model's reference pose."""
-    data = mujoco.MjData(model)
-    mujoco.mj_kinematics(model, data)
-    return data.xanchor[model.joint(joint_name).id][:2].copy()
+    return pan_axis_xy_from_model(model, joint_name)
 
 
 def yaw_quaternion(yaw_rad: float) -> np.ndarray:

@@ -121,9 +121,16 @@ class MultiColorCubeLocalizer:
 
     name: str = "cv_cube_3d"
 
-    def __init__(self, base_cv_cfg: CubeCvConfig = CubeCvConfig(), env_cfg: object | None = None) -> None:
+    def __init__(
+        self,
+        base_cv_cfg: CubeCvConfig = CubeCvConfig(),
+        env_cfg: object | None = None,
+        *,
+        pan_base_xy: np.ndarray | None = None,
+    ) -> None:
         self._base_cv_cfg = base_cv_cfg
         self._env_cfg = env_cfg
+        self._pan_base_xy = None if pan_base_xy is None else np.asarray(pan_base_xy, dtype=float).copy()
 
     def localize_all(
         self,
@@ -177,7 +184,15 @@ class MultiColorCubeLocalizer:
         )
 
         base_z = ctx.table_z_base_m + level * spec.side_m
-        ws_mask = project_workspace_mask(ctx.frame, ctx.base_from_camera, base_z, spec.side_m, cv_cfg, env_cfg)
+        ws_mask = project_workspace_mask(
+            ctx.frame,
+            ctx.base_from_camera,
+            base_z,
+            spec.side_m,
+            cv_cfg,
+            env_cfg,
+            pan_base_xy=self._pan_base_xy,
+        )
         cube_mask = segment_blue_cube_mask(ctx.frame.image, ws_mask, cv_cfg)
         if cube_mask is None:
             return None

@@ -17,6 +17,7 @@ from rbe_501_so101.core.types import (
     SafetyAbort,
     SafetyAbortSeverity,
 )
+from rbe_501_so101.kinematics.geometry import GripperFrameSpec, RobotGeometry
 from rbe_501_so101.kinematics.model_indices import ModelIndices, descendant_body_ids, table_clearance_z
 from rbe_501_so101.safety.config import SafetyConfig
 
@@ -40,10 +41,23 @@ class SafetyMonitor:
     Implements both `core.protocols.SafetyChecker` and `core.protocols.CollisionScenePort`.
     """
 
-    def __init__(self, model: mujoco.MjModel, ids: ModelIndices, sim_cfg: SimConfig, cfg: SafetyConfig) -> None:
+    def __init__(
+        self,
+        model: mujoco.MjModel,
+        ids: ModelIndices,
+        sim_cfg: SimConfig,
+        cfg: SafetyConfig,
+        *,
+        geometry: RobotGeometry | None = None,
+    ) -> None:
         self._model = model
         self._ids = ids
         self._cfg = cfg
+        self._geom = geometry or RobotGeometry.from_model(
+            model,
+            sim_cfg,
+            gripper=GripperFrameSpec(site_name=sim_cfg.tcp_site, pinch_clearance_m=cfg.pinch_clearance_m),
+        )
         self._data = mujoco.MjData(model)
         body_ids = descendant_body_ids(model, cfg.clearance_root_body)
         self._bodies = np.array(sorted(body_ids))
@@ -57,9 +71,21 @@ class SafetyMonitor:
         self._collision_scene = CollisionScene()
 
     @classmethod
-    def from_model(cls, model: mujoco.MjModel, sim_cfg: SimConfig, cfg: SafetyConfig = SafetyConfig()) -> Self:
+    def from_model(
+        cls,
+        model: mujoco.MjModel,
+        sim_cfg: SimConfig,
+        cfg: SafetyConfig = SafetyConfig(),
+        *,
+        geometry: RobotGeometry | None = None,
+    ) -> Self:
         """Build a monitor sharing an existing model while keeping its own `MjData`."""
-        return cls(model, ModelIndices.from_model(model, sim_cfg), sim_cfg, cfg)
+        return cls(model, ModelIndices.from_model(model, sim_cfg), sim_cfg, cfg, geometry=geometry)
+
+    @property
+    def geometry(self) -> RobotGeometry:
+        """Authoritative robot-intrinsic CAD geometry queried from `MjModel`."""
+        return self._geom
 
     @property
     def status_check_every_steps(self) -> int:
@@ -149,8 +175,8 @@ class SafetyMonitor:
             return None
         site = self._ids.tcp_site
         rot = self._data.site_xmat[site].reshape(3, 3)
-        pinch_offset_x = -(float(held.half_extents_m[0]) + self._cfg.pinch_clearance_m)
-        center = self._data.site_xpos[site] + rot @ np.array([pinch_offset_x, 0.0, 0.0], dtype=float)
+        pinch_b = self._geom.gripper.held_pinch_point_b(2.0 * float(held.half_extents_m[0]))
+        center = self._data.site_xpos[site] + rot @ pinch_b
         return center, rot, np.asarray(held.half_extents_m, dtype=float)
 
     def clearance_margin(self, q: np.ndarray) -> float:

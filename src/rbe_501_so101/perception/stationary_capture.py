@@ -414,13 +414,15 @@ class UsbEstimateSource:
         cube_localizer: CubeLocalizer | None = None,
         cube_detector_mode: CubeDetectorMode = CubeDetectorMode.HYBRID,
         cube_cv_cfg: CubeCvConfig = CubeCvConfig(),
+        *,
+        pan_base_xy: np.ndarray | None = None,
     ) -> None:
         self._setup = PhysicalSetup.load(setup_path, anchor_fit)
         self._env_cfg = env_cfg
         self._detector = TagDetector()
         self._cube_detector_mode = cube_detector_mode
         resolved_localizer = cube_localizer or build_cube_localizer(
-            cube_detector_mode, self._setup.plane, cube_cv_cfg, env_cfg
+            cube_detector_mode, self._setup.plane, cube_cv_cfg, env_cfg, pan_base_xy=pan_base_xy
         )
         self._localizer = PlanarLocalizer(
             self._setup.localization, self._setup.plane, cube_localizer=resolved_localizer

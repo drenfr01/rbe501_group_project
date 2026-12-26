@@ -13,6 +13,8 @@ from rbe_501_so101.perception.geometry import Pose
 from rbe_501_so101.perception.localization import LocalizationError
 
 if TYPE_CHECKING:
+    import numpy as np
+
     from rbe_501_so101.perception.planar import PlaneConfig
 
 
@@ -107,6 +109,8 @@ def build_cube_localizer(
     plane_cfg: PlaneConfig,
     cv_cfg: CubeCvConfig = CubeCvConfig(),
     env_cfg: PhysicalEnvironmentConfig = PhysicalEnvironmentConfig(),
+    *,
+    pan_base_xy: np.ndarray | None = None,
 ) -> CubeLocalizer:
     """Construct the configured `CubeLocalizer` graph for `apriltag_only`, `cv_only`, or `hybrid`."""
     if mode is CubeDetectorMode.APRILTAG_ONLY:
@@ -114,7 +118,9 @@ def build_cube_localizer(
     from rbe_501_so101.perception.cube_cv import BlueCubeLocalizer
 
     if mode is CubeDetectorMode.CV_ONLY:
-        return BlueCubeLocalizer(cv_cfg, env_cfg)
+        return BlueCubeLocalizer(cv_cfg, env_cfg, pan_base_xy=pan_base_xy)
     if mode is CubeDetectorMode.HYBRID:
-        return FallbackCubeLocalizer((AprilTagCubeLocalizer(plane_cfg), BlueCubeLocalizer(cv_cfg, env_cfg)))
+        return FallbackCubeLocalizer(
+            (AprilTagCubeLocalizer(plane_cfg), BlueCubeLocalizer(cv_cfg, env_cfg, pan_base_xy=pan_base_xy))
+        )
     raise ValueError(f"Unsupported CubeDetectorMode: {mode!r}")
