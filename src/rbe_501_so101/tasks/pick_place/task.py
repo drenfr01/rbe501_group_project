@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -24,6 +25,26 @@ from rbe_501_so101.tasks.skills.kit import SkillKit
 from rbe_501_so101.tasks.skills.recovery import RecoveryManager
 
 TASK_NAME = TaskName.PICK_PLACE
+
+
+@dataclass(frozen=True, slots=True)
+class _AttemptResult:
+    """Typed result of bounded pick-and-place retry execution."""
+
+    success: bool
+    final_xy_error_mm: float | None = None
+    failure_reason: str = ""
+    failure_category: FailureCategory = FailureCategory.NONE
+    retries_used: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class _RungResult:
+    """Typed result of one single-attempt rung execution."""
+
+    success: bool
+    final_xy_error_mm: float | None = None
+    failure_reason: str = ""
 
 
 class PickPlaceTask:
@@ -59,15 +80,15 @@ class PickPlaceTask:
     ) -> TaskTrialResult:
         """Run Rung A, B, or C with bounded recoverable retries and safe park exit."""
         del policy
-        success, final_xy_mm, failure_reason, failure_category, retries_used = self._run_attempts(ctx, rung=rung)
+        res = self._run_attempts(ctx, rung=rung)
         return TaskTrialResult(
             task=TASK_NAME,
             rung=rung,
-            success=success,
-            failure_reason="" if success else failure_reason,
-            failure_category=FailureCategory.NONE if success else failure_category,
-            retries_used=min(retries_used, ctx.config.max_retries),
-            final_xy_error_mm=final_xy_mm,
+            success=res.success,
+            failure_reason="" if res.success else res.failure_reason,
+            failure_category=FailureCategory.NONE if res.success else res.failure_category,
+            retries_used=min(res.retries_used, ctx.config.max_retries),
+            final_xy_error_mm=res.final_xy_error_mm,
             observations=tuple(ctx.observations),
             transitions=tuple(ctx.transitions),
             anomalies=ctx.serialize_anomalies(),
@@ -81,16 +102,22 @@ class PickPlaceTask:
         ctx: SkillContext,
         *,
         rung: RungMode,
-    ) -> tuple[bool, float | None, str, FailureCategory, int]:
-        """Execute bounded retry loop returning `(success, final_xy_mm, reason, category, retries)`."""
+    ) -> _AttemptResult:
+        """Execute bounded retry loop returning a typed `_AttemptResult`."""
         retries_used = 0
         failure_reason = ""
         failure_category = FailureCategory.NONE
         final_xy_mm: float | None = None
         for attempt in range(ctx.config.max_retries + 1):
             try:
-                success, final_xy_mm, failure_reason = self._execute_rung(ctx, rung=rung)
-                return success, final_xy_mm, failure_reason, failure_category, retries_used
+                rung_res = self._execute_rung(ctx, rung=rung)
+                return _AttemptResult(
+                    success=rung_res.success,
+                    final_xy_error_mm=rung_res.final_xy_error_mm,
+                    failure_reason=rung_res.failure_reason,
+                    failure_category=failure_category,
+                    retries_used=retries_used,
+                )
             except (RecoverableSkillFailure, PlanningError) as exc:
                 failure_reason, failure_category, retries_used = str(exc), exc.category, attempt + 1
                 if self._recovery.recover(ctx).parked_closed:
@@ -102,26 +129,26 @@ class PickPlaceTask:
             except SafetyAbort as exc:
                 failure_reason, failure_category = f"safety_abort: {exc}", exc.category
                 break
-        return False, final_xy_mm, failure_reason, failure_category, retries_used
+        return _AttemptResult(False, final_xy_mm, failure_reason, failure_category, retries_used)
 
     def _execute_rung(
         self,
         ctx: SkillContext,
         *,
         rung: RungMode,
-    ) -> tuple[bool, float | None, str]:
-        """Dispatch one attempt of Rung A, B, or C and return `(success, final_xy_mm, reason)`."""
+    ) -> _RungResult:
+        """Dispatch one attempt of Rung A, B, or C and return a typed `_RungResult`."""
         if rung is RungMode.HOVER:
             self._run_rung_a(ctx)
-            return True, None, ""
+            return _RungResult(success=True)
         if rung is RungMode.PICK_LIFT:
             self._run_rung_b(ctx)
-            return True, None, ""
+            return _RungResult(success=True)
         outcome = self._run_rung_c(ctx)
         reason = ""
         if not outcome.success and outcome.final_xy_error_mm is not None:
             reason = f"xy_error_{outcome.final_xy_error_mm:.2f}mm_exceeds_tol"
-        return outcome.success, outcome.final_xy_error_mm, reason
+        return _RungResult(outcome.success, outcome.final_xy_error_mm, reason)
 
     def _run_rung_a(self, ctx: SkillContext) -> None:
         """Rung A: `Park -> Observe -> Hover -> Park`."""

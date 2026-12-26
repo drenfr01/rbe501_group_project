@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, replace
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
+import mujoco
 import numpy as np
 
 from rbe_501_so101.app.config import SIM_DEFAULT_GRIPPER_CAL as SIM_DEFAULT_GRIPPER_CAL
 from rbe_501_so101.app.registries import (
+    ControllerBundle,
     ControllerRegistry,
     PerceptionRegistry,
     PlannerRegistry,
@@ -39,8 +42,6 @@ from rbe_501_so101.config import (
     resolve_project_path,
 )
 from rbe_501_so101.control.guards import GuardedLoweringController, PhysicalGraspGuard
-from rbe_501_so101.control.obs_builders import PickPlaceObsBuilder
-from rbe_501_so101.control.residual_tracker import ResidualSegmentTracker
 from rbe_501_so101.core.calibration_models import RobotCalibrationBundle
 from rbe_501_so101.core.geometry import FrameConverter, FrameId, FramePose, Pose
 from rbe_501_so101.core.protocols import AbortToken, JointBus, ManipulationTask, ResidualPolicy, TimeScaler
@@ -68,7 +69,55 @@ from rbe_501_so101.safety.monitor import SafetyMonitor
 from rbe_501_so101.safety.shield import ResidualSafetyShield
 from rbe_501_so101.tasks.skills.context import SkillContext
 from rbe_501_so101.tasks.skills.kit import SkillKit
-from rbe_501_so101.tasks.skills.lowering import GuardedLoweringStrategy
+
+
+@dataclass(frozen=True, slots=True)
+class _PlannerStack:
+    """Shared planner, safety monitor, compiled MuJoCo model, and model indices."""
+
+    planner: PhysicalTrajectoryPlanner
+    safety: SafetyMonitor
+    model: mujoco.MjModel
+    ids: ModelIndices
+
+
+@dataclass(frozen=True, slots=True)
+class SimSceneLayout:
+    """Default object specs, initial world placements, and drop zones for one task."""
+
+    specs: tuple[ObjectSpec, ...]
+    placements: Mapping[str, tuple[np.ndarray, float, float]]
+    zones_world: Mapping[str, FramePose]
+
+
+@dataclass(frozen=True, slots=True)
+class _MotorReadback:
+    """Compact servo register summary recorded into live trial provenance."""
+
+    name: str
+    p: int
+    max_torque_limit: int
+
+    def to_dict(self) -> dict[str, int | str]:
+        """Serialize to JSON-compatible dict."""
+        return {"name": self.name, "p": self.p, "max_torque_limit": self.max_torque_limit}
+
+
+@dataclass(frozen=True, slots=True)
+class _LiveBackendBundle:
+    """Constructed live/shadow backend along with optional pre-flight readback."""
+
+    backend: LeRobotSo101Backend
+    camera_readback: Mapping[str, float | int | str] = field(default_factory=dict)
+    motor_readback: tuple[_MotorReadback, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class _LiveSkillWiring:
+    """Assembled live `SkillContext` paired with its resolved `ControllerBundle`."""
+
+    ctx: SkillContext
+    ctrl: ControllerBundle
 
 
 def load_calibration_bundle(
@@ -102,8 +151,8 @@ def _build_planner_stack(
     joint_limits: JointLimits | None = None,
     scaler: TimeScaler | None = None,
     gripper_cfg: GripperConfig = GripperConfig(),
-) -> tuple[PhysicalTrajectoryPlanner, SafetyMonitor, Any, ModelIndices]:
-    """Build shared `(planner, safety_monitor, model, ids)` from one compiled `MjModel`."""
+) -> _PlannerStack:
+    """Build shared `_PlannerStack` from one compiled `MjModel`."""
     sim_cfg = env_cfg.sim_config()
     model = load_sim_model(sim_cfg)
     ids = ModelIndices.from_model(model, sim_cfg)
@@ -128,7 +177,7 @@ def _build_planner_stack(
         model=model,
         ids=ids,
     )
-    return planner, safety, model, ids
+    return _PlannerStack(planner=planner, safety=safety, model=model, ids=ids)
 
 
 def build_physical_planner(
@@ -140,10 +189,9 @@ def build_physical_planner(
     gripper_cfg: GripperConfig = GripperConfig(),
 ) -> PhysicalTrajectoryPlanner:
     """Wire a `PhysicalTrajectoryPlanner` and `SafetyMonitor` sharing one `MjModel` and `RobotGeometry`."""
-    planner, _, _, _ = _build_planner_stack(
+    return _build_planner_stack(
         env_cfg, cfg, calibration_path=calibration_path, joint_limits=joint_limits, scaler=scaler, gripper_cfg=gripper_cfg
-    )
-    return planner
+    ).planner
 
 
 def build_sim_abort_token() -> AbortToken:
@@ -206,7 +254,7 @@ def _build_live_observer(
     cap_cfg = StationaryCaptureConfig.from_pick_place(pp_cfg)
     if task_name == "stacking":
         setup = PhysicalSetup.load(setup_path, "joint")
-        specs, _, _ = _default_sim_scene_layout(task_name, env_cfg, pp_cfg.cube_cv)
+        layout = _default_sim_scene_layout(task_name, env_cfg, pp_cfg.cube_cv)
         at_stage = AprilTagMultiObjectLocalizer(setup.plane)
         cv_stage = MultiColorCubeLocalizer(pp_cfg.cube_cv, env_cfg, pan_world_xy=pan_world_xy)
         stages_map = {
@@ -220,7 +268,7 @@ def _build_live_observer(
         source = UsbObservationSource(
             setup_path,
             env_cfg,
-            object_specs=specs,
+            object_specs=layout.specs,
             multi_localizer=multi_loc,
             require_destination=False,
             converter=converter,
@@ -327,8 +375,8 @@ def _default_sim_scene_layout(
     task_name: str,
     env_cfg: PhysicalEnvironmentConfig,
     cube_cv: CubeCvConfig = CubeCvConfig(),
-) -> tuple[tuple[ObjectSpec, ...], dict[str, tuple[np.ndarray, float, float]], dict[str, FramePose]]:
-    """Return `(object_specs, initial_placements_world, zones_world)` for physics SIL and live stacking."""
+) -> SimSceneLayout:
+    """Return `SimSceneLayout` (specs, initial world placements, drop zones) for physics SIL and live stacking."""
     side = env_cfg.cube_side_m
     z0 = env_cfg.table_z_world_m + side / 2.0
     if task_name == "stacking":
@@ -344,11 +392,11 @@ def _default_sim_scene_layout(
             "cube_1": (np.array([0.02, -0.09, z0]), 0.0, 0.015),
             "cube_2": (np.array([0.02, 0.09, z0]), 0.0, 0.015),
         }
-        return specs, placements, {}
+        return SimSceneLayout(specs=specs, placements=placements, zones_world={})
     specs = (ObjectSpec(object_id="cube_0", side_m=side, mass_kg=0.015, rgba=(0.15, 0.35, 0.85, 1.0)),)
     placements = {"cube_0": (np.array([0.02, -0.06, z0]), 0.0, 0.015)}
     zones = {"destination": FramePose(FrameId.WORLD, Pose.euler_z(0.0, [0.02, 0.06, env_cfg.table_z_world_m]))}
-    return specs, placements, zones
+    return SimSceneLayout(specs=specs, placements=placements, zones_world=zones)
 
 
 class RunnerMode(StrEnum):
@@ -533,25 +581,25 @@ def _build_sim_task_runner(
         control_dt_s=sim_cfg.control_dt,
         cube_side_m=env_cfg.cube_side_m,
     )
-    planner, safety, model, ids = _build_planner_stack(env_cfg, pp_cfg, calibration_path=None, gripper_cfg=gripper_cfg)
-    fk = PositionIKSolver(model, ids, sim_cfg, IKConfig())
-    joint_map = JointMap.from_model(model, sim_cfg, hw_cfg)
+    stack = _build_planner_stack(env_cfg, pp_cfg, calibration_path=None, gripper_cfg=gripper_cfg)
+    fk = PositionIKSolver(stack.model, stack.ids, sim_cfg, IKConfig())
+    joint_map = JointMap.from_model(stack.model, sim_cfg, hw_cfg)
     abort = build_sim_abort_token()
 
-    specs, placements, zones_world = _default_sim_scene_layout(plugin.name, env_cfg, pp_cfg.cube_cv)
+    layout = _default_sim_scene_layout(plugin.name, env_cfg, pp_cfg.cube_cv)
     dyn_cfg = RealPickPlaceDynamicsConfig(table_z_jitter_m=0.0, use_actuator_calibration=False)
-    sim_scene = RealisticSceneBackend(env_cfg, dyn_cfg, object_specs=specs, gripper_cfg=gripper_cfg)
+    sim_scene = RealisticSceneBackend(env_cfg, dyn_cfg, object_specs=layout.specs, gripper_cfg=gripper_cfg)
     sim_bus = SimJointBus(sim_scene, joint_map, sim_cfg=sim_cfg)
-    sim_scene.place_objects(placements)
+    sim_scene.place_objects(layout.placements)
     for _ in range(5):
         sim_scene.step()
 
     backend = LeRobotSo101Backend(
         bus=sim_bus,
         joint_map=joint_map,
-        safety=safety,
+        safety=stack.safety,
         kinematics=fk,
-        model=model,
+        model=stack.model,
         sim_cfg=sim_cfg,
         hw_cfg=hw_cfg,
         clock=sim_bus,
@@ -559,24 +607,24 @@ def _build_sim_task_runner(
         abort=abort,
     )
     backend.reset(np.random.default_rng(seed))
-    sim_scene.place_objects(placements)
+    sim_scene.place_objects(layout.placements)
     for _ in range(5):
         sim_scene.step()
 
-    converter = FrameConverter(world_from_mount=Pose.euler_z(0.0, planner.geometry.robot_mount_pos_m.tolist()))
+    converter = FrameConverter(world_from_mount=Pose.euler_z(0.0, stack.planner.geometry.robot_mount_pos_m.tolist()))
     observer = SimSceneObserver(
         sim_scene,
         converter=converter,
         table_z_world_m=env_cfg.table_z_world_m,
-        object_specs=specs,
-        zones_world=zones_world,
+        object_specs=layout.specs,
+        zones_world=layout.zones_world,
     )
     open_rad = math.radians(gripper_cfg.open_deg)
     grasp_rad = math.radians(gripper_cfg.close_deg)
     skill_cfg = _skill_config_from_pp(env_cfg, pp_cfg, open_rad=open_rad, grasp_rad=grasp_rad)
-    shield = ResidualSafetyShield(safety, joint_limits=backend.joint_limits())
-    ctrl = controller_factory(
-        planner=planner,
+    shield = ResidualSafetyShield(stack.safety, joint_limits=backend.joint_limits())
+    ctrl: ControllerBundle = controller_factory(
+        planner=stack.planner,
         shield=shield,
         arm_rate_rad=pp_cfg.arm_rate_rad,
         max_residual_rad=rl_cfg.max_residual_rad,
@@ -591,13 +639,13 @@ def _build_sim_task_runner(
     )
     ctx = SkillContext(
         backend=backend,
-        planner=planner,
+        planner=stack.planner,
         tracker=ctrl.tracker,
         grasp_guard=PhysicalGraspGuard(SIM_DEFAULT_GRIPPER_CAL, pp_cfg),
         lowering_factory=lambda rest_z: GuardedLoweringController(rest_z, pp_cfg),
         anomaly=RuntimeAnomalyDetector(pp_cfg.anomalies, sim_cfg.control_dt),
         observer=observer,
-        collision_scene=safety,
+        collision_scene=stack.safety,
         abort=abort,
         converter=converter,
         config=skill_cfg,
@@ -617,19 +665,17 @@ def _open_live_backend(
     hw_cfg: HardwareConfig,
     env_cfg: PhysicalEnvironmentConfig,
     pp_cfg: PhysicalPickPlaceConfig,
-    safety: SafetyMonitor,
-    model: Any,
-    ids: ModelIndices,
+    stack: _PlannerStack,
     abort: AbortToken,
 ) -> LeRobotSo101Backend:
     """Connect the follower bus, construct the guarded backend, and ramp to the observation pose."""
     sim_cfg = env_cfg.sim_config()
     backend = LeRobotSo101Backend(
         bus=_connect_live_bus(hw_cfg),
-        joint_map=JointMap.from_model(model, sim_cfg, hw_cfg),
-        safety=safety,
-        kinematics=PositionIKSolver(model, ids, sim_cfg, IKConfig()),
-        model=model,
+        joint_map=JointMap.from_model(stack.model, sim_cfg, hw_cfg),
+        safety=stack.safety,
+        kinematics=PositionIKSolver(stack.model, stack.ids, sim_cfg, IKConfig()),
+        model=stack.model,
         sim_cfg=sim_cfg,
         hw_cfg=hw_cfg,
         home_deg=pp_cfg.observation_deg,
@@ -642,70 +688,55 @@ def _open_live_backend(
 def _build_live_skill_context(
     *,
     backend: LeRobotSo101Backend,
-    planner: PhysicalTrajectoryPlanner,
-    safety: SafetyMonitor,
+    stack: _PlannerStack,
     observer: Any,
     abort: AbortToken,
     bundle: RobotCalibrationBundle,
     env_cfg: PhysicalEnvironmentConfig,
     pp_cfg: PhysicalPickPlaceConfig,
     rl_cfg: RealPickPlaceRLConfig,
-    controller_factory: Any = None,
+    controller_factory: Any,
     task_name: str = "pick_place",
     policy_dir: Path | str | None = None,
     allow_transfer: bool = False,
     lowering: str = "auto",
     downward_ff_scale: float | None = None,
-) -> tuple[SkillContext, Any]:
-    """Assemble the live `SkillContext` and resolved controller bundle from backend and observer."""
+) -> _LiveSkillWiring:
+    """Assemble the live `SkillContext` and resolved `ControllerBundle` from backend and observer."""
     assert bundle.gripper is not None
     sim_cfg = env_cfg.sim_config()
     open_rad = backend.gripper_rad_from_pct(bundle.gripper.open_cmd_pct)
     grasp_rad = backend.gripper_rad_from_pct(bundle.gripper.grasp_cmd_pct)
-    shield = ResidualSafetyShield(safety, joint_limits=backend.joint_limits())
-    if controller_factory is not None:
-        ctrl = controller_factory(
-            planner=planner,
-            shield=shield,
-            arm_rate_rad=pp_cfg.arm_rate_rad,
-            max_residual_rad=rl_cfg.max_residual_rad,
-            history_len=rl_cfg.history_len,
-            task_name=task_name,
-            policy_dir=policy_dir,
-            allow_transfer=allow_transfer,
-            lowering=lowering,
-            downward_ff_scale=downward_ff_scale,
-            held_jaw_offset_m=pp_cfg.feedforward_grasp.held_jaw_offset_m,
-            ff_blend_steps=pp_cfg.feedforward_grasp.ff_blend_steps,
-        )
-        tracker = ctrl.tracker
-        lowering_strategy = ctrl.lowering_strategy
-    else:
-        ctrl = None
-        tracker = ResidualSegmentTracker(
-            pinch_fk=planner.pinch_forward,
-            gravity_ff=planner.apply_gravity_ff,
-            shield=shield,
-            obs_builder=PickPlaceObsBuilder(rl_cfg.history_len),
-            arm_rate_rad=pp_cfg.arm_rate_rad,
-            max_residual_rad=rl_cfg.max_residual_rad,
-        )
-        lowering_strategy = GuardedLoweringStrategy()
+    shield = ResidualSafetyShield(stack.safety, joint_limits=backend.joint_limits())
+    ctrl: ControllerBundle = controller_factory(
+        planner=stack.planner,
+        shield=shield,
+        arm_rate_rad=pp_cfg.arm_rate_rad,
+        max_residual_rad=rl_cfg.max_residual_rad,
+        history_len=rl_cfg.history_len,
+        task_name=task_name,
+        policy_dir=policy_dir,
+        allow_transfer=allow_transfer,
+        lowering=lowering,
+        downward_ff_scale=downward_ff_scale,
+        held_jaw_offset_m=pp_cfg.feedforward_grasp.held_jaw_offset_m,
+        ff_blend_steps=pp_cfg.feedforward_grasp.ff_blend_steps,
+    )
     ctx = SkillContext(
         backend=backend,
-        planner=planner,
-        tracker=tracker,
+        planner=stack.planner,
+        tracker=ctrl.tracker,
         grasp_guard=PhysicalGraspGuard(bundle.gripper, pp_cfg),
         lowering_factory=lambda rest_z: GuardedLoweringController(rest_z, pp_cfg),
         anomaly=RuntimeAnomalyDetector(pp_cfg.anomalies, sim_cfg.control_dt),
         observer=observer,
-        collision_scene=safety,
+        collision_scene=stack.safety,
         abort=abort,
-        converter=FrameConverter(world_from_mount=Pose.euler_z(0.0, planner.geometry.robot_mount_pos_m.tolist())),
+        converter=FrameConverter(world_from_mount=Pose.euler_z(0.0, stack.planner.geometry.robot_mount_pos_m.tolist())),
         config=_skill_config_from_pp(env_cfg, pp_cfg, open_rad=open_rad, grasp_rad=grasp_rad),
-        lowering_strategy=lowering_strategy,
+        lowering_strategy=ctrl.lowering_strategy,
     )
-    return ctx, ctrl
+    return _LiveSkillWiring(ctx=ctx, ctrl=ctrl)
 
 
 def _open_live_or_dry_run_backend(
@@ -716,37 +747,44 @@ def _open_live_or_dry_run_backend(
     env_cfg: PhysicalEnvironmentConfig,
     pp_cfg: PhysicalPickPlaceConfig,
     bundle: RobotCalibrationBundle,
-    safety: SafetyMonitor,
-    model: Any,
-    ids: ModelIndices,
+    stack: _PlannerStack,
     observer: Any,
     abort: AbortToken,
-) -> tuple[LeRobotSo101Backend, dict[str, Any], list[dict[str, Any]]]:
+) -> _LiveBackendBundle:
     """Build either a shadow `FakeJointBus` backend or a preflight-verified live backend."""
     sim_cfg = env_cfg.sim_config()
     if dry_run:
         from rbe_501_so101.hardware.bus import FakeJointBus
         from rbe_501_so101.hardware.clock import FakeClock
 
+        joint_map = JointMap.from_model(stack.model, sim_cfg, hw_cfg)
+        start_lerobot = joint_map.to_lerobot(np.deg2rad(pp_cfg.observation_deg))
+        limits = {**{j: (-120.0, 120.0) for j in sim_cfg.arm_joints}, sim_cfg.gripper_joint: (0.0, 100.0)}
+        bus = FakeJointBus(
+            sim_cfg.joints,
+            start_deg={k.removesuffix(".pos"): v for k, v in start_lerobot.items()},
+            limits=limits,
+        )
         backend = LeRobotSo101Backend(
-            bus=FakeJointBus(sim_cfg.joints),
-            joint_map=JointMap.from_model(model, sim_cfg, hw_cfg),
-            safety=safety,
-            kinematics=PositionIKSolver(model, ids, sim_cfg, IKConfig()),
-            model=model,
+            bus=bus,
+            joint_map=joint_map,
+            safety=stack.safety,
+            kinematics=PositionIKSolver(stack.model, stack.ids, sim_cfg, IKConfig()),
+            model=stack.model,
             sim_cfg=sim_cfg,
             hw_cfg=hw_cfg,
             clock=FakeClock(),
             home_deg=pp_cfg.observation_deg,
             abort=abort,
         )
-        return backend, {}, []
+        backend.reset(np.random.default_rng(0))
+        return _LiveBackendBundle(backend=backend)
 
     backend = _open_live_backend(
-        hw_cfg=hw_cfg, env_cfg=env_cfg, pp_cfg=pp_cfg, safety=safety, model=model, ids=ids, abort=abort
+        hw_cfg=hw_cfg, env_cfg=env_cfg, pp_cfg=pp_cfg, stack=stack, abort=abort
     )
     if skip_preflight:
-        return backend, {}, []
+        return _LiveBackendBundle(backend=backend)
     cam_read = getattr(observer, "read_camera_settings", None)
     raw_cam = cam_read() if callable(cam_read) else None
     cam_settings: dict[str, Any] | None = dict(raw_cam) if isinstance(raw_cam, dict) else None
@@ -761,10 +799,14 @@ def _open_live_or_dry_run_backend(
         ),
         camera_settings=cam_settings,
     )
-    motor_readback = [
-        {"name": s.name, "p": s.p, "max_torque_limit": s.max_torque_limit} for s in report.motor_settings
-    ]
-    return backend, dict(report.camera_settings), motor_readback
+    motor_readback = tuple(
+        _MotorReadback(name=s.name, p=s.p, max_torque_limit=s.max_torque_limit) for s in report.motor_settings
+    )
+    return _LiveBackendBundle(
+        backend=backend,
+        camera_readback=dict(report.camera_settings),
+        motor_readback=motor_readback,
+    )
 
 
 def _build_live_task_runner(
@@ -798,8 +840,8 @@ def _build_live_task_runner(
     )
     if not dry_run:
         confirm_live_hardware(hw_cfg.port)
-    planner, safety, model, ids = _build_planner_stack(env_cfg, pp_cfg)
-    converter = FrameConverter(world_from_mount=Pose.euler_z(0.0, planner.geometry.robot_mount_pos_m.tolist()))
+    stack = _build_planner_stack(env_cfg, pp_cfg)
+    converter = FrameConverter(world_from_mount=Pose.euler_z(0.0, stack.planner.geometry.robot_mount_pos_m.tolist()))
     abort, sig_token = build_live_abort_token()
     artifacts_dir = pp_cfg.trials_dir / "live_observations"
     observer = _build_live_observer(
@@ -807,32 +849,29 @@ def _build_live_task_runner(
         pp_cfg,
         task_name=plugin.name,
         perception=perception,
-        pan_base_xy=planner.geometry.pan_axis_xy_mount_m,
-        pan_world_xy=planner.geometry.pan_axis_xy_world_m,
+        pan_base_xy=stack.planner.geometry.pan_axis_xy_mount_m,
+        pan_world_xy=stack.planner.geometry.pan_axis_xy_world_m,
         converter=converter,
         artifacts_dir=artifacts_dir,
     )
     try:
-        backend, cam_readback, motor_readback = _open_live_or_dry_run_backend(
+        live_bundle = _open_live_or_dry_run_backend(
             dry_run=dry_run,
             skip_preflight=skip_preflight,
             hw_cfg=hw_cfg,
             env_cfg=env_cfg,
             pp_cfg=pp_cfg,
             bundle=bundle,
-            safety=safety,
-            model=model,
-            ids=ids,
+            stack=stack,
             observer=observer,
             abort=abort,
         )
     except Exception:
         _close_live_handles(observer, sig_token)
         raise
-    ctx, ctrl = _build_live_skill_context(
-        backend=backend,
-        planner=planner,
-        safety=safety,
+    wiring = _build_live_skill_context(
+        backend=live_bundle.backend,
+        stack=stack,
         observer=observer,
         abort=abort,
         bundle=bundle,
@@ -851,17 +890,17 @@ def _build_live_task_runner(
         "axes": axes,
         "config_overrides": overrides,
         "dry_run": dry_run,
-        "camera_settings_readback": cam_readback,
-        "motor_settings_readback": motor_readback,
+        "camera_settings_readback": dict(live_bundle.camera_readback),
+        "motor_settings_readback": [m.to_dict() for m in live_bundle.motor_readback],
     }
     task = plugin.build_task(
         skills=SkillKit.default(),
         calibration_provenance=provenance,
-        policy_info=None if ctrl is None else ctrl.policy_info,
+        policy_info=wiring.ctrl.policy_info,
     )
     return _TelemetryTaskRunnerHandle(
         task=task,
-        ctx=ctx,
-        policy=None if ctrl is None else ctrl.policy,
+        ctx=wiring.ctx,
+        policy=wiring.ctrl.policy,
         _cleanup=lambda: _close_live_handles(observer, sig_token),
     )

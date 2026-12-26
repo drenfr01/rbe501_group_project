@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -27,6 +28,17 @@ from rbe_501_so101.tasks.skills.recovery import RecoveryManager
 from rbe_501_so101.tasks.stacking.config import StackingConfig
 
 TASK_NAME = TaskName.STACKING
+
+
+@dataclass(frozen=True, slots=True)
+class _TaskRungResult:
+    """Typed result of executing one stacking task rung."""
+
+    success: bool
+    final_xy_error_mm: float | None = None
+    failure_reason: str = ""
+    failure_category: FailureCategory = FailureCategory.NONE
+    retries_used: int = 0
 
 
 class StackingTask:
@@ -66,17 +78,15 @@ class StackingTask:
             "base_shift_mm": None,
         }
         del policy
-        success, final_xy_mm, failure_reason, failure_category, retries_used = self._execute_task_rung(
-            ctx, rung=rung, metrics=metrics
-        )
+        res = self._execute_task_rung(ctx, rung=rung, metrics=metrics)
         return TaskTrialResult(
             task=TASK_NAME,
             rung=rung,
-            success=success,
-            failure_reason="" if success else failure_reason,
-            failure_category=FailureCategory.NONE if success else failure_category,
-            retries_used=retries_used,
-            final_xy_error_mm=final_xy_mm,
+            success=res.success,
+            failure_reason="" if res.success else res.failure_reason,
+            failure_category=FailureCategory.NONE if res.success else res.failure_category,
+            retries_used=res.retries_used,
+            final_xy_error_mm=res.final_xy_error_mm,
             observations=tuple(ctx.observations),
             transitions=tuple(ctx.transitions),
             anomalies=ctx.serialize_anomalies(),
@@ -92,22 +102,28 @@ class StackingTask:
         *,
         rung: RungMode,
         metrics: dict[str, Any],
-    ) -> tuple[bool, float | None, str, FailureCategory, int]:
+    ) -> _TaskRungResult:
         """Dispatch the requested stacking rung and classify any failure safely."""
         try:
             if rung is RungMode.HOVER:
                 self._run_rung_a(ctx)
-                return True, None, "", FailureCategory.NONE, 0
+                return _TaskRungResult(success=True)
             target_levels = 1 if rung is RungMode.PICK_LIFT else (self._cfg.max_stack_height - 1)
             run_outcome = self._run_stack_levels(ctx, target_levels=target_levels, metrics=metrics)
             final_xy = run_outcome.level_errors_mm[-1] if run_outcome.level_errors_mm else None
             cat = FailureCategory.NONE if run_outcome.success else run_outcome.failure_category
-            return run_outcome.success, final_xy, run_outcome.failure_reason, cat, run_outcome.retries_used
+            return _TaskRungResult(
+                success=run_outcome.success,
+                final_xy_error_mm=final_xy,
+                failure_reason=run_outcome.failure_reason,
+                failure_category=cat,
+                retries_used=run_outcome.retries_used,
+            )
         except (RecoverableSkillFailure, PlanningError, LocalizationError) as exc:
             self._recovery.recover(ctx)
-            return False, None, str(exc), exc.category, 0
+            return _TaskRungResult(False, None, str(exc), exc.category, 0)
         except SafetyAbort as exc:
-            return False, None, f"safety_abort: {exc}", exc.category, 0
+            return _TaskRungResult(False, None, f"safety_abort: {exc}", exc.category, 0)
 
     def _run_rung_a(self, ctx: SkillContext) -> None:
         """Rung A (Tower Hover): `Park -> Observe -> Hover above base cube + N * side -> Park`."""

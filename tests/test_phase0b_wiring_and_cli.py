@@ -105,13 +105,13 @@ def test_policy_repo_fails_closed_on_unloadable_vecnormalize(tmp_path: Path) -> 
 def test_sim_stacking_uses_three_identical_blue_cubes() -> None:
     """`stacking` --sim spawns 3 identical blue cubes while `pick_place` stays unchanged."""
     env_cfg = PhysicalEnvironmentConfig()
-    stack_specs, _, _ = _default_sim_scene_layout("stacking", env_cfg)
-    assert len(stack_specs) == 3
-    for spec in stack_specs:
+    stack_layout = _default_sim_scene_layout("stacking", env_cfg)
+    assert len(stack_layout.specs) == 3
+    for spec in stack_layout.specs:
         assert spec.rgba == pytest.approx((0.15, 0.35, 0.85, 1.0))
 
-    pp_specs, _, _ = _default_sim_scene_layout("pick_place", env_cfg)
-    assert len(pp_specs) == 1
+    pp_layout = _default_sim_scene_layout("pick_place", env_cfg)
+    assert len(pp_layout.specs) == 1
 
 
 def test_cli_axes_goal_rejection_dry_run_and_provenance(tmp_path: Path) -> None:
@@ -174,3 +174,61 @@ def test_controller_registry_classical_rejects_policy_and_sim_runner_shadow_mode
         assert res.success is True
     finally:
         runner.close()
+
+
+def test_build_task_runner_loads_vecnormalize_with_lowering_and_ff_overrides(tmp_path: Path) -> None:
+    """`build_task_runner` loads `VecNormalize` via `_DummyObsEnv` and supports RL-transport + guarded-lowering ablation."""
+    from rbe_501_so101.tasks.skills.lowering import GuardedLoweringStrategy
+
+    run_dir = tmp_path / "vec_sac_run"
+    repo = TaskPolicyRepository(run_dir)
+    vec_env = VecNormalize(DummyVecEnv([lambda: _TinyObsEnv(139)]), norm_obs=True, norm_reward=False)
+    model = SAC("MlpPolicy", vec_env, learning_starts=1, buffer_size=64, batch_size=8, device="cpu")
+    model.learn(total_timesteps=2)
+    repo.save_checkpoint(model, vec_env, tag="best")
+    vec_sha = hashlib.sha256(repo.vec_norm_path("best").read_bytes()).hexdigest()
+    repo.save_metadata(
+        task="stacking",
+        obs_schema=ObsSchema.REAL_PICK_PLACE_V1,
+        obs_dim=139,
+        history_len=6,
+        max_residual_rad=0.09,
+        downward_ff_scale=0.6,
+        held_jaw_offset_m=0.002,
+        vecnormalize_sha256=vec_sha,
+    )
+
+    runner = build_task_runner(
+        "stacking",
+        mode="sim",
+        policy_dir=run_dir,
+        lowering="guarded",
+        downward_ff_scale=0.3,
+    )
+    try:
+        assert isinstance(runner.ctx.lowering_strategy, GuardedLoweringStrategy)
+        assert runner.ctx.config.feedforward_grasp.downward_gravity_ff_scale == pytest.approx(0.3)
+        assert runner.ctx.config.feedforward_grasp.held_jaw_offset_m == pytest.approx(0.002)
+        assert runner.policy is not None
+        act = runner.policy.predict(np.zeros(139, dtype=np.float32))
+        assert act.shape == (5,)
+    finally:
+        runner.close()
+
+
+def test_wiring_and_registry_validation_errors() -> None:
+    """Invalid mode, missing `--policy` for `residual_sac`, unknown lowering, and duplicate registry keys fail cleanly."""
+    from rbe_501_so101.app.registries import default_perception_registry
+
+    with pytest.raises(ValueError, match="Unsupported mode"):
+        build_task_runner("stacking", mode="invalid_mode")
+
+    with pytest.raises(ValueError, match="requires --policy"):
+        build_task_runner("stacking", mode="sim", controller="residual_sac", policy_dir=None)
+
+    with pytest.raises(ValueError, match="Unknown lowering strategy"):
+        build_task_runner("stacking", mode="sim", controller="classical", lowering="bogus")
+
+    reg = default_perception_registry()
+    with pytest.raises(ValueError, match="already registered"):
+        reg.register("hybrid", lambda: "dup")

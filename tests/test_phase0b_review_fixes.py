@@ -299,8 +299,8 @@ def test_stacking_task_preserves_failure_category_and_live_specs_have_hsv() -> N
     """`StackingTask` must preserve `LOWER_TIMEOUT_HIGH` instead of overwriting with `TOWER_TOPPLE`; stacking specs have HSV."""
     from rbe_501_so101.tasks.skills.lowering import GuardedLoweringStrategy
 
-    specs, _, _ = _default_sim_scene_layout("stacking", PhysicalEnvironmentConfig())
-    assert all(s.color_hsv is not None for s in specs)
+    layout = _default_sim_scene_layout("stacking", PhysicalEnvironmentConfig())
+    assert all(s.color_hsv is not None for s in layout.specs)
 
     # Inject a high lowering timeout into StackingTask and confirm failure_category is LOWER_TIMEOUT_HIGH.
     import sys
