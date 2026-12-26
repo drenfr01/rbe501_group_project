@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import numpy as np
@@ -64,8 +65,9 @@ class StackingTask:
             "base_shift_measured": None,
             "base_shift_mm": None,
         }
+        del policy
         success, final_xy_mm, failure_reason, failure_category, retries_used = self._execute_task_rung(
-            ctx, rung=rung, policy=policy, metrics=metrics
+            ctx, rung=rung, metrics=metrics
         )
         return TaskTrialResult(
             task=TASK_NAME,
@@ -89,7 +91,6 @@ class StackingTask:
         ctx: SkillContext,
         *,
         rung: RungMode,
-        policy: ResidualPolicy | None,
         metrics: dict[str, Any],
     ) -> tuple[bool, float | None, str, FailureCategory, int]:
         """Dispatch the requested stacking rung and classify any failure safely."""
@@ -98,9 +99,9 @@ class StackingTask:
                 self._run_rung_a(ctx)
                 return True, None, "", FailureCategory.NONE, 0
             target_levels = 1 if rung is RungMode.PICK_LIFT else (self._cfg.max_stack_height - 1)
-            run_outcome = self._run_stack_levels(ctx, target_levels=target_levels, policy=policy, metrics=metrics)
+            run_outcome = self._run_stack_levels(ctx, target_levels=target_levels, metrics=metrics)
             final_xy = run_outcome.level_errors_mm[-1] if run_outcome.level_errors_mm else None
-            cat = FailureCategory.NONE if run_outcome.success else FailureCategory.TOWER_TOPPLE
+            cat = FailureCategory.NONE if run_outcome.success else run_outcome.failure_category
             return run_outcome.success, final_xy, run_outcome.failure_reason, cat, run_outcome.retries_used
         except (RecoverableSkillFailure, PlanningError, LocalizationError) as exc:
             self._recovery.recover(ctx)
@@ -117,6 +118,7 @@ class StackingTask:
         tower_top = base.pose.position.copy()
         tower_top[2] = ctx.config.table_z_world_m + self._cfg.max_stack_height * base.side_m
         q_start = ctx.last_state.qpos if ctx.last_state is not None else ctx.backend.step().qpos
+        t0 = time.perf_counter()
         hover_seg = ctx.planner.plan_hover_world(
             tower_top,
             base.pose.yaw,
@@ -124,7 +126,8 @@ class StackingTask:
             ctx.config.open_rad,
             hover_clearance_m=ctx.config.hover_clearance_m,
         )
-        ctx.track_segment(hover_seg, phase_name="hover", policy=None, is_grasped=False)
+        ctx.plan_ms += (time.perf_counter() - t0) * 1000.0
+        ctx.track_segment(hover_seg, phase_name="hover", is_grasped=False)
         self._skills.park.run(ctx)
 
     def _run_stack_levels(
@@ -132,7 +135,6 @@ class StackingTask:
         ctx: SkillContext,
         *,
         target_levels: int,
-        policy: ResidualPolicy | None,
         metrics: dict[str, Any],
     ) -> StackRunOutcome:
         """Sequentially stack `level = 1 .. target_levels`, reading `ctx.world` after every observe."""
@@ -152,7 +154,6 @@ class StackingTask:
                 support_id=support_id,
                 top_id=top_id,
                 base_init_xy=base_init_xy,
-                policy=policy,
                 metrics=metrics,
             )
             retries_used += level_outcome.retries_used
@@ -168,6 +169,7 @@ class StackingTask:
                     stacked_levels=level - 1,
                     level_errors_mm=tuple(level_errors),
                     retries_used=retries_used,
+                    failure_category=level_outcome.failure_category,
                 )
             metrics["stacked_levels"] = level
         return StackRunOutcome(
@@ -176,6 +178,7 @@ class StackingTask:
             stacked_levels=target_levels,
             level_errors_mm=tuple(level_errors),
             retries_used=retries_used,
+            failure_category=FailureCategory.NONE,
         )
 
     def _stack_one_level(
@@ -186,11 +189,11 @@ class StackingTask:
         support_id: str,
         top_id: str,
         base_init_xy: np.ndarray,
-        policy: ResidualPolicy | None,
         metrics: dict[str, Any],
     ) -> StackLevelOutcome:
         """Plan, pick, place, park, and re-observe one stacking level reading `ctx.world`."""
         retries = 0
+        last_cat = FailureCategory.NONE
         for attempt in range(self._cfg.max_retries + 1):
             try:
                 support_obj = ctx.world.get(support_id)
@@ -205,6 +208,7 @@ class StackingTask:
                 )
                 carry_z = max(float(top_world.position[2]), float(target_world.position[2])) + self._cfg.carry_clearance_m
                 q_start = ctx.last_state.qpos if ctx.last_state is not None else ctx.backend.step().qpos
+                t0 = time.perf_counter()
                 transfer = ctx.planner.plan_transfer(
                     top_world,
                     target_world,
@@ -216,13 +220,13 @@ class StackingTask:
                     target_yaw_rad=support_world.yaw,
                     support_id=support_id,
                 )
-                self._skills.pick.run(ctx, target=top_obj, policy=policy, plan=transfer.pick)
+                ctx.plan_ms += (time.perf_counter() - t0) * 1000.0
+                self._skills.pick.run(ctx, target=top_obj, plan=transfer.pick)
                 self._skills.place.run(
                     ctx,
                     object_id=top_id,
                     target_pose_world=target_world,
                     support_z_world_m=support_top_z,
-                    policy=policy,
                     plan=transfer.place,
                     support_id=support_id,
                     target_level=level,
@@ -242,23 +246,25 @@ class StackingTask:
                     base_init_xy=base_init_xy,
                     metrics=metrics,
                 )
-                return StackLevelOutcome(
-                    success=verdict.stable,
-                    failure_reason=verdict.reason,
-                    xy_error_mm=verdict.xy_error_mm,
-                    retries_used=retries,
-                )
+                return self._outcome_from_verdict(verdict, retries)
             except (RecoverableSkillFailure, PlanningError) as exc:
                 retries += 1
+                last_cat = exc.category
                 if self._recovery.recover(ctx).parked_closed or attempt >= self._cfg.max_retries:
-                    return StackLevelOutcome(False, f"level_{level}_{top_id}: {exc}", None, retries)
+                    return StackLevelOutcome(False, f"level_{level}_{top_id}: {exc}", None, retries, last_cat)
                 self._skills.observe.run(
                     ctx,
                     required_visible_objects=(top_id,),
                     required_objects=(support_id,),
                     allow_occluded_objects=frozenset({support_id}),
                 )
-        return StackLevelOutcome(False, f"level_{level}_{top_id}_exhausted", None, retries)
+        return StackLevelOutcome(False, f"level_{level}_{top_id}_exhausted", None, retries, last_cat)
+
+    @staticmethod
+    def _outcome_from_verdict(verdict: LevelStabilityVerdict, retries: int) -> StackLevelOutcome:
+        """Convert a post-placement `LevelStabilityVerdict` into a typed `StackLevelOutcome`."""
+        cat = FailureCategory.NONE if verdict.stable else FailureCategory.TOWER_TOPPLE
+        return StackLevelOutcome(verdict.stable, verdict.reason, verdict.xy_error_mm, retries, cat)
 
     def _verify_level_stability(
         self,

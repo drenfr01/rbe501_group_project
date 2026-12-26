@@ -22,7 +22,6 @@ from rbe_501_so101.core.protocols import (
     LoweringStrategy,
     MotionPlanner,
     ObjectAssociator,
-    ResidualPolicy,
     SceneObserver,
     SegmentTracker,
 )
@@ -87,6 +86,8 @@ class SkillContext:
     phase: SkillPhase | str = SkillPhase.INIT
     step_count: int = 0
     elapsed_s: float = 0.0
+    capture_ms: float = 0.0
+    plan_ms: float = 0.0
     lowering_strategy: LoweringStrategy | None = None
     associator: ObjectAssociator | None = None
     observations: list[dict[str, Any]] = field(default_factory=list)
@@ -173,7 +174,7 @@ class SkillContext:
                 expect_empty_jaw=expect_empty_jaw,
             )
         )
-        pinch = self._pinch_forward(state.qpos, held=is_grasped)
+        pinch = self.planner.pinch_forward(state.qpos, held=is_grasped)
         res_deg = (
             tuple(0.0 for _ in range(ARM_DOF))
             if residual_rad is None
@@ -197,51 +198,11 @@ class SkillContext:
         )
         return state
 
-    def _pinch_forward(self, q: np.ndarray, *, held: bool) -> np.ndarray:
-        """Call `planner.pinch_forward(q, held=...)` with fallback for legacy 1-arg fakes."""
-        try:
-            return np.asarray(self.planner.pinch_forward(q, held=held), dtype=float)
-        except TypeError:
-            return np.asarray(self.planner.pinch_forward(q), dtype=float)
-
-    def _compute_tracker_step(
-        self,
-        *,
-        state: RobotState,
-        q_ref: np.ndarray,
-        phase_name: str,
-        progress: float,
-        is_grasped: bool,
-        policy: ResidualPolicy | None,
-        context: TrackingContext | None,
-    ) -> Any:
-        """Call `tracker.compute_step`, tolerating legacy fakes without `context` kwarg."""
-        try:
-            return self.tracker.compute_step(
-                state=state,
-                q_ref=q_ref,
-                phase=phase_name,
-                phase_progress=progress,
-                is_grasped=is_grasped,
-                context=context,
-                policy=policy,
-            )
-        except TypeError:
-            return self.tracker.compute_step(
-                state=state,
-                q_ref=q_ref,
-                phase=phase_name,
-                phase_progress=progress,
-                is_grasped=is_grasped,
-                policy=policy,
-            )
-
     def track_segment(
         self,
         segment: PlannedSegment,
         *,
         phase_name: SkillPhase | str,
-        policy: ResidualPolicy | None = None,
         is_grasped: bool = False,
         check_slip: bool = False,
         context: TrackingContext | None = None,
@@ -261,13 +222,12 @@ class SkillContext:
         for idx, q_ref in enumerate(segment.waypoints_q):
             self.abort.check()
             progress = float(idx / max(n - 1, 1))
-            cmd = self._compute_tracker_step(
+            cmd = self.tracker.compute_step(
                 state=state,
                 q_ref=q_ref,
-                phase_name=str(phase_name),
-                progress=progress,
+                phase=str(phase_name),
+                phase_progress=progress,
                 is_grasped=is_grasped,
-                policy=policy,
                 context=context,
             )
             self.backend.apply_delta(cmd.delta_arm_rad)

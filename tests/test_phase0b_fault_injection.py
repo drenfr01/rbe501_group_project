@@ -8,7 +8,6 @@ from pathlib import Path
 import numpy as np
 
 from rbe_501_so101.control.guards import PhysicalGraspGuard
-from rbe_501_so101.control.lowering_strategies import GuardedLoweringStrategy
 from rbe_501_so101.core.calibration_models import GripperCalibrationModel
 from rbe_501_so101.core.config import FeedforwardAndGraspConfig, SkillConfig, StationaryCaptureConfig
 from rbe_501_so101.core.enums import FailureCategory, LoweringStatus
@@ -24,6 +23,7 @@ from rbe_501_so101.perception.stationary_capture import StationaryObservationCap
 from rbe_501_so101.tasks.pick_place.task import PickPlaceTask
 from rbe_501_so101.tasks.skills.context import SkillContext
 from rbe_501_so101.tasks.skills.kit import SkillKit
+from rbe_501_so101.tasks.skills.lowering import GuardedLoweringStrategy
 from rbe_501_so101.tasks.stacking.config import StackingConfig
 from rbe_501_so101.tasks.stacking.task import StackingTask
 

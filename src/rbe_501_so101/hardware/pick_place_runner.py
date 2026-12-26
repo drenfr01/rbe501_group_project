@@ -19,10 +19,10 @@ from rbe_501_so101.config import (
     SimConfig,
     resolve_project_path,
 )
+from rbe_501_so101.control.obs_builders import PickPlaceObsBuilder
 from rbe_501_so101.control.residual_tracker import (
     ACTIVE_PHASES,
     ARM_DOF,
-    RealPickPlaceObservationBuilder,
     ResidualSegmentTracker,
 )
 from rbe_501_so101.core.primitives import to_json_value
@@ -185,7 +185,7 @@ class PhysicalPickPlaceRunner:
         self._policy = residual_policy
         self._rl_cfg = residual_rl_cfg
         self._policy_info = policy_info
-        self._obs_builder = RealPickPlaceObservationBuilder(residual_rl_cfg.history_len)
+        self._obs_builder = PickPlaceObsBuilder(residual_rl_cfg.history_len)
         self._shield = ResidualSafetyShield(planner.safety)
         self._tracker = ResidualSegmentTracker(
             pinch_fk=planner.pinch_forward,
@@ -353,19 +353,14 @@ class PhysicalPickPlaceRunner:
         jaw_axis /= max(float(np.linalg.norm(jaw_axis)), 1e-9)
         z_cmd = float(plan.lower_approach.waypoints_xyz[-1][2])
         last_solved_z = z_cmd
-        relax_step = 0
         for k in range(self._cfg.lower_max_steps + self._cfg.relax_steps):
             pinch = self._planner.pinch_forward(state.qpos)
             z_eff_cmd = float(self._planner.pinch_forward(self._planner.apply_gravity_ff(q_wp))[2])
             dec = ctrl.step(z_cmd, float(pinch[2]), float(np.max(np.abs(state.qvel[:5]))), z_eff_cmd_m=z_eff_cmd)
             if dec.status is LoweringStatus.TIMEOUT:
                 raise PlanningError("guarded_lower_timeout")
-            if dec.status in (LoweringStatus.RELAXING, LoweringStatus.READY_TO_RELEASE):
-                if dec.status is LoweringStatus.READY_TO_RELEASE:
-                    return self._relax_after_touchdown(state, ctx, dec.trigger_reason, float(pinch[2]))
-                state = self._relax_one_tick(state, ctx, relax_step)
-                relax_step += 1
-                continue
+            if dec.status is LoweringStatus.READY_TO_RELEASE:
+                return self._relax_after_touchdown(state, ctx, dec.trigger_reason, float(pinch[2]))
             z_cmd = dec.next_z_cmd_m
             if abs(z_cmd - last_solved_z) > 1e-9:
                 target_xyz = np.array([plan.dest_world_m[0], plan.dest_world_m[1], z_cmd], dtype=float)

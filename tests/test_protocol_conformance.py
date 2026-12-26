@@ -28,7 +28,8 @@ from rbe_501_so101.control.guards import (
 from rbe_501_so101.control.guards import (
     LoweringStatus as GuardsLoweringStatus,
 )
-from rbe_501_so101.control.residual_tracker import RealPickPlaceObservationBuilder, ResidualSegmentTracker
+from rbe_501_so101.control.obs_builders import PickPlaceObsBuilder
+from rbe_501_so101.control.residual_tracker import ResidualSegmentTracker
 from rbe_501_so101.core.calibration_models import CameraIntrinsicsModel, GripperCalibrationModel
 from rbe_501_so101.core.config import AnomalyThresholdsConfig
 from rbe_501_so101.core.geometry import FrameConverter, FrameId, FramePose, Pose
@@ -138,10 +139,10 @@ def test_lowering_types_and_protocol_live_in_core() -> None:
 
 
 def test_place_skill_uses_lowering_status_enum_directly() -> None:
-    """`control/lowering_strategies.py` imports `LoweringStatus` from `core` and neither file casts `str(decision.status)`."""
+    """`tasks/skills/lowering.py` imports `LoweringStatus` from `core` and neither file casts `str(decision.status)`."""
     place_src = Path("src/rbe_501_so101/tasks/skills/place.py").read_text(encoding="utf-8")
     assert "str(decision.status)" not in place_src
-    src = Path("src/rbe_501_so101/control/lowering_strategies.py").read_text(encoding="utf-8")
+    src = Path("src/rbe_501_so101/tasks/skills/lowering.py").read_text(encoding="utf-8")
     assert "str(decision.status)" not in src
     tree = ast.parse(src)
     imported_names = {
@@ -168,7 +169,7 @@ def test_concrete_adapters_conform_to_layer0_protocols() -> None:
         pinch_fk=planner.pinch_forward,
         gravity_ff=planner.apply_gravity_ff,
         shield=shield,
-        obs_builder=RealPickPlaceObservationBuilder(),
+        obs_builder=PickPlaceObsBuilder(),
         arm_rate_rad=0.025,
         max_residual_rad=0.10,
     )
@@ -297,7 +298,8 @@ def test_skill_context_forwards_real_telemetry_to_anomaly_detector() -> None:
             return float(angle_rad * 100.0)
 
     class _StubPlanner:
-        def pinch_forward(self, q: np.ndarray) -> np.ndarray:
+        def pinch_forward(self, q: np.ndarray, *, held: bool = False) -> np.ndarray:
+            del q, held
             return np.array([0.0, 0.0, 0.55], dtype=float)
 
     class _StubAbort:

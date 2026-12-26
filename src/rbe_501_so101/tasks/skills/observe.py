@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from rbe_501_so101.core.enums import FailureCategory, SkillPhase
@@ -65,7 +66,9 @@ class ObserveSkill:
             self._park.run(ctx)
         ctx.transition(SkillPhase.OBSERVE, "stationary_capture")
         ctx.abort.check()
+        t0 = time.perf_counter()
         obs = ctx.observer.capture(prior=ctx.world if ctx.world.objects else None)
+        ctx.capture_ms += (time.perf_counter() - t0) * 1000.0
         ctx.resume_control_clock()
         new_world = ctx.world.with_observation(obs, converter=ctx.converter, associator=ctx.associator)
         ctx.commit_world(new_world)

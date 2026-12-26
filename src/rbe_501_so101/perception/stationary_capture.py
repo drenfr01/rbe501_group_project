@@ -242,6 +242,13 @@ class StationaryEstimateObserver:
         """Capture, aggregate, and convert one stationary cube/destination observation."""
         return self._capturer.capture_observation(prior)
 
+    def read_camera_settings(self) -> dict[str, float | int | str] | None:
+        """Read back V4L2 camera settings when the underlying source supports it."""
+        reader = getattr(self._source, "read_camera_settings", None)
+        if callable(reader):
+            return dict(reader())  # type: ignore[arg-type]
+        return None
+
     def close(self) -> None:
         """Release the underlying camera when the estimate source supports `close()`."""
         closer = getattr(self._source, "close", None)
@@ -282,6 +289,13 @@ class StationaryObservationCapturer:
             image=last.image,
         )
         return StationaryObservationResult(merged, len(frames), xy_spreads, yaw_spreads)
+
+    def read_camera_settings(self) -> dict[str, float | int | str] | None:
+        """Read back V4L2 camera settings when the underlying source supports it."""
+        reader = getattr(self._source, "read_camera_settings", None)
+        if callable(reader):
+            return dict(reader())  # type: ignore[arg-type]
+        return None
 
     def close(self) -> None:
         """Release the underlying camera source if it supports `close()`."""
@@ -353,12 +367,15 @@ class StationaryObservationCapturer:
         return tuple(aggregated), xy_spreads, yaw_spreads
 
     def _aggregate_zones(self, frames: Sequence[SceneObservation]) -> dict[str, FramePose]:
+        quorum = self._cfg.resolved_quorum
         by_zone: dict[str, list[FramePose]] = {}
         for f in frames:
             for name, fp in f.zones.items():
                 by_zone.setdefault(name, []).append(fp)
         out: dict[str, FramePose] = {}
         for name, samples in by_zone.items():
+            if len(samples) < quorum:
+                continue
             pose, xy_sp, _ = _aggregate_poses([s.pose for s in samples], mod90=False)
             if xy_sp > self._cfg.max_xy_spread_m:
                 raise LocalizationError(
@@ -609,7 +626,11 @@ class UsbObservationSource:
         self._session = _UsbCameraSession(env_cfg, self._setup)
         self._artifacts_dir = artifacts_dir
         self._capture_idx = 0
-        self._baseline_cam = baseline_world_from_camera
+        resolved_baseline = baseline_world_from_camera
+        if resolved_baseline is None and self._setup.base_from_camera is not None:
+            conv = converter or FrameConverter.from_mount_position(env_cfg.robot_mount_pos_m)
+            resolved_baseline = conv.to_world(FramePose(FrameId.ROBOT_MOUNT, self._setup.base_from_camera)).pose
+        self._baseline_cam = resolved_baseline
         self._max_pos_drift_m = float(max_pos_drift_m)
         self._max_rot_drift_rad = float(max_rot_drift_rad)
 

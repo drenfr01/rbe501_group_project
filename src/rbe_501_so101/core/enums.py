@@ -68,7 +68,6 @@ class LoweringStatus(StrEnum):
     """State of the proprioceptive Guarded Move during `LOWER`."""
 
     DESCENDING = "descending"
-    RELAXING = "relaxing"
     READY_TO_RELEASE = "ready_to_release"
     TIMEOUT = "timeout"
 

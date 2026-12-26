@@ -122,7 +122,7 @@ class ResidualSegmentTracker:
         pinch_fk: Callable[..., np.ndarray],
         gravity_ff: Callable[..., np.ndarray],
         shield: ResidualShield,
-        obs_builder: ObservationBuilder | RealPickPlaceObservationBuilder,
+        obs_builder: ObservationBuilder,
         arm_rate_rad: float,
         max_residual_rad: float,
         policy: ResidualPolicy | None = None,
@@ -154,6 +154,11 @@ class ResidualSegmentTracker:
         """Dimension of observations produced by the underlying builder."""
         return self._obs_builder.obs_dim
 
+    @property
+    def current_ff_scale(self) -> float:
+        """Most recently applied blended gravity-FF scale."""
+        return self._current_ff_scale
+
     def reset(
         self,
         qpos: np.ndarray | None = None,
@@ -175,20 +180,6 @@ class ResidualSegmentTracker:
             reset_fn = getattr(active_policy, "reset", None)
             if callable(reset_fn):
                 reset_fn()
-
-    def _call_pinch_fk(self, q: np.ndarray, *, held: bool) -> np.ndarray:
-        """Call `pinch_fk(q, held=...)`, falling back cleanly for legacy 1-arg callables."""
-        try:
-            return np.asarray(self._pinch_fk(q, held=held), dtype=float)
-        except TypeError:
-            return np.asarray(self._pinch_fk(q), dtype=float)
-
-    def _call_gravity_ff(self, q_ref: np.ndarray, *, scale: float) -> np.ndarray:
-        """Call `gravity_ff(q_ref, scale=...)`, falling back cleanly for legacy 1-arg callables."""
-        try:
-            return np.asarray(self._gravity_ff(q_ref, scale=scale), dtype=float)
-        except TypeError:
-            return np.asarray(self._gravity_ff(q_ref), dtype=float)
 
     def _ff_scale_for_step(self, phase: str) -> float:
         """Compute smoothly blended gravity-FF scale for the current phase and step."""
@@ -215,23 +206,10 @@ class ResidualSegmentTracker:
     ) -> np.ndarray:
         """Assemble the hardware-observable vector for the current robot state and waypoint."""
         scale = target_ff_scale_for_phase(phase, self._downward_ff_scale) if ff_scale is None else ff_scale
-        q_ff = self._call_gravity_ff(q_ref, scale=scale)
+        q_ff = np.asarray(self._gravity_ff(q_ref, scale=scale), dtype=float)
         g_ff = q_ff[:ARM_DOF] - q_ref[:ARM_DOF]
-        pinch_actual = self._call_pinch_fk(state.qpos, held=is_grasped)
-        cart_err_m = self._call_pinch_fk(q_ref, held=is_grasped) - pinch_actual
-        if isinstance(self._obs_builder, RealPickPlaceObservationBuilder):
-            return self._obs_builder.build(
-                qpos=state.qpos,
-                qvel=state.qvel,
-                q_cmd=state.q_cmd,
-                last_residual_rad=self._last_residual,
-                q_ref=q_ref,
-                g_ff=g_ff,
-                cart_err_m=cart_err_m,
-                phase=phase,
-                phase_progress=phase_progress,
-                is_cube_grasped=is_grasped,
-            )
+        pinch_actual = np.asarray(self._pinch_fk(state.qpos, held=is_grasped), dtype=float)
+        cart_err_m = np.asarray(self._pinch_fk(q_ref, held=is_grasped), dtype=float) - pinch_actual
         step_in = ObsBuildInput(
             state=state,
             q_ref=q_ref,
@@ -257,7 +235,7 @@ class ResidualSegmentTracker:
     ) -> TrackingCommand:
         """Compute one rate-limited, safety-shielded arm delta from a normalized 5D action."""
         scale = self._ff_scale_for_step(phase) if ff_scale is None else ff_scale
-        q_ff = self._call_gravity_ff(q_ref, scale=scale)
+        q_ff = np.asarray(self._gravity_ff(q_ref, scale=scale), dtype=float)
         if action is None:
             raw_res = np.zeros(ARM_DOF, dtype=float)
             applied_res = raw_res.copy()
@@ -292,10 +270,10 @@ class ResidualSegmentTracker:
         context: TrackingContext | None = None,
         policy: ResidualPolicy | None = None,
     ) -> TrackingCommand:
-        """Query injected (or override) `policy` on the built observation and return a safe command."""
+        """Query injected (or override) `policy` only during active RL phases and return a safe command."""
         ff_scale = self._ff_scale_for_step(phase)
         active_policy = policy if policy is not None else self._policy
-        if active_policy is None:
+        if active_policy is None or phase not in ACTIVE_PHASES:
             return self.compute_step_from_action(
                 state=state, q_ref=q_ref, action=None, phase=phase, ff_scale=ff_scale
             )

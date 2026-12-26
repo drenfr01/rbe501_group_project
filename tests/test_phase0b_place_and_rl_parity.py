@@ -288,7 +288,7 @@ def test_guarded_lowering_controller_is_pure_touchdown_detector() -> None:
 
 def test_guarded_lowering_strategy_passes_tick0_z_eff_and_enforces_timeout_band() -> None:
     """GuardedLoweringStrategy computes tick-0 z_eff_cmd_m with held=True and rejects high TIMEOUT without opening."""
-    from rbe_501_so101.control.lowering_strategies import GuardedLoweringStrategy
+    from rbe_501_so101.tasks.skills.lowering import GuardedLoweringStrategy
 
     captured_z_eff: list[float | None] = []
 
@@ -379,7 +379,7 @@ def test_guarded_lowering_strategy_passes_tick0_z_eff_and_enforces_timeout_band(
 
 def test_place_skill_runs_single_relax_for_all_strategies_and_verifies_jaw_open() -> None:
     """PlaceSkill runs zero-stress relax for TrajectoryLoweringStrategy and aborts if jaw fails to open."""
-    from rbe_501_so101.control.lowering_strategies import TrajectoryLoweringStrategy
+    from rbe_501_so101.tasks.skills.lowering import TrajectoryLoweringStrategy
 
     backend = _MiniBackend()
     world = WorldModel(

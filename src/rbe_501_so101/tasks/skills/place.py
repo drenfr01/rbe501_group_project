@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import time
+
 import numpy as np
 
 from rbe_501_so101.core.enums import FailureCategory, SkillPhase
 from rbe_501_so101.core.geometry import FrameId, FramePose, Pose
-from rbe_501_so101.core.protocols import ResidualPolicy
 from rbe_501_so101.core.step_helpers import zero_stress_relax_delta
 from rbe_501_so101.core.types import PlacePlan, RecoverableSkillFailure, RobotState, TrackingContext
 from rbe_501_so101.tasks.skills.context import PlaceOutcome, SkillContext
@@ -22,7 +23,6 @@ class PlaceSkill:
         object_id: str,
         target_pose_world: Pose,
         support_z_world_m: float,
-        policy: ResidualPolicy | None = None,
         plan: PlacePlan | None = None,
         jaw_axis_world: np.ndarray | None = None,
         support_id: str | None = None,
@@ -39,7 +39,6 @@ class PlaceSkill:
         ctx.track_segment(
             place_plan.carry,
             phase_name=SkillPhase.CARRY,
-            policy=policy,
             is_grasped=True,
             check_slip=True,
             context=track_ctx,
@@ -66,7 +65,6 @@ class PlaceSkill:
             retreat_state = ctx.track_segment(
                 place_plan.retreat,
                 phase_name=SkillPhase.RETREAT,
-                policy=None,
                 is_grasped=False,
             )
         finally:
@@ -88,10 +86,11 @@ class PlaceSkill:
     ) -> PlacePlan:
         """Build a standalone `PlacePlan` from the current robot state."""
         state = ctx.last_state if ctx.last_state is not None else ctx.backend.step()
-        start_xyz = ctx.planner.pinch_forward(state.qpos)
+        start_xyz = ctx.planner.pinch_forward(state.qpos, held=True)
         axis = np.array([1.0, 0.0, 0.0]) if jaw_axis_world is None else jaw_axis_world
         carry_z = max(float(start_xyz[2]), float(target_pose_world.position[2])) + ctx.config.carry_clearance_m
-        return ctx.planner.plan_place(
+        t0 = time.perf_counter()
+        place_plan = ctx.planner.plan_place(
             start_xyz,
             axis,
             target_pose_world.position,
@@ -102,6 +101,8 @@ class PlaceSkill:
             target_yaw_rad=target_pose_world.yaw,
             support_id=support_id,
         )
+        ctx.plan_ms += (time.perf_counter() - t0) * 1000.0
+        return place_plan
 
     def _zero_stress_relax(self, ctx: SkillContext, *, reason: str) -> RobotState:
         """Single owner of zero-stress relax executed unconditionally after every lowering strategy."""

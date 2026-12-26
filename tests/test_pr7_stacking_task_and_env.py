@@ -127,7 +127,7 @@ def _make_stack_ctx(obs_list: list[SceneObservation]) -> tuple[SkillContext, Ski
         settle_steps=1,
         hold_steps=2,
     )
-    from rbe_501_so101.control.lowering_strategies import GuardedLoweringStrategy
+    from rbe_501_so101.tasks.skills.lowering import GuardedLoweringStrategy
 
     ctx = SkillContext(
         backend=_FakeBackend(),

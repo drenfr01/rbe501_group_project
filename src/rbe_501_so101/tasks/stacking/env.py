@@ -136,6 +136,9 @@ class SO101StackRealEnv(gym.Env):
         )
         self._open_rad = math.radians(gripper_cfg.open_deg)
         self._grasp_rad = math.radians(gripper_cfg.close_deg)
+        jaw_travel_steps = math.ceil(abs(self._open_rad - self._grasp_rad) / max(pp_cfg.gripper_rate_rad, 1e-6))
+        self._close_steps = max(30, jaw_travel_steps + pp_cfg.grasp_settle_steps)
+        self._open_steps = max(20, jaw_travel_steps + pp_cfg.release_settle_steps)
 
         self.observation_space = spaces.Box(-np.inf, np.inf, shape=(rl_cfg.obs_dim,), dtype=np.float32)
         self.action_space = spaces.Box(-1.0, 1.0, shape=(ARM_DOF,), dtype=np.float32)
@@ -326,7 +329,12 @@ class SO101StackRealEnv(gym.Env):
         assert self._state is not None
         c = self._rl_cfg
         q_err = float(np.linalg.norm(self._state.qpos[:ARM_DOF] - q_ref[:ARM_DOF]))
-        p_err = float(np.linalg.norm(self._planner.pinch_forward(self._state.qpos) - self._planner.pinch_forward(q_ref)))
+        p_err = float(
+            np.linalg.norm(
+                self._planner.pinch_forward(self._state.qpos, held=self._grasped)
+                - self._planner.pinch_forward(q_ref, held=self._grasped)
+            )
+        )
         r_track = c.w_joint_track * math.exp(-q_err / c.joint_track_scale_rad) + c.w_cart_track * math.exp(
             -p_err / c.cart_track_scale_m
         )
@@ -377,7 +385,7 @@ class SO101StackRealEnv(gym.Env):
         assert self._state is not None
         q_hold = self._segments["descend"].waypoints_q[-1]
         ff_scale = self._pp_cfg.feedforward_grasp.downward_gravity_ff_scale
-        for _ in range(30):
+        for _ in range(self._close_steps):
             q_ff = self._planner.apply_gravity_ff(q_hold, scale=ff_scale)
             delta = np.clip(q_ff[:ARM_DOF] - self._state.q_cmd[:ARM_DOF], -self._pp_cfg.arm_rate_rad, self._pp_cfg.arm_rate_rad)
             self._backend.apply_delta(delta)
@@ -402,7 +410,7 @@ class SO101StackRealEnv(gym.Env):
             self._update_base_shift()
         # Open jaw
         arm_hold = self._state.q_cmd[:ARM_DOF].copy()
-        for _ in range(20):
+        for _ in range(self._open_steps):
             delta = np.clip(arm_hold - self._state.q_cmd[:ARM_DOF], -self._pp_cfg.arm_rate_rad, self._pp_cfg.arm_rate_rad)
             self._backend.apply_delta(delta)
             self._backend.set_gripper_rad(self._open_rad)
@@ -454,6 +462,7 @@ class SO101StackRealEnv(gym.Env):
             phase_progress=progress,
             is_grasped=self._grasped,
             context=ctx,
+            ff_scale=self._tracker.current_ff_scale,
         )
 
     def _build_info(self) -> dict[str, Any]:

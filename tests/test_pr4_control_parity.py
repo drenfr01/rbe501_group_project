@@ -17,9 +17,9 @@ from rbe_501_so101.config import (
     RealPickPlaceRLConfig,
 )
 from rbe_501_so101.control.guards import GuardedLoweringController, LoweringStatus, PhysicalGraspGuard
+from rbe_501_so101.control.obs_builders import PickPlaceObsBuilder
 from rbe_501_so101.control.residual_tracker import (
     ARM_DOF,
-    RealPickPlaceObservationBuilder,
     ResidualSegmentTracker,
 )
 from rbe_501_so101.core.protocols import ResidualShield, SegmentTracker
@@ -152,7 +152,7 @@ def test_residual_segment_tracker_protocol_and_step_equivalence() -> None:
         pinch_fk=planner.pinch_forward,
         gravity_ff=planner.apply_gravity_ff,
         shield=shield,
-        obs_builder=RealPickPlaceObservationBuilder(history_len=6),
+        obs_builder=PickPlaceObsBuilder(history_len=6),
         arm_rate_rad=pp_cfg.arm_rate_rad,
         max_residual_rad=math.radians(8.0),
     )
@@ -160,7 +160,7 @@ def test_residual_segment_tracker_protocol_and_step_equivalence() -> None:
         pinch_fk=planner.pinch_forward,
         gravity_ff=planner.apply_gravity_ff,
         shield=shield,
-        obs_builder=RealPickPlaceObservationBuilder(history_len=6),
+        obs_builder=PickPlaceObsBuilder(history_len=6),
         arm_rate_rad=pp_cfg.arm_rate_rad,
         max_residual_rad=math.radians(8.0),
     )

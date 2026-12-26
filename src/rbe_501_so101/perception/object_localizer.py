@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 import numpy as np
 
+from rbe_501_so101.config import PhysicalEnvironmentConfig
 from rbe_501_so101.core.config import CubeCvConfig
 from rbe_501_so101.core.geometry import FrameId, FramePose, Pose
 from rbe_501_so101.core.types import DetectedObject, ObjectSpec, ObjectStatus, WorldModel
@@ -134,7 +135,7 @@ class MultiColorCubeLocalizer:
     def __init__(
         self,
         base_cv_cfg: CubeCvConfig = CubeCvConfig(),
-        env_cfg: object | None = None,
+        env_cfg: PhysicalEnvironmentConfig | None = None,
         *,
         pan_world_xy: np.ndarray | None = None,
     ) -> None:
@@ -148,9 +149,7 @@ class MultiColorCubeLocalizer:
         remaining_ids: frozenset[str],
     ) -> dict[str, DetectedObject]:
         """Localize every remaining `ObjectSpec` defining `color_hsv`."""
-        from rbe_501_so101.config import PhysicalEnvironmentConfig
-
-        env_cfg = self._env_cfg if isinstance(self._env_cfg, PhysicalEnvironmentConfig) else PhysicalEnvironmentConfig()
+        env_cfg = self._env_cfg if self._env_cfg is not None else PhysicalEnvironmentConfig()
         found: dict[str, DetectedObject] = {}
         for spec in ctx.object_specs:
             if spec.object_id not in remaining_ids or spec.color_hsv is None:
@@ -164,7 +163,7 @@ class MultiColorCubeLocalizer:
         self,
         spec: ObjectSpec,
         ctx: MultiObjectLocalizationContext,
-        env_cfg: object,
+        env_cfg: PhysicalEnvironmentConfig,
     ) -> DetectedObject | None:
         """Try candidate stack levels for one color-tagged cube and return the first valid fit."""
         assert spec.color_hsv is not None
@@ -180,7 +179,7 @@ class MultiColorCubeLocalizer:
         self,
         spec: ObjectSpec,
         ctx: MultiObjectLocalizationContext,
-        env_cfg: object,
+        env_cfg: PhysicalEnvironmentConfig,
         cv_cfg: CubeCvConfig,
         level: int,
         support_xy: np.ndarray | None,
@@ -199,7 +198,7 @@ class MultiColorCubeLocalizer:
         ws_mask = project_workspace_mask(
             ctx.frame,
             ctx.world_from_camera,
-            base_z,
+            ctx.table_z_world_m,
             spec.side_m,
             cv_cfg,
             env_cfg,

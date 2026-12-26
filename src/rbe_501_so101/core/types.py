@@ -395,6 +395,7 @@ class StackRunOutcome:
     stacked_levels: int
     level_errors_mm: tuple[float, ...]
     retries_used: int
+    failure_category: FailureCategory = FailureCategory.NONE
 
 
 @dataclass(frozen=True, slots=True)
@@ -405,6 +406,7 @@ class StackLevelOutcome:
     failure_reason: str
     xy_error_mm: float | None
     retries_used: int
+    failure_category: FailureCategory = FailureCategory.NONE
 
 
 @dataclass(frozen=True, slots=True)
@@ -801,7 +803,11 @@ class WorldModel:
         """Merge a raw `SceneObservation` into the `WORLD`-only belief via `ObjectAssociator`."""
         from rbe_501_so101.core.matching import Hungarian3DAssociator
 
-        dets = tuple(_to_world_detection(det, converter) for det in obs.objects if det.object_id != self.held_object_id)
+        dets = tuple(
+            _to_world_detection(det, converter)
+            for det in obs.objects
+            if not (det.object_id == self.held_object_id and det.source in _UNIQUE_ID_SOURCES)
+        )
         updated = dict(self.objects)
         stationary_prior = {
             oid: obj
@@ -818,10 +824,13 @@ class WorldModel:
         unmatched_prior = list(outcome.unmatched_prior_ids)
         unmatched_dets = list(outcome.unmatched_detections)
         if len(unmatched_prior) == 1 and len(unmatched_dets) == 1:
-            # Single stationary object vanished simultaneously with one detection (>45 mm nudge).
-            pid = unmatched_prior.pop()
-            det = unmatched_dets.pop()
-            updated[pid] = _tracked_from_detection(pid, det, obs.timestamp_s, prev=updated[pid])
+            pid = unmatched_prior[0]
+            det = unmatched_dets[0]
+            dist = float(np.linalg.norm(updated[pid].pose.position - det.pose.position))
+            if dist <= _MAX_SINGLE_NUDGE_DISTANCE_M:
+                unmatched_prior.pop()
+                unmatched_dets.pop()
+                updated[pid] = _tracked_from_detection(pid, det, obs.timestamp_s, prev=updated[pid])
 
         for pid in unmatched_prior:
             updated[pid] = replace(updated[pid], is_visible=False)
@@ -890,6 +899,12 @@ class WorldModel:
             held_object=held_spec,
             exempt_ids=exempt_object_ids,
         )
+
+
+_UNIQUE_ID_SOURCES: frozenset[str] = frozenset(
+    {str(LocalizationSource.APRILTAG_PLANAR), str(LocalizationSource.SIM_GROUND_TRUTH), "sim"}
+)
+_MAX_SINGLE_NUDGE_DISTANCE_M = 0.10
 
 
 def _resolve_world_pose(pose: FramePose, converter: FrameConverter | None, label: str) -> FramePose:

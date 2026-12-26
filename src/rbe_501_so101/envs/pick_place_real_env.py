@@ -16,10 +16,10 @@ from rbe_501_so101.config import (
     PhysicalPickPlaceConfig,
     RealPickPlaceRLConfig,
 )
+from rbe_501_so101.control.obs_builders import PickPlaceObsBuilder
 from rbe_501_so101.control.residual_tracker import (
     ACTIVE_PHASES,
     ARM_DOF,
-    RealPickPlaceObservationBuilder,
     ResidualSegmentTracker,
 )
 from rbe_501_so101.core.geometry import Pose
@@ -96,7 +96,7 @@ class SO101PickPlaceRealEnv(gym.Env[np.ndarray, np.ndarray]):
         # Separate nominal (unjittered) model prevents table-Z jitter from leaking into the shield.
         self._safety = SafetyMonitor(nominal_model, nominal_ids, sim_cfg, safety_cfg, geometry=self._geom)
         self._shield = ResidualSafetyShield(self._safety)
-        self._obs_builder = RealPickPlaceObservationBuilder(rl_cfg.history_len)
+        self._obs_builder = PickPlaceObsBuilder(rl_cfg.history_len)
         self._tracker = ResidualSegmentTracker(
             pinch_fk=self._planner.pinch_forward,
             gravity_ff=self._planner.apply_gravity_ff,

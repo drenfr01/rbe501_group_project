@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import numpy as np
@@ -57,9 +58,8 @@ class PickPlaceTask:
         policy: ResidualPolicy | None = None,
     ) -> TaskTrialResult:
         """Run Rung A, B, or C with bounded recoverable retries and safe park exit."""
-        success, final_xy_mm, failure_reason, failure_category, retries_used = self._run_attempts(
-            ctx, rung=rung, policy=policy
-        )
+        del policy
+        success, final_xy_mm, failure_reason, failure_category, retries_used = self._run_attempts(ctx, rung=rung)
         return TaskTrialResult(
             task=TASK_NAME,
             rung=rung,
@@ -81,7 +81,6 @@ class PickPlaceTask:
         ctx: SkillContext,
         *,
         rung: RungMode,
-        policy: ResidualPolicy | None,
     ) -> tuple[bool, float | None, str, FailureCategory, int]:
         """Execute bounded retry loop returning `(success, final_xy_mm, reason, category, retries)`."""
         retries_used = 0
@@ -90,7 +89,7 @@ class PickPlaceTask:
         final_xy_mm: float | None = None
         for attempt in range(ctx.config.max_retries + 1):
             try:
-                success, final_xy_mm, failure_reason = self._execute_rung(ctx, rung=rung, policy=policy)
+                success, final_xy_mm, failure_reason = self._execute_rung(ctx, rung=rung)
                 return success, final_xy_mm, failure_reason, failure_category, retries_used
             except (RecoverableSkillFailure, PlanningError) as exc:
                 failure_reason, failure_category, retries_used = str(exc), exc.category, attempt + 1
@@ -110,16 +109,15 @@ class PickPlaceTask:
         ctx: SkillContext,
         *,
         rung: RungMode,
-        policy: ResidualPolicy | None,
     ) -> tuple[bool, float | None, str]:
         """Dispatch one attempt of Rung A, B, or C and return `(success, final_xy_mm, reason)`."""
         if rung is RungMode.HOVER:
             self._run_rung_a(ctx)
             return True, None, ""
         if rung is RungMode.PICK_LIFT:
-            self._run_rung_b(ctx, policy=policy)
+            self._run_rung_b(ctx)
             return True, None, ""
-        outcome = self._run_rung_c(ctx, policy=policy)
+        outcome = self._run_rung_c(ctx)
         reason = ""
         if not outcome.success and outcome.final_xy_error_mm is not None:
             reason = f"xy_error_{outcome.final_xy_error_mm:.2f}mm_exceeds_tol"
@@ -132,6 +130,7 @@ class PickPlaceTask:
         cube = ctx.world.get(self._object_id)
         cube_world = cube.pose.pose
         q_start = ctx.last_state.qpos if ctx.last_state is not None else ctx.backend.step().qpos
+        t0 = time.perf_counter()
         hover_seg = ctx.planner.plan_hover_world(
             cube_world.position,
             cube_world.yaw,
@@ -139,28 +138,28 @@ class PickPlaceTask:
             ctx.config.open_rad,
             hover_clearance_m=ctx.config.hover_clearance_m,
         )
-        ctx.track_segment(hover_seg, phase_name="hover", policy=None, is_grasped=False)
+        ctx.plan_ms += (time.perf_counter() - t0) * 1000.0
+        ctx.track_segment(hover_seg, phase_name="hover", is_grasped=False)
         self._skills.park.run(ctx)
 
-    def _run_rung_b(self, ctx: SkillContext, *, policy: ResidualPolicy | None) -> None:
+    def _run_rung_b(self, ctx: SkillContext) -> None:
         """Rung B: `Park -> Observe -> Pick -> Hold -> Lower-back -> Release -> Retreat -> Park`."""
         self._skills.park.run(ctx)
         self._skills.observe.run(ctx, required_visible_objects=(self._object_id,))
         cube = ctx.world.get(self._object_id)
         cube_world = cube.pose.pose
-        pick_out = self._skills.pick.run(ctx, target=cube, policy=policy)
+        pick_out = self._skills.pick.run(ctx, target=cube)
         self._hold_in_place(ctx, pick_out.lift_state.q_cmd[:5])
         self._skills.place.run(
             ctx,
             object_id=self._object_id,
             target_pose_world=cube_world,
             support_z_world_m=ctx.config.table_z_world_m,
-            policy=policy,
             jaw_axis_world=pick_out.jaw_axis_world,
         )
         self._skills.park.run(ctx)
 
-    def _run_rung_c(self, ctx: SkillContext, *, policy: ResidualPolicy | None) -> RungCOutcome:
+    def _run_rung_c(self, ctx: SkillContext) -> RungCOutcome:
         """Rung C: `Park -> Observe -> plan_transfer -> Pick -> Place -> Park -> Observe verify`."""
         self._skills.park.run(ctx)
         obs1 = self._skills.observe.run(
@@ -177,6 +176,7 @@ class PickPlaceTask:
         )
         q_start = ctx.last_state.qpos if ctx.last_state is not None else ctx.backend.step().qpos
         carry_z = max(float(cube_world.position[2]), float(target_world.position[2])) + ctx.config.carry_clearance_m
+        t0 = time.perf_counter()
         transfer = ctx.planner.plan_transfer(
             cube_world,
             target_world,
@@ -186,13 +186,13 @@ class PickPlaceTask:
             grasp_rad=ctx.config.grasp_rad,
             carry_z_world_m=carry_z,
         )
-        self._skills.pick.run(ctx, target=cube, policy=policy, plan=transfer.pick)
+        ctx.plan_ms += (time.perf_counter() - t0) * 1000.0
+        self._skills.pick.run(ctx, target=cube, plan=transfer.pick)
         self._skills.place.run(
             ctx,
             object_id=self._object_id,
             target_pose_world=target_world,
             support_z_world_m=ctx.config.table_z_world_m,
-            policy=policy,
             plan=transfer.place,
         )
         self._skills.park.run(ctx)

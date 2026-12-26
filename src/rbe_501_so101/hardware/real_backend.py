@@ -88,6 +88,11 @@ class LeRobotSo101Backend:
         self._deadline = self._clock.monotonic()
         return RobotState(qpos=q, qvel=np.zeros_like(q), q_cmd=self._q_cmd.copy(), tcp_pos=self._fk.forward(q))
 
+    @property
+    def bus(self) -> JointBus:
+        """Underlying motor bus transport."""
+        return self._bus
+
     def reset_control_clock(self) -> None:
         """Reset monotonic deadline, velocity baseline, and safety timing streak after pauses."""
         self._deadline = self._clock.monotonic()

@@ -38,6 +38,13 @@ include = [
     "src/rbe_501_so101/safety",
     "src/rbe_501_so101/planning",
     "src/rbe_501_so101/tasks",
+    "src/rbe_501_so101/app",
+    "src/rbe_501_so101/hardware/preflight.py",
+    "src/rbe_501_so101/rl/policy_repo.py",
+    "src/rbe_501_so101/perception/object_localizer.py",
+    "src/rbe_501_so101/perception/sim_observer.py",
+    "src/rbe_501_so101/perception/planar.py",
+    "src/rbe_501_so101/perception/stationary_capture.py",
 ]
 exclude = ["src/rbe_501_so101/legacy", "pick_place"]
 

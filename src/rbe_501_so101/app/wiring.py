@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -28,6 +28,7 @@ from rbe_501_so101.config import (
     DEFAULT_GRIPPER_CALIBRATION_FILE,
     DEFAULT_JOINT_MAPPING_FILE,
     DEFAULT_PHYSICAL_SETUP_FILE,
+    CubeCvConfig,
     GripperConfig,
     HardwareConfig,
     IKConfig,
@@ -38,7 +39,6 @@ from rbe_501_so101.config import (
     resolve_project_path,
 )
 from rbe_501_so101.control.guards import GuardedLoweringController, PhysicalGraspGuard
-from rbe_501_so101.control.lowering_strategies import GuardedLoweringStrategy
 from rbe_501_so101.control.obs_builders import PickPlaceObsBuilder
 from rbe_501_so101.control.residual_tracker import ResidualSegmentTracker
 from rbe_501_so101.core.calibration_models import RobotCalibrationBundle
@@ -68,6 +68,7 @@ from rbe_501_so101.safety.monitor import SafetyMonitor
 from rbe_501_so101.safety.shield import ResidualSafetyShield
 from rbe_501_so101.tasks.skills.context import SkillContext
 from rbe_501_so101.tasks.skills.kit import SkillKit
+from rbe_501_so101.tasks.skills.lowering import GuardedLoweringStrategy
 
 
 def load_calibration_bundle(
@@ -94,15 +95,15 @@ def load_calibration_bundle(
     )
 
 
-def build_physical_planner(
+def _build_planner_stack(
     env_cfg: PhysicalEnvironmentConfig = PhysicalEnvironmentConfig(),
     cfg: PhysicalPickPlaceConfig = PhysicalPickPlaceConfig(),
     calibration_path: str | None = DEFAULT_CALIBRATION_FILE,
     joint_limits: JointLimits | None = None,
     scaler: TimeScaler | None = None,
     gripper_cfg: GripperConfig = GripperConfig(),
-) -> PhysicalTrajectoryPlanner:
-    """Wire a `PhysicalTrajectoryPlanner` and `SafetyMonitor` sharing one `MjModel` and `RobotGeometry`."""
+) -> tuple[PhysicalTrajectoryPlanner, SafetyMonitor, Any, ModelIndices]:
+    """Build shared `(planner, safety_monitor, model, ids)` from one compiled `MjModel`."""
     sim_cfg = env_cfg.sim_config()
     model = load_sim_model(sim_cfg)
     ids = ModelIndices.from_model(model, sim_cfg)
@@ -116,7 +117,7 @@ def build_physical_planner(
         ),
     )
     safety = SafetyMonitor(model, ids, sim_cfg, env_cfg.safety_config(manipulation=True), geometry=geom)
-    return PhysicalTrajectoryPlanner.from_environment(
+    planner = PhysicalTrajectoryPlanner.from_environment(
         env_cfg,
         cfg,
         calibration_path=calibration_path,
@@ -127,6 +128,22 @@ def build_physical_planner(
         model=model,
         ids=ids,
     )
+    return planner, safety, model, ids
+
+
+def build_physical_planner(
+    env_cfg: PhysicalEnvironmentConfig = PhysicalEnvironmentConfig(),
+    cfg: PhysicalPickPlaceConfig = PhysicalPickPlaceConfig(),
+    calibration_path: str | None = DEFAULT_CALIBRATION_FILE,
+    joint_limits: JointLimits | None = None,
+    scaler: TimeScaler | None = None,
+    gripper_cfg: GripperConfig = GripperConfig(),
+) -> PhysicalTrajectoryPlanner:
+    """Wire a `PhysicalTrajectoryPlanner` and `SafetyMonitor` sharing one `MjModel` and `RobotGeometry`."""
+    planner, _, _, _ = _build_planner_stack(
+        env_cfg, cfg, calibration_path=calibration_path, joint_limits=joint_limits, scaler=scaler, gripper_cfg=gripper_cfg
+    )
+    return planner
 
 
 def build_sim_abort_token() -> AbortToken:
@@ -189,7 +206,7 @@ def _build_live_observer(
     cap_cfg = StationaryCaptureConfig.from_pick_place(pp_cfg)
     if task_name == "stacking":
         setup = PhysicalSetup.load(setup_path, "joint")
-        specs, _, _ = _default_sim_scene_layout(task_name, env_cfg)
+        specs, _, _ = _default_sim_scene_layout(task_name, env_cfg, pp_cfg.cube_cv)
         at_stage = AprilTagMultiObjectLocalizer(setup.plane)
         cv_stage = MultiColorCubeLocalizer(pp_cfg.cube_cv, env_cfg, pan_world_xy=pan_world_xy)
         stages_map = {
@@ -302,22 +319,25 @@ def _skill_config_from_pp(
         grasp_confirm_steps=pp_cfg.grasp_confirm_steps,
         slip_confirm_steps=pp_cfg.slip_confirm_steps,
         control_dt_s=sim_cfg.control_dt,
+        feedforward_grasp=pp_cfg.feedforward_grasp,
     )
 
 
 def _default_sim_scene_layout(
     task_name: str,
     env_cfg: PhysicalEnvironmentConfig,
+    cube_cv: CubeCvConfig = CubeCvConfig(),
 ) -> tuple[tuple[ObjectSpec, ...], dict[str, tuple[np.ndarray, float, float]], dict[str, FramePose]]:
-    """Return `(object_specs, initial_placements_world, zones_world)` for physics SIL."""
+    """Return `(object_specs, initial_placements_world, zones_world)` for physics SIL and live stacking."""
     side = env_cfg.cube_side_m
     z0 = env_cfg.table_z_world_m + side / 2.0
     if task_name == "stacking":
         blue = (0.15, 0.35, 0.85, 1.0)
+        blue_hsv = (cube_cv.hsv_lower, cube_cv.hsv_upper)
         specs = (
-            ObjectSpec(object_id="cube_0", side_m=side, mass_kg=0.015, rgba=blue, top_tag_id=1),
-            ObjectSpec(object_id="cube_1", side_m=side, mass_kg=0.015, rgba=blue, top_tag_id=2),
-            ObjectSpec(object_id="cube_2", side_m=side, mass_kg=0.015, rgba=blue, top_tag_id=3),
+            ObjectSpec(object_id="cube_0", side_m=side, mass_kg=0.015, rgba=blue, top_tag_id=1, color_hsv=blue_hsv),
+            ObjectSpec(object_id="cube_1", side_m=side, mass_kg=0.015, rgba=blue, top_tag_id=2, color_hsv=blue_hsv),
+            ObjectSpec(object_id="cube_2", side_m=side, mass_kg=0.015, rgba=blue, top_tag_id=3, color_hsv=blue_hsv),
         )
         placements = {
             "cube_0": (np.array([0.02, 0.00, z0]), 0.0, 0.015),
@@ -329,32 +349,6 @@ def _default_sim_scene_layout(
     placements = {"cube_0": (np.array([0.02, -0.06, z0]), 0.0, 0.015)}
     zones = {"destination": FramePose(FrameId.WORLD, Pose.euler_z(0.0, [0.02, 0.06, env_cfg.table_z_world_m]))}
     return specs, placements, zones
-
-
-def _load_optional_policy(
-    policy_dir: Path | str | None,
-    *,
-    task_name: str,
-    allow_transfer: bool,
-) -> tuple[ResidualPolicy | None, dict[str, Any] | None]:
-    """Load an optional task-tagged policy checkpoint with compatibility enforcement."""
-    if policy_dir is None:
-        return None, None
-    repo = TaskPolicyRepository(resolve_project_path(policy_dir))
-    policy = repo.load_policy(
-        tag="best",
-        expected_task=task_name,
-        expected_obs_schema="real_pick_place_v1",
-        expected_obs_dim=139,
-        allow_transfer=allow_transfer,
-    )
-    info = {
-        "run_dir": str(repo.run_dir),
-        "task": policy.metadata.task,
-        "obs_schema": policy.metadata.obs_schema,
-        "obs_dim": policy.metadata.obs_dim,
-    }
-    return policy, info
 
 
 class RunnerMode(StrEnum):
@@ -397,15 +391,13 @@ def _validate_axes(
     return str(p_mode), str(pl_mode)
 
 
-def _attach_stage_latencies(result: TaskTrialResult) -> TaskTrialResult:
-    """Populate `metrics['stage_latencies_ms']` from step traces for benchmark provenance."""
-    capture_ms = 0.0
-    plan_ms = 0.0
+def _attach_stage_latencies(result: TaskTrialResult, *, capture_ms: float, plan_ms: float) -> TaskTrialResult:
+    """Populate `metrics['stage_latencies_ms']` from real observe/plan timings and step traces."""
     dts = [float(s.loop_dt_ms) for s in result.steps if s.loop_dt_ms > 0.0]
     p99_ms = float(np.percentile(dts, 99)) if dts else 0.0
     result.metrics.setdefault(
         "stage_latencies_ms",
-        {"capture_ms": capture_ms, "plan_ms": plan_ms, "control_p99_ms": p99_ms},
+        {"capture_ms": float(capture_ms), "plan_ms": float(plan_ms), "control_p99_ms": p99_ms},
     )
     return result
 
@@ -414,7 +406,29 @@ class _TelemetryTaskRunnerHandle(TaskRunnerHandle):
     """`TaskRunnerHandle` recording `stage_latencies_ms` on trial completion."""
 
     def run(self, *, rung: RungMode = RungMode.FULL) -> TaskTrialResult:
-        return _attach_stage_latencies(super().run(rung=rung))
+        res = super().run(rung=rung)
+        return _attach_stage_latencies(res, capture_ms=self.ctx.capture_ms, plan_ms=self.ctx.plan_ms)
+
+
+def _apply_policy_contract_to_pp(
+    pp_cfg: PhysicalPickPlaceConfig,
+    *,
+    resolved_ctrl: str,
+    policy_dir: Path | str | None,
+    downward_ff_scale: float | None,
+) -> PhysicalPickPlaceConfig:
+    """Fold checkpoint `PolicyMetadata` (and explicit CLI overrides) into `pp_cfg.feedforward_grasp`."""
+    ff_cfg = pp_cfg.feedforward_grasp
+    if policy_dir is not None and resolved_ctrl != "classical":
+        meta = TaskPolicyRepository(Path(policy_dir)).load_metadata()
+        ff_cfg = replace(
+            ff_cfg,
+            held_jaw_offset_m=float(meta.held_jaw_offset_m),
+            downward_gravity_ff_scale=float(meta.downward_ff_scale),
+        )
+    if downward_ff_scale is not None:
+        ff_cfg = replace(ff_cfg, downward_gravity_ff_scale=float(downward_ff_scale))
+    return replace(pp_cfg, feedforward_grasp=ff_cfg)
 
 
 def build_task_runner(
@@ -441,16 +455,15 @@ def build_task_runner(
     gripper_cfg: GripperConfig = GripperConfig(),
 ) -> TaskRunnerHandle:
     """Wire any registered `ManipulationTask` across Perception, Planner, and Controller axes."""
-    from dataclasses import replace
-
     reg = registry or default_task_registry()
     plugin = reg.get(task_name)
     resolved_ctrl = _resolve_controller_name(controller, policy_dir)
-    if downward_ff_scale is not None:
-        pp_cfg = replace(
-            pp_cfg,
-            feedforward_grasp=replace(pp_cfg.feedforward_grasp, downward_gravity_ff_scale=float(downward_ff_scale)),
-        )
+    pp_cfg = _apply_policy_contract_to_pp(
+        pp_cfg,
+        resolved_ctrl=resolved_ctrl,
+        policy_dir=policy_dir,
+        downward_ff_scale=downward_ff_scale,
+    )
     _validate_axes(perception, planner_name, perception_registry, planner_registry)
     c_reg = controller_registry or default_controller_registry()
     c_factory = c_reg.get(resolved_ctrl)
@@ -520,14 +533,12 @@ def _build_sim_task_runner(
         control_dt_s=sim_cfg.control_dt,
         cube_side_m=env_cfg.cube_side_m,
     )
-    planner = build_physical_planner(env_cfg, pp_cfg, calibration_path=None, gripper_cfg=gripper_cfg)
-    model = load_sim_model(sim_cfg)
-    ids = ModelIndices.from_model(model, sim_cfg)
+    planner, safety, model, ids = _build_planner_stack(env_cfg, pp_cfg, calibration_path=None, gripper_cfg=gripper_cfg)
     fk = PositionIKSolver(model, ids, sim_cfg, IKConfig())
     joint_map = JointMap.from_model(model, sim_cfg, hw_cfg)
     abort = build_sim_abort_token()
 
-    specs, placements, zones_world = _default_sim_scene_layout(plugin.name, env_cfg)
+    specs, placements, zones_world = _default_sim_scene_layout(plugin.name, env_cfg, pp_cfg.cube_cv)
     dyn_cfg = RealPickPlaceDynamicsConfig(table_z_jitter_m=0.0, use_actuator_calibration=False)
     sim_scene = RealisticSceneBackend(env_cfg, dyn_cfg, object_specs=specs, gripper_cfg=gripper_cfg)
     sim_bus = SimJointBus(sim_scene, joint_map, sim_cfg=sim_cfg)
@@ -538,7 +549,7 @@ def _build_sim_task_runner(
     backend = LeRobotSo101Backend(
         bus=sim_bus,
         joint_map=joint_map,
-        safety=planner.safety,
+        safety=safety,
         kinematics=fk,
         model=model,
         sim_cfg=sim_cfg,
@@ -563,7 +574,7 @@ def _build_sim_task_runner(
     open_rad = math.radians(gripper_cfg.open_deg)
     grasp_rad = math.radians(gripper_cfg.close_deg)
     skill_cfg = _skill_config_from_pp(env_cfg, pp_cfg, open_rad=open_rad, grasp_rad=grasp_rad)
-    shield = ResidualSafetyShield(planner.safety, joint_limits=backend.joint_limits())
+    shield = ResidualSafetyShield(safety, joint_limits=backend.joint_limits())
     ctrl = controller_factory(
         planner=planner,
         shield=shield,
@@ -586,7 +597,7 @@ def _build_sim_task_runner(
         lowering_factory=lambda rest_z: GuardedLoweringController(rest_z, pp_cfg),
         anomaly=RuntimeAnomalyDetector(pp_cfg.anomalies, sim_cfg.control_dt),
         observer=observer,
-        collision_scene=planner.safety,
+        collision_scene=safety,
         abort=abort,
         converter=converter,
         config=skill_cfg,
@@ -606,17 +617,17 @@ def _open_live_backend(
     hw_cfg: HardwareConfig,
     env_cfg: PhysicalEnvironmentConfig,
     pp_cfg: PhysicalPickPlaceConfig,
-    planner: PhysicalTrajectoryPlanner,
+    safety: SafetyMonitor,
+    model: Any,
+    ids: ModelIndices,
     abort: AbortToken,
 ) -> LeRobotSo101Backend:
     """Connect the follower bus, construct the guarded backend, and ramp to the observation pose."""
     sim_cfg = env_cfg.sim_config()
-    model = load_sim_model(sim_cfg)
-    ids = ModelIndices.from_model(model, sim_cfg)
     backend = LeRobotSo101Backend(
         bus=_connect_live_bus(hw_cfg),
         joint_map=JointMap.from_model(model, sim_cfg, hw_cfg),
-        safety=planner.safety,
+        safety=safety,
         kinematics=PositionIKSolver(model, ids, sim_cfg, IKConfig()),
         model=model,
         sim_cfg=sim_cfg,
@@ -632,6 +643,7 @@ def _build_live_skill_context(
     *,
     backend: LeRobotSo101Backend,
     planner: PhysicalTrajectoryPlanner,
+    safety: SafetyMonitor,
     observer: Any,
     abort: AbortToken,
     bundle: RobotCalibrationBundle,
@@ -650,7 +662,7 @@ def _build_live_skill_context(
     sim_cfg = env_cfg.sim_config()
     open_rad = backend.gripper_rad_from_pct(bundle.gripper.open_cmd_pct)
     grasp_rad = backend.gripper_rad_from_pct(bundle.gripper.grasp_cmd_pct)
-    shield = ResidualSafetyShield(planner.safety, joint_limits=backend.joint_limits())
+    shield = ResidualSafetyShield(safety, joint_limits=backend.joint_limits())
     if controller_factory is not None:
         ctrl = controller_factory(
             planner=planner,
@@ -687,7 +699,7 @@ def _build_live_skill_context(
         lowering_factory=lambda rest_z: GuardedLoweringController(rest_z, pp_cfg),
         anomaly=RuntimeAnomalyDetector(pp_cfg.anomalies, sim_cfg.control_dt),
         observer=observer,
-        collision_scene=planner.safety,
+        collision_scene=safety,
         abort=abort,
         converter=FrameConverter(world_from_mount=Pose.euler_z(0.0, planner.geometry.robot_mount_pos_m.tolist())),
         config=_skill_config_from_pp(env_cfg, pp_cfg, open_rad=open_rad, grasp_rad=grasp_rad),
@@ -704,7 +716,9 @@ def _open_live_or_dry_run_backend(
     env_cfg: PhysicalEnvironmentConfig,
     pp_cfg: PhysicalPickPlaceConfig,
     bundle: RobotCalibrationBundle,
-    planner: PhysicalTrajectoryPlanner,
+    safety: SafetyMonitor,
+    model: Any,
+    ids: ModelIndices,
     observer: Any,
     abort: AbortToken,
 ) -> tuple[LeRobotSo101Backend, dict[str, Any], list[dict[str, Any]]]:
@@ -714,12 +728,10 @@ def _open_live_or_dry_run_backend(
         from rbe_501_so101.hardware.bus import FakeJointBus
         from rbe_501_so101.hardware.clock import FakeClock
 
-        model = load_sim_model(sim_cfg)
-        ids = ModelIndices.from_model(model, sim_cfg)
         backend = LeRobotSo101Backend(
             bus=FakeJointBus(sim_cfg.joints),
             joint_map=JointMap.from_model(model, sim_cfg, hw_cfg),
-            safety=planner.safety,
+            safety=safety,
             kinematics=PositionIKSolver(model, ids, sim_cfg, IKConfig()),
             model=model,
             sim_cfg=sim_cfg,
@@ -730,13 +742,16 @@ def _open_live_or_dry_run_backend(
         )
         return backend, {}, []
 
-    backend = _open_live_backend(hw_cfg=hw_cfg, env_cfg=env_cfg, pp_cfg=pp_cfg, planner=planner, abort=abort)
+    backend = _open_live_backend(
+        hw_cfg=hw_cfg, env_cfg=env_cfg, pp_cfg=pp_cfg, safety=safety, model=model, ids=ids, abort=abort
+    )
     if skip_preflight:
         return backend, {}, []
-    src_read = getattr(getattr(observer, "_source", None), "read_camera_settings", None)
-    cam_settings = src_read() if callable(src_read) else None
+    cam_read = getattr(observer, "read_camera_settings", None)
+    raw_cam = cam_read() if callable(cam_read) else None
+    cam_settings: dict[str, Any] | None = dict(raw_cam) if isinstance(raw_cam, dict) else None
     report = run_preflight_check(
-        backend._bus,
+        backend.bus,
         PreflightConfig(
             expected_joints=sim_cfg.joints,
             min_voltage_v=pp_cfg.anomalies.warn_voltage_min_v,
@@ -783,7 +798,7 @@ def _build_live_task_runner(
     )
     if not dry_run:
         confirm_live_hardware(hw_cfg.port)
-    planner = build_physical_planner(env_cfg, pp_cfg)
+    planner, safety, model, ids = _build_planner_stack(env_cfg, pp_cfg)
     converter = FrameConverter(world_from_mount=Pose.euler_z(0.0, planner.geometry.robot_mount_pos_m.tolist()))
     abort, sig_token = build_live_abort_token()
     artifacts_dir = pp_cfg.trials_dir / "live_observations"
@@ -805,7 +820,9 @@ def _build_live_task_runner(
             env_cfg=env_cfg,
             pp_cfg=pp_cfg,
             bundle=bundle,
-            planner=planner,
+            safety=safety,
+            model=model,
+            ids=ids,
             observer=observer,
             abort=abort,
         )
@@ -815,6 +832,7 @@ def _build_live_task_runner(
     ctx, ctrl = _build_live_skill_context(
         backend=backend,
         planner=planner,
+        safety=safety,
         observer=observer,
         abort=abort,
         bundle=bundle,

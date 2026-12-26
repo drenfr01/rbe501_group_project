@@ -10,11 +10,11 @@ from typing import Any
 import gymnasium as gym
 import numpy as np
 
-from rbe_501_so101.control.lowering_strategies import GuardedLoweringStrategy, TrajectoryLoweringStrategy
 from rbe_501_so101.control.obs_builders import PickPlaceObsBuilder, build_obs_builder
 from rbe_501_so101.control.residual_tracker import ResidualSegmentTracker
 from rbe_501_so101.core.protocols import LoweringStrategy, ResidualPolicy
 from rbe_501_so101.rl.policy_repo import TaskPolicyRepository
+from rbe_501_so101.tasks.skills.lowering import GuardedLoweringStrategy, TrajectoryLoweringStrategy
 
 FactoryFn = Callable[..., Any]
 
@@ -24,7 +24,8 @@ class _DummyObsEnv(gym.Env[np.ndarray, np.ndarray]):
 
     def __init__(self, obs_dim: int) -> None:
         super().__init__()
-        self.observation_space = gym.spaces.Box(-np.inf, np.inf, shape=(obs_dim,), dtype=np.float32)
+        self._obs_shape = (int(obs_dim),)
+        self.observation_space = gym.spaces.Box(-np.inf, np.inf, shape=self._obs_shape, dtype=np.float32)
         self.action_space = gym.spaces.Box(-1.0, 1.0, shape=(5,), dtype=np.float32)
 
     def reset(
@@ -32,11 +33,11 @@ class _DummyObsEnv(gym.Env[np.ndarray, np.ndarray]):
     ) -> tuple[np.ndarray, dict[str, Any]]:
         super().reset(seed=seed)
         del options
-        return np.zeros(self.observation_space.shape, dtype=np.float32), {}
+        return np.zeros(self._obs_shape, dtype=np.float32), {}
 
     def step(self, action: np.ndarray) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
         del action
-        return np.zeros(self.observation_space.shape, dtype=np.float32), 0.0, True, False, {}
+        return np.zeros(self._obs_shape, dtype=np.float32), 0.0, True, False, {}
 
 
 class _AxisRegistry:
