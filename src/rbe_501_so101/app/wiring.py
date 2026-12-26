@@ -121,6 +121,47 @@ class _LiveSkillWiring:
     ctrl: ControllerBundle
 
 
+@dataclass(frozen=True, slots=True)
+class _RunnerConfigs:
+    """Bundled environment, pick-place, RL, and gripper configs threaded through wiring helpers."""
+
+    env: PhysicalEnvironmentConfig = PhysicalEnvironmentConfig()
+    pp: PhysicalPickPlaceConfig = PhysicalPickPlaceConfig()
+    rl: RealPickPlaceRLConfig = RealPickPlaceRLConfig()
+    gripper: GripperConfig = GripperConfig()
+
+
+@dataclass(frozen=True, slots=True)
+class _ControllerSpec:
+    """Resolved System-1 controller factory and policy/FF parameters."""
+
+    factory: Any
+    policy_dir: Path | str | None = None
+    allow_transfer: bool = False
+    lowering: str = "auto"
+    downward_ff_scale: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _RunMeta:
+    """Selected CLI axis metadata and explicit config overrides for provenance logging."""
+
+    perception: str
+    axes: Mapping[str, str]
+    overrides: Mapping[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class _LiveSessionDeps:
+    """Shared live-session hardware, calibration, planner, observer, and abort handles."""
+
+    hw_cfg: HardwareConfig
+    bundle: RobotCalibrationBundle
+    stack: _PlannerStack
+    observer: Any
+    abort: AbortToken
+
+
 def load_calibration_bundle(
     *,
     setup_path: Path | str = DEFAULT_PHYSICAL_SETUP_FILE,
@@ -506,82 +547,88 @@ def build_task_runner(
     )
     _validate_axes(perception, planner_name, perception_registry, planner_registry)
     c_reg = controller_registry or default_controller_registry()
-    c_factory = c_reg.get(resolved_ctrl)
-    axes = {"perception": perception, "planner": planner_name, "controller": resolved_ctrl, "lowering": lowering}
-    overrides = _compute_config_overrides(pp_cfg, downward_ff_scale, lowering)
+    configs = _RunnerConfigs(env=env_cfg, pp=pp_cfg, rl=rl_cfg, gripper=gripper_cfg)
+    ctrl_spec = _ControllerSpec(
+        factory=c_reg.get(resolved_ctrl),
+        policy_dir=policy_dir,
+        allow_transfer=allow_transfer,
+        lowering=lowering,
+        downward_ff_scale=downward_ff_scale,
+    )
+    meta = _RunMeta(
+        perception=perception,
+        axes={"perception": perception, "planner": planner_name, "controller": resolved_ctrl, "lowering": lowering},
+        overrides=_compute_config_overrides(pp_cfg, downward_ff_scale, lowering),
+    )
     resolved_mode = RunnerMode(mode) if isinstance(mode, str) and mode in ("sim", "live") else mode
     if resolved_mode is RunnerMode.SIM:
-        return _build_sim_task_runner(
-            plugin,
-            seed=seed,
-            controller_factory=c_factory,
-            policy_dir=policy_dir,
-            allow_transfer=allow_transfer,
-            lowering=lowering,
-            downward_ff_scale=downward_ff_scale,
-            axes=axes,
-            overrides=overrides,
-            env_cfg=env_cfg,
-            pp_cfg=pp_cfg,
-            rl_cfg=rl_cfg,
-            gripper_cfg=gripper_cfg,
-        )
+        return _build_sim_task_runner(plugin, seed=seed, configs=configs, ctrl_spec=ctrl_spec, meta=meta)
     if resolved_mode is RunnerMode.LIVE:
         return _build_live_task_runner(
             plugin,
-            controller_factory=c_factory,
-            policy_dir=policy_dir,
-            allow_transfer=allow_transfer,
-            perception=perception,
-            lowering=lowering,
-            downward_ff_scale=downward_ff_scale,
+            configs=configs,
+            ctrl_spec=ctrl_spec,
+            meta=meta,
             dry_run=dry_run,
             skip_preflight=skip_preflight,
-            axes=axes,
-            overrides=overrides,
-            env_cfg=env_cfg,
-            pp_cfg=pp_cfg,
-            rl_cfg=rl_cfg,
-            gripper_cfg=gripper_cfg,
         )
     raise ValueError(f"Unsupported mode '{mode}'. Expected 'sim' or 'live'.")
+
+
+def _build_controller_bundle(
+    ctrl_spec: _ControllerSpec,
+    *,
+    stack: _PlannerStack,
+    shield: ResidualSafetyShield,
+    configs: _RunnerConfigs,
+    task_name: str,
+    control_dt_s: float,
+) -> ControllerBundle:
+    """Invoke the resolved System-1 controller factory with consistent parity parameters."""
+    return ctrl_spec.factory(
+        planner=stack.planner,
+        shield=shield,
+        arm_rate_rad=configs.pp.arm_rate_rad,
+        max_residual_rad=configs.rl.max_residual_rad,
+        history_len=configs.rl.history_len,
+        task_name=task_name,
+        policy_dir=ctrl_spec.policy_dir,
+        allow_transfer=ctrl_spec.allow_transfer,
+        lowering=ctrl_spec.lowering,
+        downward_ff_scale=ctrl_spec.downward_ff_scale,
+        held_jaw_offset_m=configs.pp.feedforward_grasp.held_jaw_offset_m,
+        ff_blend_steps=configs.pp.feedforward_grasp.ff_blend_steps,
+        expected_control_dt_s=control_dt_s,
+    )
 
 
 def _build_sim_task_runner(
     plugin: Any,
     *,
     seed: int,
-    controller_factory: Any,
-    policy_dir: Path | str | None,
-    allow_transfer: bool,
-    lowering: str,
-    downward_ff_scale: float | None,
-    axes: dict[str, str],
-    overrides: dict[str, Any],
-    env_cfg: PhysicalEnvironmentConfig,
-    pp_cfg: PhysicalPickPlaceConfig,
-    rl_cfg: RealPickPlaceRLConfig,
-    gripper_cfg: GripperConfig,
+    configs: _RunnerConfigs,
+    ctrl_spec: _ControllerSpec,
+    meta: _RunMeta,
 ) -> TaskRunnerHandle:
     """Build closed-loop physics SIL (`RealisticSceneBackend` + `SimJointBus` + `LeRobotSo101Backend` + `SimSceneObserver`)."""
-    sim_cfg = env_cfg.sim_config()
+    sim_cfg = configs.env.sim_config()
     hw_cfg = HardwareConfig(port="sim")
     validate_safety_invariants(
-        safety_cfg=env_cfg.safety_config(manipulation=True),
-        anomaly_cfg=pp_cfg.anomalies,
-        pp_cfg=pp_cfg,
+        safety_cfg=configs.env.safety_config(manipulation=True),
+        anomaly_cfg=configs.pp.anomalies,
+        pp_cfg=configs.pp,
         hw_cfg=hw_cfg,
         control_dt_s=sim_cfg.control_dt,
-        cube_side_m=env_cfg.cube_side_m,
+        cube_side_m=configs.env.cube_side_m,
     )
-    stack = _build_planner_stack(env_cfg, pp_cfg, calibration_path=None, gripper_cfg=gripper_cfg)
+    stack = _build_planner_stack(configs.env, configs.pp, calibration_path=None, gripper_cfg=configs.gripper)
     fk = PositionIKSolver(stack.model, stack.ids, sim_cfg, IKConfig())
     joint_map = JointMap.from_model(stack.model, sim_cfg, hw_cfg)
     abort = build_sim_abort_token()
 
-    layout = _default_sim_scene_layout(plugin.name, env_cfg, pp_cfg.cube_cv)
+    layout = _default_sim_scene_layout(plugin.name, configs.env, configs.pp.cube_cv)
     dyn_cfg = RealPickPlaceDynamicsConfig(table_z_jitter_m=0.0, use_actuator_calibration=False)
-    sim_scene = RealisticSceneBackend(env_cfg, dyn_cfg, object_specs=layout.specs, gripper_cfg=gripper_cfg)
+    sim_scene = RealisticSceneBackend(configs.env, dyn_cfg, object_specs=layout.specs, gripper_cfg=configs.gripper)
     sim_bus = SimJointBus(sim_scene, joint_map, sim_cfg=sim_cfg)
     sim_scene.place_objects(layout.placements)
     for _ in range(5):
@@ -596,7 +643,7 @@ def _build_sim_task_runner(
         sim_cfg=sim_cfg,
         hw_cfg=hw_cfg,
         clock=sim_bus,
-        home_deg=pp_cfg.observation_deg,
+        home_deg=configs.pp.observation_deg,
         abort=abort,
     )
     backend.reset(np.random.default_rng(seed))
@@ -608,36 +655,29 @@ def _build_sim_task_runner(
     observer = SimSceneObserver(
         sim_scene,
         converter=converter,
-        table_z_world_m=env_cfg.table_z_world_m,
+        table_z_world_m=configs.env.table_z_world_m,
         object_specs=layout.specs,
         zones_world=layout.zones_world,
     )
-    open_rad = math.radians(gripper_cfg.open_deg)
-    grasp_rad = math.radians(gripper_cfg.close_deg)
-    skill_cfg = _skill_config_from_pp(env_cfg, pp_cfg, open_rad=open_rad, grasp_rad=grasp_rad)
+    open_rad = math.radians(configs.gripper.open_deg)
+    grasp_rad = math.radians(configs.gripper.close_deg)
+    skill_cfg = _skill_config_from_pp(configs.env, configs.pp, open_rad=open_rad, grasp_rad=grasp_rad)
     shield = ResidualSafetyShield(stack.safety, joint_limits=backend.joint_limits())
-    ctrl: ControllerBundle = controller_factory(
-        planner=stack.planner,
+    ctrl = _build_controller_bundle(
+        ctrl_spec,
+        stack=stack,
         shield=shield,
-        arm_rate_rad=pp_cfg.arm_rate_rad,
-        max_residual_rad=rl_cfg.max_residual_rad,
-        history_len=rl_cfg.history_len,
+        configs=configs,
         task_name=plugin.name,
-        policy_dir=policy_dir,
-        allow_transfer=allow_transfer,
-        lowering=lowering,
-        downward_ff_scale=downward_ff_scale,
-        held_jaw_offset_m=pp_cfg.feedforward_grasp.held_jaw_offset_m,
-        ff_blend_steps=pp_cfg.feedforward_grasp.ff_blend_steps,
-        expected_control_dt_s=sim_cfg.control_dt,
+        control_dt_s=sim_cfg.control_dt,
     )
     ctx = SkillContext(
         backend=backend,
         planner=stack.planner,
         tracker=ctrl.tracker,
-        grasp_guard=PhysicalGraspGuard(SIM_DEFAULT_GRIPPER_CAL, pp_cfg),
-        lowering_factory=lambda rest_z: GuardedLoweringController(rest_z, pp_cfg),
-        anomaly=RuntimeAnomalyDetector(pp_cfg.anomalies, sim_cfg.control_dt),
+        grasp_guard=PhysicalGraspGuard(SIM_DEFAULT_GRIPPER_CAL, configs.pp),
+        lowering_factory=lambda rest_z: GuardedLoweringController(rest_z, configs.pp),
+        anomaly=RuntimeAnomalyDetector(configs.pp.anomalies, sim_cfg.control_dt),
         observer=observer,
         collision_scene=stack.safety,
         abort=abort,
@@ -645,7 +685,12 @@ def _build_sim_task_runner(
         config=skill_cfg,
         lowering_strategy=ctrl.lowering_strategy,
     )
-    provenance = {"mode": "physics_sil", "seed": seed, "axes": axes, "config_overrides": overrides}
+    provenance = {
+        "mode": "physics_sil",
+        "seed": seed,
+        "axes": dict(meta.axes),
+        "config_overrides": dict(meta.overrides),
+    }
     task = plugin.build_task(
         skills=SkillKit.default(),
         calibration_provenance=provenance,
@@ -654,26 +699,19 @@ def _build_sim_task_runner(
     return _TelemetryTaskRunnerHandle(task=task, ctx=ctx, policy=ctrl.policy)
 
 
-def _construct_live_backend(
-    *,
-    hw_cfg: HardwareConfig,
-    env_cfg: PhysicalEnvironmentConfig,
-    pp_cfg: PhysicalPickPlaceConfig,
-    stack: _PlannerStack,
-    abort: AbortToken,
-) -> LeRobotSo101Backend:
+def _construct_live_backend(deps: _LiveSessionDeps, configs: _RunnerConfigs) -> LeRobotSo101Backend:
     """Connect the follower bus and wrap it in a guarded backend without enabling torque yet."""
-    sim_cfg = env_cfg.sim_config()
+    sim_cfg = configs.env.sim_config()
     return LeRobotSo101Backend(
-        bus=_connect_live_bus(hw_cfg),
-        joint_map=JointMap.from_model(stack.model, sim_cfg, hw_cfg),
-        safety=stack.safety,
-        kinematics=PositionIKSolver(stack.model, stack.ids, sim_cfg, IKConfig()),
-        model=stack.model,
+        bus=_connect_live_bus(deps.hw_cfg),
+        joint_map=JointMap.from_model(deps.stack.model, sim_cfg, deps.hw_cfg),
+        safety=deps.stack.safety,
+        kinematics=PositionIKSolver(deps.stack.model, deps.stack.ids, sim_cfg, IKConfig()),
+        model=deps.stack.model,
         sim_cfg=sim_cfg,
-        hw_cfg=hw_cfg,
-        home_deg=pp_cfg.observation_deg,
-        abort=abort,
+        hw_cfg=deps.hw_cfg,
+        home_deg=configs.pp.observation_deg,
+        abort=deps.abort,
     )
 
 
@@ -685,22 +723,20 @@ def _read_observer_camera_settings(observer: Any) -> dict[str, Any] | None:
 
 
 def _build_preflight_config(
+    deps: _LiveSessionDeps,
+    configs: _RunnerConfigs,
     *,
-    env_cfg: PhysicalEnvironmentConfig,
-    pp_cfg: PhysicalPickPlaceConfig,
-    hw_cfg: HardwareConfig,
-    bundle: RobotCalibrationBundle,
     include_servos: bool,
 ) -> PreflightConfig:
     """Build `PreflightConfig` for full live hardware or camera-only dry-run checks."""
-    sim_cfg = env_cfg.sim_config()
-    exposure = float(env_cfg.camera_exposure) if env_cfg.camera_exposure is not None else None
+    sim_cfg = configs.env.sim_config()
+    exposure = float(configs.env.camera_exposure) if configs.env.camera_exposure is not None else None
     return PreflightConfig(
         expected_joints=sim_cfg.joints if include_servos else (),
-        min_voltage_v=pp_cfg.anomalies.warn_voltage_min_v,
-        expected_p_gain=bundle.joint_mapping.position_p_gain if include_servos else None,
-        expected_max_torque_limit=hw_cfg.expected_max_torque_limit if include_servos else None,
-        expected_focus=env_cfg.camera_focus,
+        min_voltage_v=configs.pp.anomalies.warn_voltage_min_v,
+        expected_p_gain=deps.bundle.joint_mapping.position_p_gain if include_servos else None,
+        expected_max_torque_limit=deps.hw_cfg.expected_max_torque_limit if include_servos else None,
+        expected_focus=configs.env.camera_focus,
         expected_exposure=exposure,
     )
 
@@ -708,68 +744,48 @@ def _build_preflight_config(
 def _build_live_skill_context(
     *,
     backend: LeRobotSo101Backend,
-    stack: _PlannerStack,
-    observer: Any,
-    abort: AbortToken,
-    bundle: RobotCalibrationBundle,
-    env_cfg: PhysicalEnvironmentConfig,
-    pp_cfg: PhysicalPickPlaceConfig,
-    rl_cfg: RealPickPlaceRLConfig,
-    controller_factory: Any,
+    deps: _LiveSessionDeps,
+    configs: _RunnerConfigs,
+    ctrl_spec: _ControllerSpec,
     task_name: str = "pick_place",
-    policy_dir: Path | str | None = None,
-    allow_transfer: bool = False,
-    lowering: str = "auto",
-    downward_ff_scale: float | None = None,
 ) -> _LiveSkillWiring:
     """Assemble the live `SkillContext` and resolved `ControllerBundle` from backend and observer."""
-    assert bundle.gripper is not None
-    sim_cfg = env_cfg.sim_config()
-    open_rad = backend.gripper_rad_from_pct(bundle.gripper.open_cmd_pct)
-    grasp_rad = backend.gripper_rad_from_pct(bundle.gripper.grasp_cmd_pct)
-    shield = ResidualSafetyShield(stack.safety, joint_limits=backend.joint_limits())
-    ctrl: ControllerBundle = controller_factory(
-        planner=stack.planner,
+    assert deps.bundle.gripper is not None
+    sim_cfg = configs.env.sim_config()
+    open_rad = backend.gripper_rad_from_pct(deps.bundle.gripper.open_cmd_pct)
+    grasp_rad = backend.gripper_rad_from_pct(deps.bundle.gripper.grasp_cmd_pct)
+    shield = ResidualSafetyShield(deps.stack.safety, joint_limits=backend.joint_limits())
+    ctrl = _build_controller_bundle(
+        ctrl_spec,
+        stack=deps.stack,
         shield=shield,
-        arm_rate_rad=pp_cfg.arm_rate_rad,
-        max_residual_rad=rl_cfg.max_residual_rad,
-        history_len=rl_cfg.history_len,
+        configs=configs,
         task_name=task_name,
-        policy_dir=policy_dir,
-        allow_transfer=allow_transfer,
-        lowering=lowering,
-        downward_ff_scale=downward_ff_scale,
-        held_jaw_offset_m=pp_cfg.feedforward_grasp.held_jaw_offset_m,
-        ff_blend_steps=pp_cfg.feedforward_grasp.ff_blend_steps,
-        expected_control_dt_s=sim_cfg.control_dt,
+        control_dt_s=sim_cfg.control_dt,
     )
+    mount_pos = deps.stack.planner.geometry.robot_mount_pos_m.tolist()
     ctx = SkillContext(
         backend=backend,
-        planner=stack.planner,
+        planner=deps.stack.planner,
         tracker=ctrl.tracker,
-        grasp_guard=PhysicalGraspGuard(bundle.gripper, pp_cfg),
-        lowering_factory=lambda rest_z: GuardedLoweringController(rest_z, pp_cfg),
-        anomaly=RuntimeAnomalyDetector(pp_cfg.anomalies, sim_cfg.control_dt),
-        observer=observer,
-        collision_scene=stack.safety,
-        abort=abort,
-        converter=FrameConverter(world_from_mount=Pose.euler_z(0.0, stack.planner.geometry.robot_mount_pos_m.tolist())),
-        config=_skill_config_from_pp(env_cfg, pp_cfg, open_rad=open_rad, grasp_rad=grasp_rad),
+        grasp_guard=PhysicalGraspGuard(deps.bundle.gripper, configs.pp),
+        lowering_factory=lambda rest_z: GuardedLoweringController(rest_z, configs.pp),
+        anomaly=RuntimeAnomalyDetector(configs.pp.anomalies, sim_cfg.control_dt),
+        observer=deps.observer,
+        collision_scene=deps.stack.safety,
+        abort=deps.abort,
+        converter=FrameConverter(world_from_mount=Pose.euler_z(0.0, mount_pos)),
+        config=_skill_config_from_pp(configs.env, configs.pp, open_rad=open_rad, grasp_rad=grasp_rad),
         lowering_strategy=ctrl.lowering_strategy,
     )
     return _LiveSkillWiring(ctx=ctx, ctrl=ctrl)
 
 
 def _build_dry_run_backend(
+    deps: _LiveSessionDeps,
+    configs: _RunnerConfigs,
     *,
     skip_preflight: bool,
-    hw_cfg: HardwareConfig,
-    env_cfg: PhysicalEnvironmentConfig,
-    pp_cfg: PhysicalPickPlaceConfig,
-    bundle: RobotCalibrationBundle,
-    stack: _PlannerStack,
-    observer: Any,
-    abort: AbortToken,
 ) -> _LiveBackendBundle:
     """Build shadow `FakeJointBus` backend while still verifying V4L2 camera locks when enabled."""
     from rbe_501_so101.hardware.bus import FakeJointBus
@@ -777,15 +793,13 @@ def _build_dry_run_backend(
 
     cam_readback: dict[str, Any] = {}
     if not skip_preflight:
-        cam_settings = _read_observer_camera_settings(observer)
+        cam_settings = _read_observer_camera_settings(deps.observer)
         if cam_settings is not None:
-            cfg = _build_preflight_config(
-                env_cfg=env_cfg, pp_cfg=pp_cfg, hw_cfg=hw_cfg, bundle=bundle, include_servos=False
-            )
+            cfg = _build_preflight_config(deps, configs, include_servos=False)
             cam_readback = dict(run_preflight_check(None, cfg, camera_settings=cam_settings).camera_settings)
-    sim_cfg = env_cfg.sim_config()
-    joint_map = JointMap.from_model(stack.model, sim_cfg, hw_cfg)
-    start_lerobot = joint_map.to_lerobot(np.deg2rad(pp_cfg.observation_deg))
+    sim_cfg = configs.env.sim_config()
+    joint_map = JointMap.from_model(deps.stack.model, sim_cfg, deps.hw_cfg)
+    start_lerobot = joint_map.to_lerobot(np.deg2rad(configs.pp.observation_deg))
     limits = {**{j: (-120.0, 120.0) for j in sim_cfg.arm_joints}, sim_cfg.gripper_joint: (0.0, 100.0)}
     bus = FakeJointBus(
         sim_cfg.joints,
@@ -795,55 +809,37 @@ def _build_dry_run_backend(
     backend = LeRobotSo101Backend(
         bus=bus,
         joint_map=joint_map,
-        safety=stack.safety,
-        kinematics=PositionIKSolver(stack.model, stack.ids, sim_cfg, IKConfig()),
-        model=stack.model,
+        safety=deps.stack.safety,
+        kinematics=PositionIKSolver(deps.stack.model, deps.stack.ids, sim_cfg, IKConfig()),
+        model=deps.stack.model,
         sim_cfg=sim_cfg,
-        hw_cfg=hw_cfg,
+        hw_cfg=deps.hw_cfg,
         clock=FakeClock(),
-        home_deg=pp_cfg.observation_deg,
-        abort=abort,
+        home_deg=configs.pp.observation_deg,
+        abort=deps.abort,
     )
     backend.reset(np.random.default_rng(0))
     return _LiveBackendBundle(backend=backend, camera_readback=cam_readback)
 
 
 def _open_live_or_dry_run_backend(
+    deps: _LiveSessionDeps,
+    configs: _RunnerConfigs,
     *,
     dry_run: bool,
     skip_preflight: bool,
-    hw_cfg: HardwareConfig,
-    env_cfg: PhysicalEnvironmentConfig,
-    pp_cfg: PhysicalPickPlaceConfig,
-    bundle: RobotCalibrationBundle,
-    stack: _PlannerStack,
-    observer: Any,
-    abort: AbortToken,
 ) -> _LiveBackendBundle:
     """Build either a shadow backend or a preflight-verified live backend (checking BEFORE enabling torque)."""
     if dry_run:
-        return _build_dry_run_backend(
-            skip_preflight=skip_preflight,
-            hw_cfg=hw_cfg,
-            env_cfg=env_cfg,
-            pp_cfg=pp_cfg,
-            bundle=bundle,
-            stack=stack,
-            observer=observer,
-            abort=abort,
-        )
+        return _build_dry_run_backend(deps, configs, skip_preflight=skip_preflight)
 
-    backend = _construct_live_backend(
-        hw_cfg=hw_cfg, env_cfg=env_cfg, pp_cfg=pp_cfg, stack=stack, abort=abort
-    )
+    backend = _construct_live_backend(deps, configs)
     try:
         cam_readback: dict[str, Any] = {}
         motor_readback: tuple[_MotorReadback, ...] = ()
         if not skip_preflight:
-            cam_settings = _read_observer_camera_settings(observer)
-            cfg = _build_preflight_config(
-                env_cfg=env_cfg, pp_cfg=pp_cfg, hw_cfg=hw_cfg, bundle=bundle, include_servos=True
-            )
+            cam_settings = _read_observer_camera_settings(deps.observer)
+            cfg = _build_preflight_config(deps, configs, include_servos=True)
             report = run_preflight_check(backend.bus, cfg, camera_settings=cam_settings)
             cam_readback = dict(report.camera_settings)
             motor_readback = tuple(
@@ -884,85 +880,60 @@ def _attach_live_overlay_provider(observer: Any, ctx: SkillContext) -> None:
 def _build_live_task_runner(
     plugin: Any,
     *,
-    controller_factory: Any,
-    policy_dir: Path | str | None,
-    allow_transfer: bool,
-    perception: str,
-    lowering: str,
-    downward_ff_scale: float | None,
+    configs: _RunnerConfigs,
+    ctrl_spec: _ControllerSpec,
+    meta: _RunMeta,
     dry_run: bool,
     skip_preflight: bool,
-    axes: dict[str, str],
-    overrides: dict[str, Any],
-    env_cfg: PhysicalEnvironmentConfig,
-    pp_cfg: PhysicalPickPlaceConfig,
-    rl_cfg: RealPickPlaceRLConfig,
-    gripper_cfg: GripperConfig = GripperConfig(),
 ) -> TaskRunnerHandle:
     """Build supervised live hardware runner (or `--dry-run` shadow runner without motor bus)."""
     bundle = load_calibration_bundle(require_live_vision=True, require_gripper=True)
-    hw_cfg = env_cfg.hardware_config(manipulation=True)
-    sim_cfg = env_cfg.sim_config()
+    hw_cfg = configs.env.hardware_config(manipulation=True)
+    sim_cfg = configs.env.sim_config()
     validate_safety_invariants(
-        safety_cfg=env_cfg.safety_config(manipulation=True),
-        anomaly_cfg=pp_cfg.anomalies,
-        pp_cfg=pp_cfg,
+        safety_cfg=configs.env.safety_config(manipulation=True),
+        anomaly_cfg=configs.pp.anomalies,
+        pp_cfg=configs.pp,
         hw_cfg=hw_cfg,
         control_dt_s=sim_cfg.control_dt,
-        cube_side_m=env_cfg.cube_side_m,
+        cube_side_m=configs.env.cube_side_m,
     )
     if not dry_run:
         confirm_live_hardware(hw_cfg.port)
-    stack = _build_planner_stack(env_cfg, pp_cfg, gripper_cfg=gripper_cfg)
+    stack = _build_planner_stack(configs.env, configs.pp, gripper_cfg=configs.gripper)
     converter = FrameConverter(world_from_mount=Pose.euler_z(0.0, stack.planner.geometry.robot_mount_pos_m.tolist()))
     abort, sig_token = build_live_abort_token()
     run_stamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S_%f")
-    artifacts_dir = pp_cfg.trials_dir / "live_observations" / run_stamp
+    artifacts_dir = configs.pp.trials_dir / "live_observations" / run_stamp
     observer = _build_live_observer(
-        env_cfg,
-        pp_cfg,
+        configs.env,
+        configs.pp,
         task_name=plugin.name,
-        perception=perception,
+        perception=meta.perception,
         pan_world_xy=stack.planner.geometry.pan_axis_xy_world_m,
         converter=converter,
         artifacts_dir=artifacts_dir,
     )
+    deps = _LiveSessionDeps(hw_cfg=hw_cfg, bundle=bundle, stack=stack, observer=observer, abort=abort)
     try:
         live_bundle = _open_live_or_dry_run_backend(
-            dry_run=dry_run,
-            skip_preflight=skip_preflight,
-            hw_cfg=hw_cfg,
-            env_cfg=env_cfg,
-            pp_cfg=pp_cfg,
-            bundle=bundle,
-            stack=stack,
-            observer=observer,
-            abort=abort,
+            deps, configs, dry_run=dry_run, skip_preflight=skip_preflight
         )
     except Exception:
         _close_live_handles(observer, sig_token)
         raise
     wiring = _build_live_skill_context(
         backend=live_bundle.backend,
-        stack=stack,
-        observer=observer,
-        abort=abort,
-        bundle=bundle,
-        env_cfg=env_cfg,
-        pp_cfg=pp_cfg,
-        rl_cfg=rl_cfg,
-        controller_factory=controller_factory,
+        deps=deps,
+        configs=configs,
+        ctrl_spec=ctrl_spec,
         task_name=plugin.name,
-        policy_dir=policy_dir,
-        allow_transfer=allow_transfer,
-        lowering=lowering,
-        downward_ff_scale=downward_ff_scale,
     )
     _attach_live_overlay_provider(observer, wiring.ctx)
     provenance = {
         **_provenance_dict(bundle),
-        "axes": axes,
-        "config_overrides": overrides,
+        "axes": dict(meta.axes),
+        "config_overrides": dict(meta.overrides),
         "dry_run": dry_run,
         "camera_settings_readback": dict(live_bundle.camera_readback),
         "motor_settings_readback": [m.to_dict() for m in live_bundle.motor_readback],
