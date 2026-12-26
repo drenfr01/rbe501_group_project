@@ -138,8 +138,10 @@ def test_lowering_types_and_protocol_live_in_core() -> None:
 
 
 def test_place_skill_uses_lowering_status_enum_directly() -> None:
-    """`tasks/skills/place.py` must import `LoweringStatus` from `core` and never cast it via `str(decision.status)`."""
-    src = Path("src/rbe_501_so101/tasks/skills/place.py").read_text(encoding="utf-8")
+    """`control/lowering_strategies.py` imports `LoweringStatus` from `core` and neither file casts `str(decision.status)`."""
+    place_src = Path("src/rbe_501_so101/tasks/skills/place.py").read_text(encoding="utf-8")
+    assert "str(decision.status)" not in place_src
+    src = Path("src/rbe_501_so101/control/lowering_strategies.py").read_text(encoding="utf-8")
     assert "str(decision.status)" not in src
     tree = ast.parse(src)
     imported_names = {
