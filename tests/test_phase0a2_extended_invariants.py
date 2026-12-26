@@ -17,6 +17,7 @@ from rbe_501_so101.backends.sim.grasp_model import (
     MOVING_PAD_GEOM,
     build_multi_cube_grasp_model,
 )
+from rbe_501_so101.backends.sim.realistic_scene import RealisticSceneBackend
 from rbe_501_so101.backends.sim.scene_backend import MujocoSceneBackend
 from rbe_501_so101.calibration.camera import CameraCalibrationRepository
 from rbe_501_so101.config import (
@@ -817,6 +818,7 @@ def test_closed_loop_three_cube_stacking_baseline_is_stable(env_bundle: _EnvBund
     try:
         assert isinstance(handle.ctx.observer, SimSceneObserver)
         sim = handle.ctx.observer.sim_world
+        assert isinstance(sim, (MujocoSceneBackend, RealisticSceneBackend))
         init_base_xy = sim.object_pose("cube_0").position[:2].copy()
         res = handle.run(rung=RungMode.FULL)
         final_base_xy = sim.object_pose("cube_0").position[:2].copy()
