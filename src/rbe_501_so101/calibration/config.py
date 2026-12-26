@@ -32,6 +32,7 @@ class HardwareConfig:
     max_relative_target_deg: float = 10.0
     position_p_gain: int = 24
     position_p_gain_range: tuple[int, int] = (1, 254)
+    expected_max_torque_limit: int = 1000
     speed_scale: float = 0.5
     home_ramp_s: float = 3.0
     settle_s: float = 1.0

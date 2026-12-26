@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from rbe_501_so101.config import SIM_ROBOT_MOUNT_POS_M, SIM_TABLE_Z_BASE_M
+from rbe_501_so101.config import SIM_TABLE_Z_BASE_M
 from rbe_501_so101.core.geometry import FrameConverter, FrameId, FramePose
 from rbe_501_so101.core.types import ObjectSpec, SceneImage, SceneObservation, WorldModel
 from rbe_501_so101.perception.anchors import anchor_camera, validate_measurements
@@ -83,7 +83,7 @@ class PlanarLocalizer:
         self.cfg, self.plane = cfg, plane
         self._cube_localizer: CubeLocalizer = cube_localizer or AprilTagCubeLocalizer(self.plane)
         self._require_destination = bool(require_destination)
-        self._converter = converter or FrameConverter.from_mount_position(SIM_ROBOT_MOUNT_POS_M)
+        self._converter = converter
 
     def observe_frame(
         self,
@@ -98,6 +98,8 @@ class PlanarLocalizer:
         """Register camera via desk anchors, convert once to `WORLD`, and localize objects/zones."""
         if not stationary_on_table:
             raise LocalizationError("Planar mode requires stationary objects resting on level support planes")
+        if self._converter is None:
+            raise ValueError("PlanarLocalizer.observe_frame requires an explicit FrameConverter")
         measured = validate_measurements(detections, frame.timestamp_s, self.cfg)
         mount_from_camera, anchors = anchor_camera(frame, measured, self.cfg, self.plane.anchor_mode)
         world_from_camera = self._converter.to_world(FramePose(FrameId.ROBOT_MOUNT, mount_from_camera)).pose

@@ -169,6 +169,7 @@ def _build_residual_sac_controller(
     lowering: str = "auto",
     downward_ff_scale: float | None = None,
     ff_blend_steps: int = 3,
+    expected_control_dt_s: float | None = None,
     **kwargs: Any,
 ) -> ControllerBundle:
     """Build Residual SAC controller from `PolicyMetadata` with fail-closed `VecNormalize` loading."""
@@ -182,6 +183,7 @@ def _build_residual_sac_controller(
         expected_task=task_name,
         expected_obs_schema=meta.obs_schema,
         expected_obs_dim=meta.obs_dim,
+        expected_control_dt_s=expected_control_dt_s,
         allow_transfer=allow_transfer,
         dummy_env_factory=lambda: _DummyObsEnv(meta.obs_dim),
     )

@@ -15,13 +15,15 @@ from rbe_501_so101.core.protocols import ObservationBuilder, ResidualPolicy, Res
 from rbe_501_so101.core.types import ObsBuildInput, RobotState, SafetyAbort, TrackingCommand, TrackingContext
 
 _OBS_SCALES = ResidualObsScaleConfig()
-FRAME_DIM = ARM_DOF * 4  # qpos(5), qvel(5), q_cmd - qpos(5), last_residual_rad(5)
+FRAME_DIM = ARM_DOF * 4  # 20 per frame: qpos(5), qvel(5), q_cmd - qpos(5), last_residual_rad(5)
 ACTIVE_PHASES: tuple[RlResidualPhase, ...] = (
     RlResidualPhase.DESCEND,
     RlResidualPhase.LIFT,
     RlResidualPhase.CARRY,
     RlResidualPhase.LOWER,
 )
+# 19 current-step features: q_ref-qpos(5), g_ff(5), cart_err_m(3), phase_oh(4), progress(1), is_grasped(1).
+# With history_len=6, total observation length is 6 * 20 + 19 = 139 floats ("139D").
 CONTEXT_DIM = ARM_DOF * 2 + 3 + len(ACTIVE_PHASES) + 2
 
 # Fixed physical scales keep all 139 features stationary O(1) for off-policy SAC (no VecNormalize drift).

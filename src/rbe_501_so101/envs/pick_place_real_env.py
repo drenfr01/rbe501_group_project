@@ -22,6 +22,7 @@ from rbe_501_so101.control.residual_tracker import (
     ARM_DOF,
     ResidualSegmentTracker,
 )
+from rbe_501_so101.control.step_helpers import zero_stress_relax_delta
 from rbe_501_so101.core.geometry import Pose
 from rbe_501_so101.core.types import RobotState
 from rbe_501_so101.envs.real_pick_place_backend import RealisticPickPlaceBackend
@@ -78,7 +79,11 @@ class SO101PickPlaceRealEnv(gym.Env[np.ndarray, np.ndarray]):
         self._geom = RobotGeometry.from_model(
             nominal_model,
             sim_cfg,
-            gripper=GripperFrameSpec(site_name=sim_cfg.tcp_site, pinch_clearance_m=gripper_cfg.pinch_clearance_m),
+            gripper=GripperFrameSpec(
+                site_name=sim_cfg.tcp_site,
+                pinch_clearance_m=gripper_cfg.pinch_clearance_m,
+                held_jaw_offset_m=pp_cfg.feedforward_grasp.held_jaw_offset_m,
+            ),
         )
         self._pan_xy = self._geom.pan_axis_xy_world_m
         self._pan_base_x = float(self._geom.pan_axis_xy_mount_m[0])
@@ -104,6 +109,8 @@ class SO101PickPlaceRealEnv(gym.Env[np.ndarray, np.ndarray]):
             obs_builder=self._obs_builder,
             arm_rate_rad=pp_cfg.arm_rate_rad,
             max_residual_rad=rl_cfg.max_residual_rad,
+            downward_ff_scale=pp_cfg.feedforward_grasp.downward_gravity_ff_scale,
+            ff_blend_steps=pp_cfg.feedforward_grasp.ff_blend_steps,
         )
         self.action_space = spaces.Box(-1.0, 1.0, shape=(ARM_DOF,), dtype=np.float32)
         bound = np.finfo(np.float32).max
@@ -240,8 +247,8 @@ class SO101PickPlaceRealEnv(gym.Env[np.ndarray, np.ndarray]):
         assert self._state is not None
         c = self._rl_cfg
         q_err = float(np.linalg.norm(self._state.qpos[:ARM_DOF] - q_ref[:ARM_DOF]))
-        p_act = self._planner.pinch_forward(self._state.qpos)
-        p_ref = self._planner.pinch_forward(q_ref)
+        p_act = self._planner.pinch_forward(self._state.qpos, held=self._grasped)
+        p_ref = self._planner.pinch_forward(q_ref, held=self._grasped)
         p_err = float(np.linalg.norm(p_act - p_ref))
         r_track = c.w_joint_track * math.exp(-q_err / c.joint_track_scale_rad) + c.w_cart_track * math.exp(
             -p_err / c.cart_track_scale_m
@@ -306,7 +313,9 @@ class SO101PickPlaceRealEnv(gym.Env[np.ndarray, np.ndarray]):
         """Zero-stress relax, open jaw, retreat, settle cube, and compute terminal placement reward."""
         assert self._state is not None and self._task is not None
         for _ in range(self._pp_cfg.relax_steps):
-            delta = np.clip(self._state.qpos[:ARM_DOF] - self._state.q_cmd[:ARM_DOF], -self._pp_cfg.arm_rate_rad, self._pp_cfg.arm_rate_rad)
+            delta = zero_stress_relax_delta(
+                self._state.qpos[:ARM_DOF], self._state.q_cmd[:ARM_DOF], self._pp_cfg.arm_rate_rad
+            )
             self._backend.apply_delta(delta)
             self._state = self._backend.step()
         for _ in range(self._rl_cfg.release_steps):
@@ -350,6 +359,7 @@ class SO101PickPlaceRealEnv(gym.Env[np.ndarray, np.ndarray]):
             phase=phase,
             phase_progress=progress,
             is_grasped=self._grasped,
+            ff_scale=self._tracker.current_ff_scale,
         )
 
     def _build_info(self) -> dict[str, Any]:

@@ -63,9 +63,13 @@ def _fake_live_bus() -> FakeJointBus:
 
 
 def test_live_runner_connects_lerobot_bus_and_builds_usb_observer(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`build_task_runner(..., mode='live')` must `connect()` the follower and wire a USB `SceneObserver`."""
+    """`build_task_runner(..., mode='live')` connects the follower and wires `WORLD` `UsbObservationSource`."""
+    from rbe_501_so101.core.geometry import FrameId, FramePose
+    from rbe_501_so101.core.types import DetectedObject, SceneObservation
+
     fake_bus = _fake_live_bus()
     connect_cfgs: list[HardwareConfig] = []
+    recorded_kwargs: list[dict[str, Any]] = []
 
     def _fake_connect(
         cfg: HardwareConfig = HardwareConfig(),
@@ -78,11 +82,41 @@ def test_live_runner_connects_lerobot_bus_and_builds_usb_observer(monkeypatch: p
         assert stagger_status_reads is True
         return fake_bus
 
+    class _FakePickPlaceObsSource:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            del args
+            recorded_kwargs.append(kwargs)
+            self.closed = False
+
+        def capture_observation(self, prior: Any = None) -> SceneObservation:
+            del prior
+            return SceneObservation(
+                objects=(
+                    DetectedObject(
+                        "cube_0",
+                        FramePose(FrameId.WORLD, Pose.euler_z(0.0, [0.02, -0.08, 0.495])),
+                        0.0254,
+                        "apriltag_planar",
+                        1.0,
+                    ),
+                ),
+                zones={"destination": FramePose(FrameId.WORLD, Pose.euler_z(0.0, [0.02, 0.08, 0.48241]))},
+                base_from_camera=FramePose(FrameId.WORLD, Pose.identity()),
+                anchor_ids=(0, 6),
+                timestamp_s=1.0,
+            )
+
+        def flush(self) -> None:
+            return None
+
+        def close(self) -> None:
+            self.closed = True
+
     monkeypatch.setattr(LeRobotJointBus, "connect", classmethod(lambda cls, *args, **kwargs: _fake_connect(*args, **kwargs)))
     monkeypatch.setattr("builtins.input", lambda _prompt: "YES")
     monkeypatch.setattr(
-        "rbe_501_so101.perception.stationary_capture.UsbEstimateSource",
-        _FakeUsbEstimateSource,
+        "rbe_501_so101.perception.stationary_capture.UsbObservationSource",
+        _FakePickPlaceObsSource,
     )
     monkeypatch.setattr(LeRobotSo101Backend, "reset", lambda self, rng: None)
 
@@ -91,14 +125,10 @@ def test_live_runner_connects_lerobot_bus_and_builds_usb_observer(monkeypatch: p
         assert connect_cfgs, "Live wiring must call LeRobotJointBus.connect()"
         assert connect_cfgs[0].port == "/dev/so101_follower"
         assert isinstance(runner.ctx.observer, SceneObserver)
-        assert _FakeUsbEstimateSource.last_pan_base_xy is not None
-        np.testing.assert_allclose(
-            _FakeUsbEstimateSource.last_pan_base_xy,
-            runner.ctx.planner.geometry.pan_axis_xy_mount_m,
-            atol=1e-9,
-        )
+        assert recorded_kwargs[0]["require_destination"] is True
         observation = runner.ctx.observer.capture()
         assert observation.object("cube_0").object_id == "cube_0"
+        assert observation.object("cube_0").pose.frame is FrameId.WORLD
         assert "destination" in observation.zones
     finally:
         runner.close()

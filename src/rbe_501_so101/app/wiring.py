@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -229,12 +230,11 @@ def _build_live_observer(
     *,
     task_name: str = "pick_place",
     perception: str = "hybrid",
-    pan_base_xy: np.ndarray | None = None,
     pan_world_xy: np.ndarray | None = None,
     converter: FrameConverter | None = None,
     artifacts_dir: Path | None = None,
 ) -> Any:
-    """Wire USB camera into legacy single-cube observer (`pick_place`) or `WORLD` multi-object observer."""
+    """Wire USB camera into the canonical `WORLD`-everywhere `UsbObservationSource` for all live tasks."""
     from rbe_501_so101.core.config import StationaryCaptureConfig
     from rbe_501_so101.perception.object_localizer import (
         AprilTagMultiObjectLocalizer,
@@ -243,49 +243,34 @@ def _build_live_observer(
     )
     from rbe_501_so101.perception.physical_setup import PhysicalSetup
     from rbe_501_so101.perception.stationary_capture import (
-        StationaryEstimateObserver,
         StationaryObservationCapturer,
-        StationarySceneCapturer,
-        UsbEstimateSource,
         UsbObservationSource,
     )
 
     setup_path = resolve_project_path(DEFAULT_PHYSICAL_SETUP_FILE)
     cap_cfg = StationaryCaptureConfig.from_pick_place(pp_cfg)
-    if task_name == "stacking":
-        setup = PhysicalSetup.load(setup_path, "joint")
-        layout = _default_sim_scene_layout(task_name, env_cfg, pp_cfg.cube_cv)
-        at_stage = AprilTagMultiObjectLocalizer(setup.plane)
-        cv_stage = MultiColorCubeLocalizer(pp_cfg.cube_cv, env_cfg, pan_world_xy=pan_world_xy)
-        stages_map = {
-            "apriltag": (at_stage,),
-            "apriltag_only": (at_stage,),
-            "cv": (cv_stage,),
-            "cv_only": (cv_stage,),
-            "hybrid": (at_stage, cv_stage),
-        }
-        multi_loc = MultiObjectLocalizer(stages_map.get(perception, (at_stage, cv_stage)))
-        source = UsbObservationSource(
-            setup_path,
-            env_cfg,
-            object_specs=layout.specs,
-            multi_localizer=multi_loc,
-            require_destination=False,
-            converter=converter,
-            artifacts_dir=artifacts_dir,
-        )
-        return StationaryObservationCapturer(source, cap_cfg)
-
-    source = UsbEstimateSource(
+    setup = PhysicalSetup.load(setup_path, "joint")
+    layout = _default_sim_scene_layout(task_name, env_cfg, pp_cfg.cube_cv)
+    at_stage = AprilTagMultiObjectLocalizer(setup.plane)
+    cv_stage = MultiColorCubeLocalizer(pp_cfg.cube_cv, env_cfg, pan_world_xy=pan_world_xy)
+    stages_map = {
+        "apriltag": (at_stage,),
+        "apriltag_only": (at_stage,),
+        "cv": (cv_stage,),
+        "cv_only": (cv_stage,),
+        "hybrid": (at_stage, cv_stage),
+    }
+    multi_loc = MultiObjectLocalizer(stages_map.get(perception, (at_stage, cv_stage)))
+    source = UsbObservationSource(
         setup_path,
         env_cfg,
-        snapshot_path=pp_cfg.trials_dir / pp_cfg.debug_capture_filename,
-        cube_detector_mode=pp_cfg.cube_detector_mode,
-        cube_cv_cfg=pp_cfg.cube_cv,
-        pan_base_xy=pan_base_xy,
+        object_specs=layout.specs,
+        multi_localizer=multi_loc,
+        require_destination=(task_name == "pick_place"),
+        converter=converter,
+        artifacts_dir=artifacts_dir,
     )
-    capturer = StationarySceneCapturer(source, cap_cfg)
-    return StationaryEstimateObserver(capturer, source)
+    return StationaryObservationCapturer(source, cap_cfg)
 
 
 def _close_live_handles(observer: Any, sig_token: SignalAbortToken) -> None:
@@ -379,9 +364,9 @@ def _default_sim_scene_layout(
     """Return `SimSceneLayout` (specs, initial world placements, drop zones) for physics SIL and live stacking."""
     side = env_cfg.cube_side_m
     z0 = env_cfg.table_z_world_m + side / 2.0
+    blue = (0.15, 0.35, 0.85, 1.0)
+    blue_hsv = (cube_cv.hsv_lower, cube_cv.hsv_upper)
     if task_name == "stacking":
-        blue = (0.15, 0.35, 0.85, 1.0)
-        blue_hsv = (cube_cv.hsv_lower, cube_cv.hsv_upper)
         specs = (
             ObjectSpec(object_id="cube_0", side_m=side, mass_kg=0.015, rgba=blue, top_tag_id=1, color_hsv=blue_hsv),
             ObjectSpec(object_id="cube_1", side_m=side, mass_kg=0.015, rgba=blue, top_tag_id=2, color_hsv=blue_hsv),
@@ -393,7 +378,7 @@ def _default_sim_scene_layout(
             "cube_2": (np.array([0.02, 0.09, z0]), 0.0, 0.015),
         }
         return SimSceneLayout(specs=specs, placements=placements, zones_world={})
-    specs = (ObjectSpec(object_id="cube_0", side_m=side, mass_kg=0.015, rgba=(0.15, 0.35, 0.85, 1.0)),)
+    specs = (ObjectSpec(object_id="cube_0", side_m=side, mass_kg=0.015, rgba=blue, top_tag_id=1, color_hsv=blue_hsv),)
     placements = {"cube_0": (np.array([0.02, -0.06, z0]), 0.0, 0.015)}
     zones = {"destination": FramePose(FrameId.WORLD, Pose.euler_z(0.0, [0.02, 0.06, env_cfg.table_z_world_m]))}
     return SimSceneLayout(specs=specs, placements=placements, zones_world=zones)
@@ -550,6 +535,7 @@ def build_task_runner(
             env_cfg=env_cfg,
             pp_cfg=pp_cfg,
             rl_cfg=rl_cfg,
+            gripper_cfg=gripper_cfg,
         )
     raise ValueError(f"Unsupported mode '{mode}'. Expected 'sim' or 'live'.")
 
@@ -636,6 +622,7 @@ def _build_sim_task_runner(
         downward_ff_scale=downward_ff_scale,
         held_jaw_offset_m=pp_cfg.feedforward_grasp.held_jaw_offset_m,
         ff_blend_steps=pp_cfg.feedforward_grasp.ff_blend_steps,
+        expected_control_dt_s=sim_cfg.control_dt,
     )
     ctx = SkillContext(
         backend=backend,
@@ -660,7 +647,7 @@ def _build_sim_task_runner(
     return _TelemetryTaskRunnerHandle(task=task, ctx=ctx, policy=ctrl.policy)
 
 
-def _open_live_backend(
+def _construct_live_backend(
     *,
     hw_cfg: HardwareConfig,
     env_cfg: PhysicalEnvironmentConfig,
@@ -668,9 +655,9 @@ def _open_live_backend(
     stack: _PlannerStack,
     abort: AbortToken,
 ) -> LeRobotSo101Backend:
-    """Connect the follower bus, construct the guarded backend, and ramp to the observation pose."""
+    """Connect the follower bus and wrap it in a guarded backend without enabling torque yet."""
     sim_cfg = env_cfg.sim_config()
-    backend = LeRobotSo101Backend(
+    return LeRobotSo101Backend(
         bus=_connect_live_bus(hw_cfg),
         joint_map=JointMap.from_model(stack.model, sim_cfg, hw_cfg),
         safety=stack.safety,
@@ -681,8 +668,34 @@ def _open_live_backend(
         home_deg=pp_cfg.observation_deg,
         abort=abort,
     )
-    backend.reset(np.random.default_rng(0))
-    return backend
+
+
+def _read_observer_camera_settings(observer: Any) -> dict[str, Any] | None:
+    """Read V4L2 camera settings from `observer` if supported."""
+    cam_read = getattr(observer, "read_camera_settings", None)
+    raw_cam = cam_read() if callable(cam_read) else None
+    return dict(raw_cam) if isinstance(raw_cam, dict) else None
+
+
+def _build_preflight_config(
+    *,
+    env_cfg: PhysicalEnvironmentConfig,
+    pp_cfg: PhysicalPickPlaceConfig,
+    hw_cfg: HardwareConfig,
+    bundle: RobotCalibrationBundle,
+    include_servos: bool,
+) -> PreflightConfig:
+    """Build `PreflightConfig` for full live hardware or camera-only dry-run checks."""
+    sim_cfg = env_cfg.sim_config()
+    exposure = float(env_cfg.camera_exposure) if env_cfg.camera_exposure is not None else None
+    return PreflightConfig(
+        expected_joints=sim_cfg.joints if include_servos else (),
+        min_voltage_v=pp_cfg.anomalies.warn_voltage_min_v,
+        expected_p_gain=bundle.joint_mapping.position_p_gain if include_servos else None,
+        expected_max_torque_limit=hw_cfg.expected_max_torque_limit if include_servos else None,
+        expected_focus=env_cfg.camera_focus,
+        expected_exposure=exposure,
+    )
 
 
 def _build_live_skill_context(
@@ -721,6 +734,7 @@ def _build_live_skill_context(
         downward_ff_scale=downward_ff_scale,
         held_jaw_offset_m=pp_cfg.feedforward_grasp.held_jaw_offset_m,
         ff_blend_steps=pp_cfg.feedforward_grasp.ff_blend_steps,
+        expected_control_dt_s=sim_cfg.control_dt,
     )
     ctx = SkillContext(
         backend=backend,
@@ -739,6 +753,54 @@ def _build_live_skill_context(
     return _LiveSkillWiring(ctx=ctx, ctrl=ctrl)
 
 
+def _build_dry_run_backend(
+    *,
+    skip_preflight: bool,
+    hw_cfg: HardwareConfig,
+    env_cfg: PhysicalEnvironmentConfig,
+    pp_cfg: PhysicalPickPlaceConfig,
+    bundle: RobotCalibrationBundle,
+    stack: _PlannerStack,
+    observer: Any,
+    abort: AbortToken,
+) -> _LiveBackendBundle:
+    """Build shadow `FakeJointBus` backend while still verifying V4L2 camera locks when enabled."""
+    from rbe_501_so101.hardware.bus import FakeJointBus
+    from rbe_501_so101.hardware.clock import FakeClock
+
+    cam_readback: dict[str, Any] = {}
+    if not skip_preflight:
+        cam_settings = _read_observer_camera_settings(observer)
+        if cam_settings is not None:
+            cfg = _build_preflight_config(
+                env_cfg=env_cfg, pp_cfg=pp_cfg, hw_cfg=hw_cfg, bundle=bundle, include_servos=False
+            )
+            cam_readback = dict(run_preflight_check(None, cfg, camera_settings=cam_settings).camera_settings)
+    sim_cfg = env_cfg.sim_config()
+    joint_map = JointMap.from_model(stack.model, sim_cfg, hw_cfg)
+    start_lerobot = joint_map.to_lerobot(np.deg2rad(pp_cfg.observation_deg))
+    limits = {**{j: (-120.0, 120.0) for j in sim_cfg.arm_joints}, sim_cfg.gripper_joint: (0.0, 100.0)}
+    bus = FakeJointBus(
+        sim_cfg.joints,
+        start_deg={k.removesuffix(".pos"): v for k, v in start_lerobot.items()},
+        limits=limits,
+    )
+    backend = LeRobotSo101Backend(
+        bus=bus,
+        joint_map=joint_map,
+        safety=stack.safety,
+        kinematics=PositionIKSolver(stack.model, stack.ids, sim_cfg, IKConfig()),
+        model=stack.model,
+        sim_cfg=sim_cfg,
+        hw_cfg=hw_cfg,
+        clock=FakeClock(),
+        home_deg=pp_cfg.observation_deg,
+        abort=abort,
+    )
+    backend.reset(np.random.default_rng(0))
+    return _LiveBackendBundle(backend=backend, camera_readback=cam_readback)
+
+
 def _open_live_or_dry_run_backend(
     *,
     dry_run: bool,
@@ -751,62 +813,65 @@ def _open_live_or_dry_run_backend(
     observer: Any,
     abort: AbortToken,
 ) -> _LiveBackendBundle:
-    """Build either a shadow `FakeJointBus` backend or a preflight-verified live backend."""
-    sim_cfg = env_cfg.sim_config()
+    """Build either a shadow backend or a preflight-verified live backend (checking BEFORE enabling torque)."""
     if dry_run:
-        from rbe_501_so101.hardware.bus import FakeJointBus
-        from rbe_501_so101.hardware.clock import FakeClock
-
-        joint_map = JointMap.from_model(stack.model, sim_cfg, hw_cfg)
-        start_lerobot = joint_map.to_lerobot(np.deg2rad(pp_cfg.observation_deg))
-        limits = {**{j: (-120.0, 120.0) for j in sim_cfg.arm_joints}, sim_cfg.gripper_joint: (0.0, 100.0)}
-        bus = FakeJointBus(
-            sim_cfg.joints,
-            start_deg={k.removesuffix(".pos"): v for k, v in start_lerobot.items()},
-            limits=limits,
-        )
-        backend = LeRobotSo101Backend(
-            bus=bus,
-            joint_map=joint_map,
-            safety=stack.safety,
-            kinematics=PositionIKSolver(stack.model, stack.ids, sim_cfg, IKConfig()),
-            model=stack.model,
-            sim_cfg=sim_cfg,
+        return _build_dry_run_backend(
+            skip_preflight=skip_preflight,
             hw_cfg=hw_cfg,
-            clock=FakeClock(),
-            home_deg=pp_cfg.observation_deg,
+            env_cfg=env_cfg,
+            pp_cfg=pp_cfg,
+            bundle=bundle,
+            stack=stack,
+            observer=observer,
             abort=abort,
         )
-        backend.reset(np.random.default_rng(0))
-        return _LiveBackendBundle(backend=backend)
 
-    backend = _open_live_backend(
+    backend = _construct_live_backend(
         hw_cfg=hw_cfg, env_cfg=env_cfg, pp_cfg=pp_cfg, stack=stack, abort=abort
     )
-    if skip_preflight:
-        return _LiveBackendBundle(backend=backend)
-    cam_read = getattr(observer, "read_camera_settings", None)
-    raw_cam = cam_read() if callable(cam_read) else None
-    cam_settings: dict[str, Any] | None = dict(raw_cam) if isinstance(raw_cam, dict) else None
-    report = run_preflight_check(
-        backend.bus,
-        PreflightConfig(
-            expected_joints=sim_cfg.joints,
-            min_voltage_v=pp_cfg.anomalies.warn_voltage_min_v,
-            expected_p_gain=bundle.joint_mapping.position_p_gain,
-            expected_focus=env_cfg.camera_focus,
-            expected_exposure=float(env_cfg.camera_exposure) if env_cfg.camera_exposure is not None else None,
-        ),
-        camera_settings=cam_settings,
-    )
-    motor_readback = tuple(
-        _MotorReadback(name=s.name, p=s.p, max_torque_limit=s.max_torque_limit) for s in report.motor_settings
-    )
+    try:
+        cam_readback: dict[str, Any] = {}
+        motor_readback: tuple[_MotorReadback, ...] = ()
+        if not skip_preflight:
+            cam_settings = _read_observer_camera_settings(observer)
+            cfg = _build_preflight_config(
+                env_cfg=env_cfg, pp_cfg=pp_cfg, hw_cfg=hw_cfg, bundle=bundle, include_servos=True
+            )
+            report = run_preflight_check(backend.bus, cfg, camera_settings=cam_settings)
+            cam_readback = dict(report.camera_settings)
+            motor_readback = tuple(
+                _MotorReadback(name=s.name, p=s.p, max_torque_limit=s.max_torque_limit)
+                for s in report.motor_settings
+            )
+        backend.reset(np.random.default_rng(0))
+    except Exception:
+        backend.close()
+        raise
     return _LiveBackendBundle(
         backend=backend,
-        camera_readback=dict(report.camera_settings),
+        camera_readback=cam_readback,
         motor_readback=motor_readback,
     )
+
+
+def _attach_live_overlay_provider(observer: Any, ctx: SkillContext) -> None:
+    """Connect `observer` debug snapshots to live TCP axes, pinch markers, and `CollisionScene`."""
+    setter = getattr(observer, "set_overlay_state_fn", None)
+    if not callable(setter):
+        return
+
+    def _state_fn() -> tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None, Any]:
+        q = (
+            ctx.last_state.qpos
+            if ctx.last_state is not None
+            else np.deg2rad(ctx.config.observation_deg)
+        )
+        tcp_pos, tcp_rot = ctx.planner.tcp_pose(q)
+        pick_pt = ctx.planner.pinch_forward(q, held=False)
+        held_pt = ctx.planner.pinch_forward(q, held=True)
+        return tcp_pos, tcp_rot, pick_pt, held_pt, ctx.collision_scene.collision_scene
+
+    setter(_state_fn)
 
 
 def _build_live_task_runner(
@@ -825,6 +890,7 @@ def _build_live_task_runner(
     env_cfg: PhysicalEnvironmentConfig,
     pp_cfg: PhysicalPickPlaceConfig,
     rl_cfg: RealPickPlaceRLConfig,
+    gripper_cfg: GripperConfig = GripperConfig(),
 ) -> TaskRunnerHandle:
     """Build supervised live hardware runner (or `--dry-run` shadow runner without motor bus)."""
     bundle = load_calibration_bundle(require_live_vision=True, require_gripper=True)
@@ -840,16 +906,16 @@ def _build_live_task_runner(
     )
     if not dry_run:
         confirm_live_hardware(hw_cfg.port)
-    stack = _build_planner_stack(env_cfg, pp_cfg)
+    stack = _build_planner_stack(env_cfg, pp_cfg, gripper_cfg=gripper_cfg)
     converter = FrameConverter(world_from_mount=Pose.euler_z(0.0, stack.planner.geometry.robot_mount_pos_m.tolist()))
     abort, sig_token = build_live_abort_token()
-    artifacts_dir = pp_cfg.trials_dir / "live_observations"
+    run_stamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S_%f")
+    artifacts_dir = pp_cfg.trials_dir / "live_observations" / run_stamp
     observer = _build_live_observer(
         env_cfg,
         pp_cfg,
         task_name=plugin.name,
         perception=perception,
-        pan_base_xy=stack.planner.geometry.pan_axis_xy_mount_m,
         pan_world_xy=stack.planner.geometry.pan_axis_xy_world_m,
         converter=converter,
         artifacts_dir=artifacts_dir,
@@ -885,6 +951,7 @@ def _build_live_task_runner(
         lowering=lowering,
         downward_ff_scale=downward_ff_scale,
     )
+    _attach_live_overlay_provider(observer, wiring.ctx)
     provenance = {
         **_provenance_dict(bundle),
         "axes": axes,

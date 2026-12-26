@@ -13,6 +13,7 @@ from rbe_501_so101.core.types import AssociationOutcome, DetectedObject, Tracked
 
 _EXACT_MATCH_LIMIT = 8
 DEFAULT_ASSOCIATION_MAX_DISTANCE_M = 0.045
+DEFAULT_SINGLE_NUDGE_MAX_DISTANCE_M = 0.10
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,10 +134,24 @@ def _require_world_frame(frame: FrameId, label: str) -> None:
 class Hungarian3DAssociator:
     """Default Layer-0 `ObjectAssociator` matching `WORLD`-frame detections to prior tracks."""
 
-    def __init__(self, max_distance_m: float = DEFAULT_ASSOCIATION_MAX_DISTANCE_M) -> None:
+    def __init__(
+        self,
+        max_distance_m: float = DEFAULT_ASSOCIATION_MAX_DISTANCE_M,
+        *,
+        single_nudge_max_distance_m: float | None = DEFAULT_SINGLE_NUDGE_MAX_DISTANCE_M,
+    ) -> None:
         if max_distance_m <= 0.0 or not np.isfinite(max_distance_m):
             raise ValueError(f"max_distance_m must be finite and positive, got {max_distance_m}")
+        if single_nudge_max_distance_m is not None and (
+            single_nudge_max_distance_m <= 0.0 or not np.isfinite(single_nudge_max_distance_m)
+        ):
+            raise ValueError(
+                f"single_nudge_max_distance_m must be finite and positive, got {single_nudge_max_distance_m}"
+            )
         self._max_distance_m = float(max_distance_m)
+        self._single_nudge_max_distance_m = (
+            None if single_nudge_max_distance_m is None else float(single_nudge_max_distance_m)
+        )
 
     def associate(
         self,
@@ -158,11 +173,23 @@ class Hungarian3DAssociator:
         prior_xyz = np.array([prior[pid].pose.position for pid in prior_ids], dtype=float)
         det_xyz = np.array([det.pose.position for det in detections], dtype=float)
         res = match_positions_3d(prior_xyz, det_xyz, max_distance_m=self._max_distance_m)
-        matched = tuple((prior_ids[i], detections[j]) for i, j in res.matched)
-        unmatched_prior = tuple(prior_ids[i] for i in res.unmatched_prior)
-        unmatched_det = tuple(detections[j] for j in res.unmatched_det)
+        matched = [(prior_ids[i], detections[j]) for i, j in res.matched]
+        unmatched_prior = [prior_ids[i] for i in res.unmatched_prior]
+        unmatched_det = [detections[j] for j in res.unmatched_det]
+        if (
+            self._single_nudge_max_distance_m is not None
+            and len(unmatched_prior) == 1
+            and len(unmatched_det) == 1
+        ):
+            pid = unmatched_prior[0]
+            det = unmatched_det[0]
+            dist = float(np.linalg.norm(prior[pid].pose.position - det.pose.position))
+            if dist <= self._single_nudge_max_distance_m:
+                matched.append((pid, det))
+                unmatched_prior.pop()
+                unmatched_det.pop()
         return AssociationOutcome(
-            matched=matched,
-            unmatched_prior_ids=unmatched_prior,
-            unmatched_detections=unmatched_det,
+            matched=tuple(matched),
+            unmatched_prior_ids=tuple(unmatched_prior),
+            unmatched_detections=tuple(unmatched_det),
         )

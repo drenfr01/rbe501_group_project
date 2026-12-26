@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
@@ -17,13 +17,16 @@ from rbe_501_so101.config import (
     CubeDetectorMode,
     PhysicalEnvironmentConfig,
 )
+from rbe_501_so101.core.config import PHYSICAL_CUBE_SIDE_M
 from rbe_501_so101.core.config import StationaryCaptureConfig as StationaryCaptureConfig
 from rbe_501_so101.core.enums import FailureCategory
 from rbe_501_so101.core.geometry import FrameConverter, FrameId, FramePose, rotation_error
 from rbe_501_so101.core.matching import match_positions_3d
 from rbe_501_so101.core.types import (
+    CollisionScene,
     DetectedObject,
     ObjectSpec,
+    ObstacleBox,
     SceneObservation,
     WorldModel,
 )
@@ -36,9 +39,19 @@ from rbe_501_so101.perception.detection import Detection, TagDetector
 from rbe_501_so101.perception.geometry import Pose
 from rbe_501_so101.perception.localization import LocalizationError, SceneEstimate
 from rbe_501_so101.perception.object_localizer import MultiObjectLocalizer
+from rbe_501_so101.perception.overlay import (
+    CameraProjection,
+    draw_collision_scene,
+    render_geometry_sanity_overlay,
+)
 from rbe_501_so101.perception.physical_setup import PhysicalSetup
 from rbe_501_so101.perception.planar import PlanarLocalizer
 from rbe_501_so101.perception.usb_camera import UsbCamera
+
+OverlayStateFn = Callable[
+    [],
+    tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None, CollisionScene | None],
+]
 
 _DEFAULT_MAX_POS_DRIFT_M = 0.002
 _DEFAULT_MAX_ROT_DRIFT_RAD = math.radians(0.5)
@@ -117,9 +130,12 @@ class StationarySceneCapturer:
         self,
         source: EstimateSource,
         cfg: StationaryCaptureConfig = StationaryCaptureConfig(),
+        *,
+        cube_side_m: float = PHYSICAL_CUBE_SIDE_M,
     ) -> None:
         self._source = source
         self._cfg = cfg
+        self._cube_side_m = float(cube_side_m)
 
     def capture(self) -> StationarySceneResult:
         """Flush stale camera buffers (if supported), capture `num_frames`, and aggregate poses."""
@@ -160,7 +176,7 @@ class StationarySceneCapturer:
         cube = DetectedObject(
             object_id="cube_0",
             pose=FramePose(FrameId.ROBOT_MOUNT, est.base_from_cube),
-            side_m=0.0254,
+            side_m=self._cube_side_m,
             source=est.cube_source,
             confidence=float(est.cube_confidence),
             yaw_mod90=bool(est.cube_yaw_mod90),
@@ -297,6 +313,12 @@ class StationaryObservationCapturer:
             return dict(reader())  # type: ignore[arg-type]
         return None
 
+    def set_overlay_state_fn(self, fn: OverlayStateFn | None) -> None:
+        """Forward an optional live 3D overlay state provider to the underlying source."""
+        setter = getattr(self._source, "set_overlay_state_fn", None)
+        if callable(setter):
+            setter(fn)
+
     def close(self) -> None:
         """Release the underlying camera source if it supports `close()`."""
         closer = getattr(self._source, "close", None)
@@ -305,6 +327,7 @@ class StationaryObservationCapturer:
 
     def _capture_validated(self, prior: WorldModel | None) -> SceneObservation:
         obs = self._source.capture_observation(prior=prior)
+        _require_world_observation(obs)
         missing = [a for a in self._cfg.required_anchors if a not in obs.anchor_ids]
         if missing:
             raise LocalizationError(f"Missing required anchor(s): {missing}")
@@ -553,6 +576,79 @@ class _UsbCameraSession:
             self._cam = None
 
 
+def _require_world_observation(obs: SceneObservation) -> None:
+    """Fail fast if a multi-object `SceneObservation` contains any non-`WORLD` pose."""
+    if obs.base_from_camera.frame is not FrameId.WORLD:
+        raise ValueError(f"StationaryObservationCapturer requires FrameId.WORLD camera pose, got {obs.base_from_camera.frame}")
+    for obj in obs.objects:
+        if obj.pose.frame is not FrameId.WORLD:
+            raise ValueError(
+                f"StationaryObservationCapturer requires FrameId.WORLD for '{obj.object_id}', got {obj.pose.frame}"
+            )
+    for name, zone in obs.zones.items():
+        if zone.frame is not FrameId.WORLD:
+            raise ValueError(f"StationaryObservationCapturer requires FrameId.WORLD for zone '{name}', got {zone.frame}")
+
+
+def _serialize_world_model(world: WorldModel | None) -> dict[str, Any] | None:
+    """Serialize a `WorldModel` snapshot into JSON-compatible replay metadata."""
+    if world is None:
+        return None
+    return {
+        "held_object_id": world.held_object_id,
+        "objects": {
+            oid: {
+                "frame": str(obj.pose.frame),
+                "xyz_m": [float(v) for v in obj.pose.position],
+                "yaw_rad": float(obj.pose.yaw),
+                "side_m": float(obj.side_m),
+                "status": str(obj.status),
+                "support_id": obj.support_id,
+                "stack_level": int(obj.stack_level),
+                "is_visible": bool(obj.is_visible),
+                "last_observed_s": obj.last_observed_s,
+            }
+            for oid, obj in world.objects.items()
+        },
+    }
+
+
+def _render_3d_overlay_rgb(
+    frame: CameraFrame,
+    obs: SceneObservation | None,
+    overlay_state_fn: OverlayStateFn | None,
+) -> np.ndarray:
+    """Render 3D sanity overlay (TCP axes, pinch points, obstacles) or detected boxes onto RGB."""
+    if obs is None or obs.world_from_camera.frame is not FrameId.WORLD:
+        return frame.image
+    proj = CameraProjection.from_frame(frame, obs.world_from_camera.pose)
+    if overlay_state_fn is not None:
+        tcp_pos, tcp_rot, pick_pt, held_pt, scene = overlay_state_fn()
+        return render_geometry_sanity_overlay(
+            frame.image,
+            proj,
+            tcp_pos,
+            tcp_rot,
+            pick_pinch_world=pick_pt,
+            held_pinch_world=held_pt,
+            scene=scene,
+        )
+    canvas = frame.image.copy()
+    boxes = tuple(
+        ObstacleBox(
+            object_id=o.object_id,
+            center_world_m=o.pose.position.copy(),
+            half_extents_m=np.asarray(o.resolved_extents_m, dtype=float) / 2.0,
+            yaw_rad=o.pose.yaw,
+        )
+        for o in obs.objects
+        if o.pose.frame is FrameId.WORLD
+    )
+    if boxes:
+        draw_collision_scene(canvas, proj, CollisionScene(static_obstacles=boxes))
+    return canvas
+
+
 def _save_observation_artifacts(
     artifacts_dir: Path,
     idx: int,
@@ -561,13 +657,17 @@ def _save_observation_artifacts(
     expected_ids: Sequence[int],
     obs: SceneObservation | None,
     error_msg: str | None,
+    *,
+    prior: WorldModel | None = None,
+    overlay_state_fn: OverlayStateFn | None = None,
 ) -> None:
-    """Persist timestamped raw PNG, annotated JPEG overlay, and JSON summary for offline replay."""
+    """Persist timestamped raw PNG, 3D-annotated JPEG overlay, and replay JSON (with extrinsics & WorldModel)."""
     artifacts_dir.mkdir(parents=True, exist_ok=True)
     prefix = artifacts_dir / f"obs_{idx:03d}"
     cv2.imwrite(str(prefix.with_name(f"{prefix.name}_raw.png")), cv2.cvtColor(frame.image, cv2.COLOR_RGB2BGR))
+    overlay_rgb = _render_3d_overlay_rgb(frame, obs, overlay_state_fn)
     save_annotated_capture(
-        frame.image,
+        overlay_rgb,
         detections,
         expected_ids,
         prefix.with_name(f"{prefix.name}_overlay.jpg"),
@@ -577,6 +677,8 @@ def _save_observation_artifacts(
         "index": idx,
         "timestamp_s": float(frame.timestamp_s),
         "error": error_msg,
+        "world_from_camera_4x4": None if obs is None else obs.world_from_camera.matrix.tolist(),
+        "world_model": _serialize_world_model(prior),
         "objects": [] if obs is None else [
             {
                 "object_id": o.object_id,
@@ -611,28 +713,36 @@ class UsbObservationSource:
         baseline_world_from_camera: Pose | None = None,
         max_pos_drift_m: float = _DEFAULT_MAX_POS_DRIFT_M,
         max_rot_drift_rad: float = _DEFAULT_MAX_ROT_DRIFT_RAD,
+        overlay_state_fn: OverlayStateFn | None = None,
     ) -> None:
         self._setup = PhysicalSetup.load(setup_path, anchor_fit)
         self._env_cfg = env_cfg
         self._object_specs = object_specs
         self._multi_localizer = multi_localizer
         self._detector = TagDetector()
+        resolved_converter = converter or FrameConverter.from_mount_position(env_cfg.robot_mount_pos_m)
         self._localizer = PlanarLocalizer(
             self._setup.localization,
             self._setup.plane,
             require_destination=require_destination,
-            converter=converter,
+            converter=resolved_converter,
         )
         self._session = _UsbCameraSession(env_cfg, self._setup)
         self._artifacts_dir = artifacts_dir
+        self._overlay_state_fn = overlay_state_fn
         self._capture_idx = 0
         resolved_baseline = baseline_world_from_camera
         if resolved_baseline is None and self._setup.base_from_camera is not None:
-            conv = converter or FrameConverter.from_mount_position(env_cfg.robot_mount_pos_m)
-            resolved_baseline = conv.to_world(FramePose(FrameId.ROBOT_MOUNT, self._setup.base_from_camera)).pose
+            resolved_baseline = resolved_converter.to_world(
+                FramePose(FrameId.ROBOT_MOUNT, self._setup.base_from_camera)
+            ).pose
         self._baseline_cam = resolved_baseline
         self._max_pos_drift_m = float(max_pos_drift_m)
         self._max_rot_drift_rad = float(max_rot_drift_rad)
+
+    def set_overlay_state_fn(self, fn: OverlayStateFn | None) -> None:
+        """Attach or replace the live 3D overlay state provider used for debug snapshots."""
+        self._overlay_state_fn = fn
 
     def open(self) -> None:
         """Open the shared USB camera session."""
@@ -688,6 +798,8 @@ class UsbObservationSource:
                     tuple(self._setup.sizes),
                     obs,
                     error_msg,
+                    prior=prior,
+                    overlay_state_fn=self._overlay_state_fn,
                 )
             self._capture_idx += 1
 

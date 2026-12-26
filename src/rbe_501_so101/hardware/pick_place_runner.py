@@ -25,6 +25,7 @@ from rbe_501_so101.control.residual_tracker import (
     ARM_DOF,
     ResidualSegmentTracker,
 )
+from rbe_501_so101.control.step_helpers import zero_stress_relax_delta
 from rbe_501_so101.core.primitives import to_json_value
 from rbe_501_so101.core.protocols import ResidualPolicy
 from rbe_501_so101.core.types import (
@@ -194,6 +195,8 @@ class PhysicalPickPlaceRunner:
             obs_builder=self._obs_builder,
             arm_rate_rad=cfg.arm_rate_rad,
             max_residual_rad=residual_rl_cfg.max_residual_rad,
+            downward_ff_scale=cfg.feedforward_grasp.downward_gravity_ff_scale,
+            ff_blend_steps=cfg.feedforward_grasp.ff_blend_steps,
         )
         self._last_residual = np.zeros(ARM_DOF, dtype=float)
         self._guard = PhysicalGraspGuard(gripper_cal, cfg)
@@ -353,9 +356,12 @@ class PhysicalPickPlaceRunner:
         jaw_axis /= max(float(np.linalg.norm(jaw_axis)), 1e-9)
         z_cmd = float(plan.lower_approach.waypoints_xyz[-1][2])
         last_solved_z = z_cmd
+        ff_scale = self._cfg.feedforward_grasp.downward_gravity_ff_scale
         for k in range(self._cfg.lower_max_steps + self._cfg.relax_steps):
-            pinch = self._planner.pinch_forward(state.qpos)
-            z_eff_cmd = float(self._planner.pinch_forward(self._planner.apply_gravity_ff(q_wp))[2])
+            pinch = self._planner.pinch_forward(state.qpos, held=True)
+            z_eff_cmd = float(
+                self._planner.pinch_forward(self._planner.apply_gravity_ff(q_wp, scale=ff_scale), held=True)[2]
+            )
             dec = ctrl.step(z_cmd, float(pinch[2]), float(np.max(np.abs(state.qvel[:5]))), z_eff_cmd_m=z_eff_cmd)
             if dec.status is LoweringStatus.TIMEOUT:
                 raise PlanningError("guarded_lower_timeout")
@@ -364,7 +370,9 @@ class PhysicalPickPlaceRunner:
             z_cmd = dec.next_z_cmd_m
             if abs(z_cmd - last_solved_z) > 1e-9:
                 target_xyz = np.array([plan.dest_world_m[0], plan.dest_world_m[1], z_cmd], dtype=float)
-                q_wp, _ = self._planner.solve_guarded_waypoint(target_xyz, q_wp, jaw_axis, self._grasp_rad)
+                q_wp, _ = self._planner.solve_guarded_waypoint(
+                    target_xyz, q_wp, jaw_axis, self._grasp_rad, held=True
+                )
                 last_solved_z = z_cmd
             state = self._command_arm_toward(q_wp, state, ctx, "lower", k, self._cfg.lower_max_steps, check_grasp=True)
         raise PlanningError("guarded_lower_timeout")
@@ -380,7 +388,7 @@ class PhysicalPickPlaceRunner:
 
     def _relax_one_tick(self, state: RobotState, ctx: _TrialContext, phase_step: int) -> RobotState:
         """Zero-stress relax: pull `q_cmd` onto `qpos` so stored spring tension does not flick the cube."""
-        delta = np.clip(state.qpos[:5] - state.q_cmd[:5], -self._cfg.arm_rate_rad, self._cfg.arm_rate_rad)
+        delta = zero_stress_relax_delta(state.qpos[:5], state.q_cmd[:5], self._cfg.arm_rate_rad)
         self._backend.apply_delta(delta)
         return self._step_and_record(ctx, "lower_relax", phase_step, self._cfg.relax_steps, expect_empty_jaw=False)
 

@@ -67,7 +67,9 @@ def _check_exposure_lock(camera_settings: Mapping[str, Any], cfg: PreflightConfi
     if cfg.expected_exposure is None:
         return
     auto_exp = camera_settings.get("auto_exposure")
-    if auto_exp is not None and int(auto_exp) != _V4L2_MANUAL_EXPOSURE:
+    if auto_exp is None:
+        raise PreflightError("Camera readback missing required 'auto_exposure' field")
+    if int(auto_exp) != _V4L2_MANUAL_EXPOSURE:
         raise PreflightError(f"Camera auto_exposure is not manual (auto_exposure={auto_exp})")
     exposure = camera_settings.get("exposure")
     if exposure is None:

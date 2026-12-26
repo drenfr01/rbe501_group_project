@@ -94,6 +94,7 @@ class GuardedLoweringStrategy:
         """Abort with `CARRY_SLIP` if jaw telemetry shows the cube slipped during lowering."""
         jaw_pct = float(ctx.backend.gripper_pct_from_rad(gripper_qpos))
         if not ctx.grasp_guard.check_retained(jaw_pct):
+            ctx.mark_held_dropped()
             raise RecoverableSkillFailure(
                 f"Carry slip detected during lower_guarded (jaw={jaw_pct:.1f}%)",
                 category=FailureCategory.CARRY_SLIP,

@@ -1,4 +1,18 @@
-"""Shared `ObservationBuilder` implementations for 139D pick-place and 141D stacking policies."""
+"""Shared `ObservationBuilder` implementations for Residual SAC policies (`139D` and `141D`).
+
+Observation vector layouts (with default `history_len = 6`, all hardware-observable):
+- `PickPlaceObsBuilder` (`real_pick_place_v1`, 139 floats):
+  - `6 * 20 = 120` stacked encoder-history features per tick:
+    `qpos(5)`, `qvel(5)`, `q_cmd - qpos(5)`, `last_residual_rad(5)`
+  - `19` current-step context features:
+    `q_ref - qpos(5)`, `g_ff(5)`, `cart_err_m(3)`, `phase_one_hot(4)`,
+    `phase_progress(1)`, `is_grasped(1)`
+- `StackingObsBuilder` (`stack_v1`, 141 floats):
+  - Same `139` base features plus `2` stacking-specific features:
+    `target_level / max_stack_level` and `(pinch_z_actual_m - support_top_z_m) / 0.10`.
+  Keeping `139D` preserves checkpoint compatibility with `pick_place` SAC policies, while
+  `141D` adds explicit tower-level and height-above-support awareness for stacking ablations.
+"""
 
 from __future__ import annotations
 
@@ -13,7 +27,7 @@ STACK_Z_ABOVE_SUPPORT_SCALE_M = 0.10
 
 
 class PickPlaceObsBuilder:
-    """Canonical `139D` (`real_pick_place_v1`) hardware-observable observation builder."""
+    """`real_pick_place_v1` builder (139 floats at `history_len=6`: 6x20 history + 19 context)."""
 
     def __init__(self, history_len: int = 6) -> None:
         self._inner = RealPickPlaceObservationBuilder(history_len=history_len)
@@ -54,7 +68,7 @@ class PickPlaceObsBuilder:
 
 
 class StackingObsBuilder:
-    """`141D` (`stack_v1`) builder appending `[target_level_norm, z_above_support_norm]`."""
+    """`stack_v1` builder (141 floats at `history_len=6`: 139 base + `[target_level_norm, z_above_support_norm]`)."""
 
     def __init__(self, history_len: int = 6, max_stack_level: int = 1) -> None:
         if max_stack_level < 1:

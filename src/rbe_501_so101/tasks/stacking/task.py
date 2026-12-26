@@ -18,6 +18,7 @@ from rbe_501_so101.core.types import (
     RecoverableSkillFailure,
     RungMode,
     SafetyAbort,
+    SafetyAbortSeverity,
     StackLevelOutcome,
     StackRunOutcome,
     TaskTrialResult,
@@ -123,6 +124,8 @@ class StackingTask:
             self._recovery.recover(ctx)
             return _TaskRungResult(False, None, str(exc), exc.category, 0)
         except SafetyAbort as exc:
+            if exc.severity is SafetyAbortSeverity.SOFT:
+                self._recovery.recover(ctx)
             return _TaskRungResult(False, None, f"safety_abort: {exc}", exc.category, 0)
 
     def _run_rung_a(self, ctx: SkillContext) -> None:

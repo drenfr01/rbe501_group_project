@@ -821,20 +821,9 @@ class WorldModel:
             prev = updated[prior_id]
             updated[prior_id] = _tracked_from_detection(prior_id, det, obs.timestamp_s, prev=prev)
 
-        unmatched_prior = list(outcome.unmatched_prior_ids)
-        unmatched_dets = list(outcome.unmatched_detections)
-        if len(unmatched_prior) == 1 and len(unmatched_dets) == 1:
-            pid = unmatched_prior[0]
-            det = unmatched_dets[0]
-            dist = float(np.linalg.norm(updated[pid].pose.position - det.pose.position))
-            if dist <= _MAX_SINGLE_NUDGE_DISTANCE_M:
-                unmatched_prior.pop()
-                unmatched_dets.pop()
-                updated[pid] = _tracked_from_detection(pid, det, obs.timestamp_s, prev=updated[pid])
-
-        for pid in unmatched_prior:
+        for pid in outcome.unmatched_prior_ids:
             updated[pid] = replace(updated[pid], is_visible=False)
-        for det in unmatched_dets:
+        for det in outcome.unmatched_detections:
             updated[det.object_id] = _tracked_from_detection(det.object_id, det, obs.timestamp_s, prev=None)
         return WorldModel(objects=updated, held_object_id=self.held_object_id)
 
@@ -845,6 +834,20 @@ class WorldModel:
         updated = dict(self.objects)
         updated[object_id] = replace(updated[object_id], status=ObjectStatus.IN_HAND, support_id=None)
         return WorldModel(objects=updated, held_object_id=object_id)
+
+    def mark_dropped(self, object_id: str) -> WorldModel:
+        """Clear `held_object_id` after encoder-confirmed slip and mark `object_id` hidden until re-observed."""
+        if object_id not in self.objects:
+            raise KeyError(f"Cannot mark unknown object '{object_id}' dropped")
+        updated = dict(self.objects)
+        updated[object_id] = replace(
+            updated[object_id],
+            status=ObjectStatus.OCCLUDED,
+            support_id=None,
+            is_visible=False,
+        )
+        held = None if self.held_object_id == object_id else self.held_object_id
+        return WorldModel(objects=updated, held_object_id=held)
 
     def mark_placed(
         self,
@@ -904,7 +907,6 @@ class WorldModel:
 _UNIQUE_ID_SOURCES: frozenset[str] = frozenset(
     {str(LocalizationSource.APRILTAG_PLANAR), str(LocalizationSource.SIM_GROUND_TRUTH), "sim"}
 )
-_MAX_SINGLE_NUDGE_DISTANCE_M = 0.10
 
 
 def _resolve_world_pose(pose: FramePose, converter: FrameConverter | None, label: str) -> FramePose:

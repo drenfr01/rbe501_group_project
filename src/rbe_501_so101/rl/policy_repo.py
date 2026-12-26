@@ -16,6 +16,7 @@ from rbe_501_so101.core.types import PolicyMetadata
 
 POLICY_REPO_SCHEMA = 2
 ARM_DOF = 5
+CONTROL_DT_TOLERANCE_S = 1e-3
 
 
 class PolicyCompatibilityError(ValueError):
@@ -138,9 +139,10 @@ class TaskPolicyRepository:
         expected_task: str,
         expected_obs_schema: str | None = None,
         expected_obs_dim: int | None = None,
+        expected_control_dt_s: float | None = None,
         allow_transfer: bool = False,
     ) -> PolicyMetadata:
-        """Verify checkpoint task, `obs_schema`, and `obs_dim` before deployment or fine-tuning."""
+        """Verify checkpoint task, `obs_schema`, `obs_dim`, and `control_dt_s` before deployment or fine-tuning."""
         meta = self.load_metadata()
         if expected_obs_dim is not None and meta.obs_dim != int(expected_obs_dim):
             raise PolicyCompatibilityError(
@@ -150,12 +152,22 @@ class TaskPolicyRepository:
             raise PolicyCompatibilityError(
                 f"Checkpoint obs_schema mismatch: checkpoint has '{meta.obs_schema}', expected '{expected_obs_schema}'"
             )
+        if expected_control_dt_s is not None and abs(meta.control_dt_s - float(expected_control_dt_s)) > CONTROL_DT_TOLERANCE_S:
+            raise PolicyCompatibilityError(
+                f"Checkpoint control_dt_s mismatch: checkpoint has {meta.control_dt_s:.5f} s, "
+                f"expected {float(expected_control_dt_s):.5f} s"
+            )
         if meta.task != expected_task and not allow_transfer:
             raise PolicyCompatibilityError(
                 f"Checkpoint task mismatch: checkpoint is '{meta.task}', expected '{expected_task}'. "
                 "Pass allow_transfer=True to permit compatible zero-shot transfer."
             )
         return meta
+
+    def vec_norm_sha256(self, tag: str = "best") -> str | None:
+        """Return SHA-256 hex digest of `vecnormalize_<tag>.pkl` if saved on disk, else `None`."""
+        path = self.vec_norm_path(tag)
+        return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
 
     def save_checkpoint(self, model: SAC, vec_norm: VecNormalize | None, *, tag: str = "best") -> Path:
         """Persist SAC model weights and optional frozen `VecNormalize` stats."""
@@ -187,6 +199,7 @@ class TaskPolicyRepository:
         expected_task: str | None = None,
         expected_obs_schema: str | None = None,
         expected_obs_dim: int | None = None,
+        expected_control_dt_s: float | None = None,
         allow_transfer: bool = False,
         dummy_env_factory: Any = None,
     ) -> SB3TaskResidualPolicy:
@@ -196,11 +209,19 @@ class TaskPolicyRepository:
                 expected_task=expected_task,
                 expected_obs_schema=expected_obs_schema,
                 expected_obs_dim=expected_obs_dim,
+                expected_control_dt_s=expected_control_dt_s,
                 allow_transfer=allow_transfer,
             )
             if expected_task is not None
             else self.load_metadata()
         )
+        if expected_task is None and expected_control_dt_s is not None and (
+            abs(meta.control_dt_s - float(expected_control_dt_s)) > CONTROL_DT_TOLERANCE_S
+        ):
+            raise PolicyCompatibilityError(
+                f"Checkpoint control_dt_s mismatch: checkpoint has {meta.control_dt_s:.5f} s, "
+                f"expected {float(expected_control_dt_s):.5f} s"
+            )
         model_file, norm_file = self._resolve_checkpoint_paths(tag)
         model = SAC.load(str(model_file), device="cpu")
         vec_norm = self._load_vec_norm_fail_closed(norm_file, meta, dummy_env_factory)

@@ -112,6 +112,12 @@ class SkillContext:
         self.sync_collision_scene(exempt_object_ids=exempt_object_ids)
         return self.world
 
+    def mark_held_dropped(self) -> None:
+        """Commit `WorldModel.mark_dropped()` when the gripper encoder confirms a carry slip."""
+        held_id = self.world.held_object_id
+        if held_id is not None and held_id in self.world.objects:
+            self.commit_world(self.world.mark_dropped(held_id))
+
     def resume_control_clock(self) -> None:
         """Reset backend control deadline/velocity baseline and anomaly continuity after pauses."""
         reset_clk = getattr(self.backend, "reset_control_clock", None)
@@ -241,6 +247,7 @@ class SkillContext:
             if check_slip:
                 jaw_pct = float(self.backend.gripper_pct_from_rad(state.gripper_qpos))
                 if not self.grasp_guard.check_retained(jaw_pct):
+                    self.mark_held_dropped()
                     raise RecoverableSkillFailure(
                         f"Carry slip detected during {phase_name} (jaw={jaw_pct:.1f}%)",
                         category=FailureCategory.CARRY_SLIP,

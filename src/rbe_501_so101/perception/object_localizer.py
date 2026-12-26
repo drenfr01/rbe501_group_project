@@ -185,7 +185,6 @@ class MultiColorCubeLocalizer:
         support_xy: np.ndarray | None,
     ) -> DetectedObject | None:
         """Segment and fit one candidate cube at stack `level`, enforcing support XY consistency."""
-        from rbe_501_so101.core.config import SIM_PAN_AXIS_XY
         from rbe_501_so101.perception.cube_cv import (
             fit_cube_pose_iou,
             initial_cube_xy_from_mask,
@@ -193,8 +192,9 @@ class MultiColorCubeLocalizer:
             segment_blue_cube_mask,
         )
 
+        if self._pan_world_xy is None:
+            raise ValueError("MultiColorCubeLocalizer requires explicit pan_world_xy queried from RobotGeometry")
         base_z = ctx.table_z_world_m + level * spec.side_m
-        pan_xy = self._pan_world_xy if self._pan_world_xy is not None else np.asarray(SIM_PAN_AXIS_XY, dtype=float)
         ws_mask = project_workspace_mask(
             ctx.frame,
             ctx.world_from_camera,
@@ -202,7 +202,7 @@ class MultiColorCubeLocalizer:
             spec.side_m,
             cv_cfg,
             env_cfg,
-            pan_xy=pan_xy,
+            pan_xy=self._pan_world_xy,
             max_stack_height=ctx.max_stack_height,
         )
         cube_mask = segment_blue_cube_mask(ctx.frame.image, ws_mask, cv_cfg)

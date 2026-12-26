@@ -18,6 +18,7 @@ from rbe_501_so101.core.types import (
     RungCOutcome,
     RungMode,
     SafetyAbort,
+    SafetyAbortSeverity,
     TaskTrialResult,
 )
 from rbe_501_so101.tasks.skills.context import SkillContext
@@ -104,32 +105,43 @@ class PickPlaceTask:
         rung: RungMode,
     ) -> _AttemptResult:
         """Execute bounded retry loop returning a typed `_AttemptResult`."""
-        retries_used = 0
-        failure_reason = ""
-        failure_category = FailureCategory.NONE
-        final_xy_mm: float | None = None
+        last_result = _AttemptResult(False)
         for attempt in range(ctx.config.max_retries + 1):
-            try:
-                rung_res = self._execute_rung(ctx, rung=rung)
-                return _AttemptResult(
+            last_result, should_stop = self._run_single_attempt(ctx, rung=rung, attempt=attempt)
+            if last_result.success or should_stop:
+                return last_result
+        return last_result
+
+    def _run_single_attempt(
+        self,
+        ctx: SkillContext,
+        *,
+        rung: RungMode,
+        attempt: int,
+    ) -> tuple[_AttemptResult, bool]:
+        """Run one attempt and classify failures, returning `(result, should_stop)`."""
+        try:
+            rung_res = self._execute_rung(ctx, rung=rung)
+            return (
+                _AttemptResult(
                     success=rung_res.success,
                     final_xy_error_mm=rung_res.final_xy_error_mm,
                     failure_reason=rung_res.failure_reason,
-                    failure_category=failure_category,
-                    retries_used=retries_used,
-                )
-            except (RecoverableSkillFailure, PlanningError) as exc:
-                failure_reason, failure_category, retries_used = str(exc), exc.category, attempt + 1
-                if self._recovery.recover(ctx).parked_closed:
-                    break
-            except LocalizationError as exc:
-                failure_reason, failure_category = str(exc), exc.category
+                    failure_category=FailureCategory.NONE,
+                    retries_used=attempt,
+                ),
+                True,
+            )
+        except (RecoverableSkillFailure, PlanningError) as exc:
+            parked_closed = self._recovery.recover(ctx).parked_closed
+            return _AttemptResult(False, None, str(exc), exc.category, attempt + 1), parked_closed
+        except LocalizationError as exc:
+            self._recovery.recover(ctx)
+            return _AttemptResult(False, None, str(exc), exc.category, attempt), True
+        except SafetyAbort as exc:
+            if exc.severity is SafetyAbortSeverity.SOFT:
                 self._recovery.recover(ctx)
-                break
-            except SafetyAbort as exc:
-                failure_reason, failure_category = f"safety_abort: {exc}", exc.category
-                break
-        return _AttemptResult(False, final_xy_mm, failure_reason, failure_category, retries_used)
+            return _AttemptResult(False, None, f"safety_abort: {exc}", exc.category, attempt), True
 
     def _execute_rung(
         self,
@@ -240,6 +252,7 @@ class PickPlaceTask:
             state = ctx.step_and_trace(phase_step=idx + 1, phase_budget=ctx.config.hold_steps, is_grasped=True)
             jaw_pct = float(ctx.backend.gripper_pct_from_rad(state.gripper_qpos))
             if not ctx.grasp_guard.check_retained(jaw_pct):
+                ctx.mark_held_dropped()
                 raise RecoverableSkillFailure(
                     f"Slip detected during hold (jaw={jaw_pct:.1f}%)",
                     category=FailureCategory.CARRY_SLIP,
