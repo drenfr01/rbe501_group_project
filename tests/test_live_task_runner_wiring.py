@@ -86,7 +86,7 @@ def test_live_runner_connects_lerobot_bus_and_builds_usb_observer(monkeypatch: p
     )
     monkeypatch.setattr(LeRobotSo101Backend, "reset", lambda self, rng: None)
 
-    runner = build_task_runner("pick_place", mode="live")
+    runner = build_task_runner("pick_place", mode="live", skip_preflight=True)
     try:
         assert connect_cfgs, "Live wiring must call LeRobotJointBus.connect()"
         assert connect_cfgs[0].port == "/dev/so101_follower"
@@ -102,4 +102,70 @@ def test_live_runner_connects_lerobot_bus_and_builds_usb_observer(monkeypatch: p
         assert "destination" in observation.zones
     finally:
         runner.close()
+    assert fake_bus.closed is True
+
+
+def test_live_stacking_wires_usb_observation_source_and_preflight(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`build_task_runner('stacking', mode='live')` wires `UsbObservationSource` without tag 7, runs preflight, and closes cleanly."""
+    from rbe_501_so101.core.geometry import FrameId, FramePose
+    from rbe_501_so101.core.types import DetectedObject, MotorSettings, MotorStatus, SceneObservation
+    from rbe_501_so101.perception.stationary_capture import StationaryObservationCapturer
+
+    fake_bus = _fake_live_bus()
+    fake_bus.status = tuple(MotorStatus(j, 32.0, 12.0, 0.1) for j in fake_bus.joints)
+    monkeypatch.setattr(
+        fake_bus,
+        "read_settings",
+        lambda: tuple(MotorSettings(j, 24, 0, 32, 254, 254, 1000, 500, 80) for j in fake_bus.joints),
+    )
+
+    created: list[Any] = []
+
+    class _FakeUsbObsSource:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            del args
+            self.kwargs = kwargs
+            self.closed = False
+            created.append(self)
+
+        def read_camera_settings(self) -> dict[str, Any]:
+            return {"auto_focus": 0, "focus": 50}
+
+        def capture_observation(self, prior: Any = None) -> SceneObservation:
+            del prior
+            return SceneObservation(
+                objects=(
+                    DetectedObject(
+                        "cube_0",
+                        FramePose(FrameId.WORLD, Pose.euler_z(0.0, [0.02, 0.0, 0.495])),
+                        0.0254,
+                        "apriltag_planar",
+                        1.0,
+                    ),
+                ),
+                zones={},
+                base_from_camera=FramePose(FrameId.WORLD, Pose.identity()),
+                anchor_ids=(0, 6),
+                timestamp_s=1.0,
+            )
+
+        def flush(self) -> None:
+            return None
+
+        def close(self) -> None:
+            self.closed = True
+
+    monkeypatch.setattr(LeRobotJointBus, "connect", classmethod(lambda cls, *args, **kwargs: fake_bus))
+    monkeypatch.setattr("builtins.input", lambda _prompt: "YES")
+    monkeypatch.setattr("rbe_501_so101.perception.stationary_capture.UsbObservationSource", _FakeUsbObsSource)
+    monkeypatch.setattr(LeRobotSo101Backend, "reset", lambda self, rng: None)
+
+    runner = build_task_runner("stacking", mode="live", perception="hybrid", skip_preflight=False)
+    try:
+        assert isinstance(runner.ctx.observer, StationaryObservationCapturer)
+        assert len(created) == 1
+        assert created[0].kwargs["require_destination"] is False
+    finally:
+        runner.close()
+    assert created[0].closed is True
     assert fake_bus.closed is True

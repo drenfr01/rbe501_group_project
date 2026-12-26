@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 import cv2
 import numpy as np
@@ -17,16 +18,30 @@ from rbe_501_so101.config import (
     PhysicalEnvironmentConfig,
 )
 from rbe_501_so101.core.config import StationaryCaptureConfig as StationaryCaptureConfig
-from rbe_501_so101.core.geometry import FrameId, FramePose
-from rbe_501_so101.core.types import DetectedObject, SceneObservation, WorldModel
+from rbe_501_so101.core.enums import FailureCategory
+from rbe_501_so101.core.geometry import FrameConverter, FrameId, FramePose, rotation_error
+from rbe_501_so101.core.matching import match_positions_3d
+from rbe_501_so101.core.types import (
+    DetectedObject,
+    ObjectSpec,
+    SceneObservation,
+    WorldModel,
+)
+from rbe_501_so101.core.types import (
+    LocalizationError as CoreLocalizationError,
+)
 from rbe_501_so101.perception.camera import CameraFrame
 from rbe_501_so101.perception.cube_localizer import CubeLocalizer, build_cube_localizer
 from rbe_501_so101.perception.detection import Detection, TagDetector
 from rbe_501_so101.perception.geometry import Pose
 from rbe_501_so101.perception.localization import LocalizationError, SceneEstimate
+from rbe_501_so101.perception.object_localizer import MultiObjectLocalizer
 from rbe_501_so101.perception.physical_setup import PhysicalSetup
 from rbe_501_so101.perception.planar import PlanarLocalizer
 from rbe_501_so101.perception.usb_camera import UsbCamera
+
+_DEFAULT_MAX_POS_DRIFT_M = 0.002
+_DEFAULT_MAX_ROT_DRIFT_RAD = math.radians(0.5)
 
 _APRILTAG_SOURCE = "apriltag_planar"
 _CUBE_TOP_TAG_ID = 1
@@ -264,8 +279,15 @@ class StationaryObservationCapturer:
             base_from_camera=last.base_from_camera,
             anchor_ids=last.anchor_ids,
             timestamp_s=last.timestamp_s,
+            image=last.image,
         )
         return StationaryObservationResult(merged, len(frames), xy_spreads, yaw_spreads)
+
+    def close(self) -> None:
+        """Release the underlying camera source if it supports `close()`."""
+        closer = getattr(self._source, "close", None)
+        if callable(closer):
+            closer()
 
     def _capture_validated(self, prior: WorldModel | None) -> SceneObservation:
         obs = self._source.capture_observation(prior=prior)
@@ -274,32 +296,58 @@ class StationaryObservationCapturer:
             raise LocalizationError(f"Missing required anchor(s): {missing}")
         return obs
 
+    def _cluster_burst_detections(self, frames: Sequence[SceneObservation]) -> list[list[DetectedObject]]:
+        """Cluster detections across frames within the burst by 3D proximity."""
+        clusters: list[list[DetectedObject]] = []
+        centers: list[np.ndarray] = []
+        max_dist = self._cfg.burst_match_max_dist_m
+        for frame in frames:
+            if frame.objects:
+                _merge_frame_into_clusters(clusters, centers, frame.objects, max_dist)
+        return clusters
+
+    @staticmethod
+    def _select_pure_object_samples(samples: Sequence[DetectedObject]) -> list[DetectedObject]:
+        """Select one pure detector source inside a cluster without blending biased sensors."""
+        by_source: dict[str, list[DetectedObject]] = {}
+        for sample in samples:
+            by_source.setdefault(sample.source, []).append(sample)
+        if len(by_source) == 1:
+            return list(samples)
+        min_at = math.ceil(len(samples) / 2)
+        if len(by_source.get(_APRILTAG_SOURCE, ())) >= min_at:
+            return by_source[_APRILTAG_SOURCE]
+        return max(by_source.values(), key=len)
+
     def _aggregate_objects(
         self, frames: Sequence[SceneObservation]
     ) -> tuple[tuple[DetectedObject, ...], dict[str, float], dict[str, float]]:
-        by_id: dict[str, list[DetectedObject]] = {}
-        for f in frames:
-            for obj in f.objects:
-                by_id.setdefault(obj.object_id, []).append(obj)
+        quorum = self._cfg.resolved_quorum
+        clusters = self._cluster_burst_detections(frames)
         aggregated: list[DetectedObject] = []
         xy_spreads: dict[str, float] = {}
         yaw_spreads: dict[str, float] = {}
-        for obj_id, samples in by_id.items():
-            use_mod90 = any(s.yaw_mod90 for s in samples)
-            pose, xy_sp, yaw_sp = _aggregate_poses([s.pose.pose for s in samples], mod90=use_mod90)
+        for samples in clusters:
+            if len(samples) < quorum:
+                continue
+            pure = self._select_pure_object_samples(samples)
+            obj_id = _majority_id(pure)
+            use_mod90 = any(s.yaw_mod90 for s in pure)
+            pose, xy_sp, yaw_sp = _aggregate_poses([s.pose.pose for s in pure], mod90=use_mod90)
             self._validate_spread(obj_id, xy_sp, yaw_sp, use_mod90=use_mod90)
             xy_spreads[obj_id] = xy_sp
             yaw_spreads[obj_id] = yaw_sp
-            latest = samples[-1]
+            latest = pure[-1]
             aggregated.append(
                 DetectedObject(
                     object_id=obj_id,
                     pose=FramePose(latest.pose.frame, pose),
                     side_m=latest.side_m,
                     source=latest.source,
-                    confidence=float(np.mean([s.confidence for s in samples])),
+                    confidence=float(np.mean([s.confidence for s in pure])),
                     yaw_mod90=use_mod90,
-                    stack_level=int(round(float(np.median([s.stack_level for s in samples])))),
+                    stack_level=int(round(float(np.median([s.stack_level for s in pure])))),
+                    extents_m=latest.extents_m,
                 )
             )
         return tuple(aggregated), xy_spreads, yaw_spreads
@@ -402,6 +450,231 @@ def save_annotated_capture(
     cv2.imwrite(str(path), bgr)
 
 
+def _merge_frame_into_clusters(
+    clusters: list[list[DetectedObject]],
+    centers: list[np.ndarray],
+    objects: Sequence[DetectedObject],
+    max_dist: float,
+) -> None:
+    """Match one frame's detections into existing burst clusters or open new tracks."""
+    if not clusters:
+        for obj in objects:
+            clusters.append([obj])
+            centers.append(obj.pose.position.copy())
+        return
+    prior_xyz = np.asarray(centers, dtype=float)
+    det_xyz = np.array([obj.pose.position for obj in objects], dtype=float)
+    res = match_positions_3d(prior_xyz, det_xyz, max_distance_m=max_dist)
+    for ci, di in res.matched:
+        clusters[ci].append(objects[di])
+        centers[ci] = np.median(np.array([o.pose.position for o in clusters[ci]], dtype=float), axis=0)
+    for di in res.unmatched_det:
+        obj = objects[di]
+        clusters.append([obj])
+        centers.append(obj.pose.position.copy())
+
+
+def _majority_id(samples: Sequence[DetectedObject]) -> str:
+    """Return the most common `object_id` in `samples` with deterministic tie-break."""
+    counts: dict[str, int] = {}
+    for sample in samples:
+        counts[sample.object_id] = counts.get(sample.object_id, 0) + 1
+    return min(counts, key=lambda oid: (-counts[oid], oid))
+
+
+class _UsbCameraSession:
+    """Shared USB camera lifecycle helper for `UsbEstimateSource` and `UsbObservationSource`."""
+
+    def __init__(self, env_cfg: PhysicalEnvironmentConfig, setup: PhysicalSetup) -> None:
+        self._env_cfg = env_cfg
+        self._setup = setup
+        self._cam: UsbCamera | None = None
+
+    def open(self) -> None:
+        """Open `/dev/video*` with locked focus/exposure/codec and discard warmup frames."""
+        if self._cam is not None:
+            return
+        cam = UsbCamera(
+            self._env_cfg.camera_device,
+            self._setup.calibration,
+            self._setup.fps,
+            backend=cv2.CAP_V4L2,
+            focus=self._env_cfg.camera_focus,
+            fourcc=self._env_cfg.camera_fourcc,
+            exposure=self._env_cfg.camera_exposure,
+        )
+        for _ in range(self._env_cfg.camera_warmup_frames):
+            cam.read_rgb()
+        self._cam = cam
+
+    def flush(self) -> None:
+        """Drain buffered V4L2 frames before a fresh stationary capture."""
+        if self._cam is None:
+            self.open()
+            return
+        for _ in range(self._env_cfg.camera_warmup_frames):
+            self._cam.read_rgb()
+
+    def capture(self) -> CameraFrame:
+        """Capture one calibrated RGB frame, opening the device lazily if needed."""
+        if self._cam is None:
+            self.open()
+        assert self._cam is not None
+        return self._cam.capture()
+
+    def read_camera_settings(self) -> dict[str, float | int | str]:
+        """Read back actual V4L2 camera settings after warmup."""
+        if self._cam is None:
+            self.open()
+        assert self._cam is not None
+        return self._cam.read_camera_settings()
+
+    def close(self) -> None:
+        """Release the underlying USB camera handle."""
+        if self._cam is not None:
+            self._cam.close()
+            self._cam = None
+
+
+def _save_observation_artifacts(
+    artifacts_dir: Path,
+    idx: int,
+    frame: CameraFrame,
+    detections: Sequence[Detection],
+    expected_ids: Sequence[int],
+    obs: SceneObservation | None,
+    error_msg: str | None,
+) -> None:
+    """Persist timestamped raw PNG, annotated JPEG overlay, and JSON summary for offline replay."""
+    artifacts_dir.mkdir(parents=True, exist_ok=True)
+    prefix = artifacts_dir / f"obs_{idx:03d}"
+    cv2.imwrite(str(prefix.with_name(f"{prefix.name}_raw.png")), cv2.cvtColor(frame.image, cv2.COLOR_RGB2BGR))
+    save_annotated_capture(
+        frame.image,
+        detections,
+        expected_ids,
+        prefix.with_name(f"{prefix.name}_overlay.jpg"),
+        error_msg=error_msg,
+    )
+    payload: dict[str, Any] = {
+        "index": idx,
+        "timestamp_s": float(frame.timestamp_s),
+        "error": error_msg,
+        "objects": [] if obs is None else [
+            {
+                "object_id": o.object_id,
+                "frame": str(o.pose.frame),
+                "xyz_m": [float(v) for v in o.pose.position],
+                "yaw_rad": float(o.pose.yaw),
+                "source": o.source,
+                "confidence": float(o.confidence),
+                "stack_level": int(o.stack_level),
+            }
+            for o in obs.objects
+        ],
+        "anchor_ids": [] if obs is None else list(obs.anchor_ids),
+    }
+    prefix.with_name(f"{prefix.name}_obs.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+
+class UsbObservationSource:
+    """Live multi-object USB `ObservationSource` with drift watchdog and per-observe replay saving."""
+
+    def __init__(
+        self,
+        setup_path: Path,
+        env_cfg: PhysicalEnvironmentConfig = PhysicalEnvironmentConfig(),
+        *,
+        object_specs: tuple[ObjectSpec, ...],
+        multi_localizer: MultiObjectLocalizer | None = None,
+        anchor_fit: str = "joint",
+        require_destination: bool = False,
+        converter: FrameConverter | None = None,
+        artifacts_dir: Path | None = None,
+        baseline_world_from_camera: Pose | None = None,
+        max_pos_drift_m: float = _DEFAULT_MAX_POS_DRIFT_M,
+        max_rot_drift_rad: float = _DEFAULT_MAX_ROT_DRIFT_RAD,
+    ) -> None:
+        self._setup = PhysicalSetup.load(setup_path, anchor_fit)
+        self._env_cfg = env_cfg
+        self._object_specs = object_specs
+        self._multi_localizer = multi_localizer
+        self._detector = TagDetector()
+        self._localizer = PlanarLocalizer(
+            self._setup.localization,
+            self._setup.plane,
+            require_destination=require_destination,
+            converter=converter,
+        )
+        self._session = _UsbCameraSession(env_cfg, self._setup)
+        self._artifacts_dir = artifacts_dir
+        self._capture_idx = 0
+        self._baseline_cam = baseline_world_from_camera
+        self._max_pos_drift_m = float(max_pos_drift_m)
+        self._max_rot_drift_rad = float(max_rot_drift_rad)
+
+    def open(self) -> None:
+        """Open the shared USB camera session."""
+        self._session.open()
+
+    def flush(self) -> None:
+        """Drain buffered frames before a fresh stationary burst."""
+        self._session.flush()
+
+    def read_camera_settings(self) -> dict[str, float | int | str]:
+        """Read back actual V4L2 camera settings."""
+        return self._session.read_camera_settings()
+
+    def _check_camera_drift(self, world_from_camera: Pose) -> None:
+        """Abort with `CALIBRATION_DRIFT` if solved camera pose shifted from baseline."""
+        if self._baseline_cam is None:
+            self._baseline_cam = world_from_camera
+            return
+        pos_err = float(np.linalg.norm(world_from_camera.position - self._baseline_cam.position))
+        rot_err = rotation_error(world_from_camera, self._baseline_cam)
+        if pos_err > self._max_pos_drift_m or rot_err > self._max_rot_drift_rad:
+            raise CoreLocalizationError(
+                f"Camera extrinsics drifted: pos={pos_err * 1000.0:.2f} mm, rot={math.degrees(rot_err):.2f} deg",
+                category=FailureCategory.CALIBRATION_DRIFT,
+            )
+
+    def capture_observation(self, prior: WorldModel | None = None) -> SceneObservation:
+        """Capture one frame, localize in `WORLD`, check drift, and save replay artifacts."""
+        frame = self._session.capture()
+        detections = self._detector.detect(frame, self._setup.sizes)
+        obs: SceneObservation | None = None
+        error_msg: str | None = None
+        try:
+            obs = self._localizer.observe_frame(
+                frame,
+                detections,
+                object_specs=self._object_specs,
+                multi_localizer=self._multi_localizer,
+                prior=prior,
+            )
+            self._check_camera_drift(obs.world_from_camera.pose)
+            return obs
+        except (LocalizationError, CoreLocalizationError) as exc:
+            error_msg = str(exc)
+            raise
+        finally:
+            if self._artifacts_dir is not None:
+                _save_observation_artifacts(
+                    self._artifacts_dir,
+                    self._capture_idx,
+                    frame,
+                    detections,
+                    tuple(self._setup.sizes),
+                    obs,
+                    error_msg,
+                )
+            self._capture_idx += 1
+
+    def close(self) -> None:
+        """Release the shared USB camera session."""
+        self._session.close()
+
+
 class UsbEstimateSource:
     """Live USB camera `EstimateSource` using `PhysicalSetup` + pluggable `CubeLocalizer`."""
 
@@ -428,31 +701,19 @@ class UsbEstimateSource:
             self._setup.localization, self._setup.plane, cube_localizer=resolved_localizer
         )
         self._snapshot_path = snapshot_path
-        self._cam: UsbCamera | None = None
+        self._session = _UsbCameraSession(env_cfg, self._setup)
 
     def open(self) -> None:
         """Open `/dev/video*` with locked focus/codec and discard warmup frames."""
-        if self._cam is not None:
-            return
-        cam = UsbCamera(
-            self._env_cfg.camera_device,
-            self._setup.calibration,
-            self._setup.fps,
-            backend=cv2.CAP_V4L2,
-            focus=self._env_cfg.camera_focus,
-            fourcc=self._env_cfg.camera_fourcc,
-        )
-        for _ in range(self._env_cfg.camera_warmup_frames):
-            cam.read_rgb()
-        self._cam = cam
+        self._session.open()
 
     def flush(self) -> None:
         """Drain buffered V4L2 frames before a fresh stationary capture (e.g., Photo 2)."""
-        if self._cam is None:
-            self.open()
-            return
-        for _ in range(self._env_cfg.camera_warmup_frames):
-            self._cam.read_rgb()
+        self._session.flush()
+
+    def read_camera_settings(self) -> dict[str, float | int | str]:
+        """Read back actual V4L2 camera settings."""
+        return self._session.read_camera_settings()
 
     def _detection_sizes(self) -> dict[int, float]:
         """Omit cube top Tag 1 from AprilTag detection when running in `cv_only` mode."""
@@ -462,10 +723,7 @@ class UsbEstimateSource:
 
     def capture_estimate(self) -> SceneEstimate:
         """Capture one frame, localize, and always save an annotated snapshot via `try/finally`."""
-        if self._cam is None:
-            self.open()
-        assert self._cam is not None
-        frame = self._cam.capture()
+        frame = self._session.capture()
         detect_sizes = self._detection_sizes()
         detections = self._detector.detect(frame, detect_sizes)
         estimate: SceneEstimate | None = None
@@ -491,6 +749,4 @@ class UsbEstimateSource:
 
     def close(self) -> None:
         """Release the underlying USB camera handle."""
-        if self._cam is not None:
-            self._cam.close()
-            self._cam = None
+        self._session.close()

@@ -24,15 +24,25 @@ SUPPORT_MATCH_RADIUS_FACTOR = 0.75
 
 @dataclass(frozen=True)
 class MultiObjectLocalizationContext:
-    """Calibrated frame, registered camera pose, object specs, and optional `WorldModel` prior."""
+    """Calibrated frame, `WORLD`-frame camera pose, object specs, and optional `WORLD` `WorldModel` prior."""
 
     frame: CameraFrame
-    base_from_camera: Pose
+    world_from_camera: Pose
     detections: Mapping[int, Detection]
-    table_z_base_m: float
+    table_z_world_m: float
     object_specs: tuple[ObjectSpec, ...]
     prior: WorldModel | None = None
     max_stack_height: int = DEFAULT_MAX_STACK_HEIGHT
+
+    def __post_init__(self) -> None:
+        """Fail fast if any object in `prior` is not expressed in `FrameId.WORLD`."""
+        if self.prior is None:
+            return
+        for oid, obj in self.prior.objects.items():
+            if obj.pose.frame is not FrameId.WORLD:
+                raise ValueError(
+                    f"MultiObjectLocalizationContext prior must be FrameId.WORLD; '{oid}' is {obj.pose.frame}"
+                )
 
 
 @runtime_checkable
@@ -87,12 +97,12 @@ class AprilTagMultiObjectLocalizer:
 
         candidates = _candidate_stack_levels(spec, ctx.prior, ctx.max_stack_height)
         for level, support_xy in candidates:
-            top_z = ctx.table_z_base_m + (level + 1) * spec.side_m
+            top_z = ctx.table_z_world_m + (level + 1) * spec.side_m
             try:
                 top_pose = plane_tag(
                     ctx.frame,
                     detection,
-                    ctx.base_from_camera,
+                    ctx.world_from_camera,
                     top_z,
                     self._plane.tag_black_m,
                     self._plane,
@@ -106,7 +116,7 @@ class AprilTagMultiObjectLocalizer:
                     continue
             return DetectedObject(
                 object_id=spec.object_id,
-                pose=FramePose(FrameId.ROBOT_MOUNT, center),
+                pose=FramePose(FrameId.WORLD, center),
                 side_m=spec.side_m,
                 source=self.name,
                 confidence=1.0,
@@ -126,11 +136,11 @@ class MultiColorCubeLocalizer:
         base_cv_cfg: CubeCvConfig = CubeCvConfig(),
         env_cfg: object | None = None,
         *,
-        pan_base_xy: np.ndarray | None = None,
+        pan_world_xy: np.ndarray | None = None,
     ) -> None:
         self._base_cv_cfg = base_cv_cfg
         self._env_cfg = env_cfg
-        self._pan_base_xy = None if pan_base_xy is None else np.asarray(pan_base_xy, dtype=float).copy()
+        self._pan_world_xy = None if pan_world_xy is None else np.asarray(pan_world_xy, dtype=float).copy()
 
     def localize_all(
         self,
@@ -176,6 +186,7 @@ class MultiColorCubeLocalizer:
         support_xy: np.ndarray | None,
     ) -> DetectedObject | None:
         """Segment and fit one candidate cube at stack `level`, enforcing support XY consistency."""
+        from rbe_501_so101.core.config import SIM_PAN_AXIS_XY
         from rbe_501_so101.perception.cube_cv import (
             fit_cube_pose_iou,
             initial_cube_xy_from_mask,
@@ -183,15 +194,17 @@ class MultiColorCubeLocalizer:
             segment_blue_cube_mask,
         )
 
-        base_z = ctx.table_z_base_m + level * spec.side_m
+        base_z = ctx.table_z_world_m + level * spec.side_m
+        pan_xy = self._pan_world_xy if self._pan_world_xy is not None else np.asarray(SIM_PAN_AXIS_XY, dtype=float)
         ws_mask = project_workspace_mask(
             ctx.frame,
-            ctx.base_from_camera,
+            ctx.world_from_camera,
             base_z,
             spec.side_m,
             cv_cfg,
             env_cfg,
-            pan_base_xy=self._pan_base_xy,
+            pan_xy=pan_xy,
+            max_stack_height=ctx.max_stack_height,
         )
         cube_mask = segment_blue_cube_mask(ctx.frame.image, ws_mask, cv_cfg)
         if cube_mask is None:
@@ -199,7 +212,7 @@ class MultiColorCubeLocalizer:
         init_xy = _initial_xy_for_level(cube_mask, ctx, base_z, spec.side_m, cv_cfg, support_xy, initial_cube_xy_from_mask)
         if init_xy is None:
             return None
-        fitted = fit_cube_pose_iou(cube_mask, init_xy, ctx.frame, ctx.base_from_camera, base_z, spec.side_m, cv_cfg)
+        fitted = fit_cube_pose_iou(cube_mask, init_xy, ctx.frame, ctx.world_from_camera, base_z, spec.side_m, cv_cfg)
         if fitted is None:
             return None
         cx, cy, yaw, best_iou = fitted
@@ -208,7 +221,7 @@ class MultiColorCubeLocalizer:
         pose = Pose.euler_z(yaw, [cx, cy, base_z + spec.side_m / 2.0])
         return DetectedObject(
             object_id=spec.object_id,
-            pose=FramePose(FrameId.ROBOT_MOUNT, pose),
+            pose=FramePose(FrameId.WORLD, pose),
             side_m=spec.side_m,
             source=self.name,
             confidence=float(best_iou),
@@ -233,7 +246,7 @@ def _initial_xy_for_level(
         return ray_fn(
             cube_mask,
             ctx.frame,
-            ctx.base_from_camera,
+            ctx.world_from_camera,
             base_z,
             side_m,
             cv_cfg.initial_ray_offset_fraction,

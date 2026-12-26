@@ -2,13 +2,30 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 
 from rbe_501_so101.core.config import ARM_DOF
-from rbe_501_so101.core.enums import SkillPhase
+from rbe_501_so101.core.enums import FailureCategory, SkillPhase
 from rbe_501_so101.core.protocols import ResidualPolicy
-from rbe_501_so101.core.types import DetectedObject, GraspConfirmResult, PickPlan, RobotState
-from rbe_501_so101.tasks.skills.context import PickOutcome, RecoverableSkillFailure, SkillContext
+from rbe_501_so101.core.types import (
+    DetectedObject,
+    GraspConfirmResult,
+    PickPlan,
+    RecoverableSkillFailure,
+    RobotState,
+    TrackedObject,
+)
+from rbe_501_so101.tasks.skills.context import PickOutcome, SkillContext
+
+
+def _apply_gravity_ff_scaled(planner: Any, q_ref: np.ndarray, scale: float) -> np.ndarray:
+    """Apply scaled gravity feedforward, supporting legacy 1-arg test fakes."""
+    try:
+        return np.asarray(planner.apply_gravity_ff(q_ref, scale=scale), dtype=float)
+    except TypeError:
+        return np.asarray(planner.apply_gravity_ff(q_ref), dtype=float)
 
 
 class PickSkill:
@@ -18,30 +35,31 @@ class PickSkill:
         self,
         ctx: SkillContext,
         *,
-        target: DetectedObject,
+        target: DetectedObject | TrackedObject,
         policy: ResidualPolicy | None = None,
         plan: PickPlan | None = None,
         placement_hint: np.ndarray | None = None,
     ) -> PickOutcome:
-        """Hover -> settle -> descend -> close -> confirm grasp -> update world -> lift."""
+        """Hover -> settle -> reset tracker -> descend -> close -> confirm -> commit world -> lift."""
         ctx.abort.check()
         pick_plan = plan if plan is not None else self._plan_standalone(ctx, target, placement_hint)
-        cur = ctx.last_state if ctx.last_state is not None else ctx.backend.step()
-        ctx.tracker.reset(cur.qpos, cur.q_cmd)
         ctx.grasp_guard.reset()
         ctx.sync_collision_scene(exempt_object_ids=frozenset({target.object_id}))
 
         ctx.track_segment(pick_plan.hover, phase_name=SkillPhase.HOVER, policy=None, is_grasped=False)
-        self._settle(ctx, pick_plan.hover.waypoints_q[-1])
+        settled = self._settle(ctx, pick_plan.hover.waypoints_q[-1])
+        ctx.tracker.reset(settled.qpos, settled.q_cmd)
         ctx.track_segment(pick_plan.descend, phase_name=SkillPhase.DESCEND, policy=policy, is_grasped=False)
 
         grasp_result, closed_state = self._close_and_confirm(ctx, pick_plan.descend.waypoints_q[-1])
         if not grasp_result.confirmed:
             self._open_jaw(ctx, closed_state.arm_q_cmd)
-            raise RecoverableSkillFailure(f"Grasp not confirmed for '{target.object_id}'")
+            raise RecoverableSkillFailure(
+                f"Grasp not confirmed for '{target.object_id}'",
+                category=FailureCategory.GRASP_MISS,
+            )
 
-        ctx.world = ctx.world.mark_picked(target.object_id)
-        ctx.sync_collision_scene()
+        ctx.commit_world(ctx.world.mark_picked(target.object_id))
         lift_state = ctx.track_segment(
             pick_plan.lift,
             phase_name=SkillPhase.LIFT,
@@ -58,7 +76,7 @@ class PickSkill:
     def _plan_standalone(
         self,
         ctx: SkillContext,
-        target: DetectedObject,
+        target: DetectedObject | TrackedObject,
         placement_hint: np.ndarray | None,
     ) -> PickPlan:
         """Build a standalone `PickPlan` when no joint `TransferPlan` was supplied."""
@@ -88,12 +106,14 @@ class PickSkill:
         return state
 
     def _close_and_confirm(self, ctx: SkillContext, q_grasp_arm: np.ndarray) -> tuple[GraspConfirmResult, RobotState]:
-        """Close the gripper smoothly and verify held-cube encoder feedback."""
+        """Close the gripper smoothly at downward FF scale and verify held-cube encoder feedback."""
         ctx.transition(SkillPhase.CLOSE, "close_jaw_and_confirm")
         state = ctx.last_state if ctx.last_state is not None else ctx.backend.step()
         confirmed = False
         jaw_pct = float(ctx.backend.gripper_pct_from_rad(state.gripper_qpos))
-        q_ff = ctx.planner.apply_gravity_ff(q_grasp_arm)
+        q_ff = _apply_gravity_ff_scaled(
+            ctx.planner, q_grasp_arm, ctx.config.feedforward_grasp.downward_gravity_ff_scale
+        )
         for idx in range(ctx.config.close_steps):
             ctx.abort.check()
             delta = np.clip(q_ff[:ARM_DOF] - state.arm_q_cmd, -ctx.config.arm_step_rad, ctx.config.arm_step_rad)

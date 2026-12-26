@@ -11,6 +11,7 @@ import numpy as np
 
 from rbe_501_so101.core.arrays import freeze_array
 from rbe_501_so101.core.config import ARM_DOF
+from rbe_501_so101.core.config import FeedforwardAndGraspConfig as FeedforwardAndGraspConfig
 from rbe_501_so101.core.config import SkillConfig as SkillConfig
 from rbe_501_so101.core.enums import (
     ActionMode as ActionMode,
@@ -20,6 +21,9 @@ from rbe_501_so101.core.enums import (
 )
 from rbe_501_so101.core.enums import (
     AprilTagDictionary as AprilTagDictionary,
+)
+from rbe_501_so101.core.enums import (
+    FailureCategory as FailureCategory,
 )
 from rbe_501_so101.core.enums import (
     LocalizationSource as LocalizationSource,
@@ -60,7 +64,7 @@ from rbe_501_so101.core.enums import (
 from rbe_501_so101.core.enums import (
     WorkspaceZoneId as WorkspaceZoneId,
 )
-from rbe_501_so101.core.geometry import FrameConverter, FramePose
+from rbe_501_so101.core.geometry import FrameConverter, FrameId, FramePose
 
 
 class SafetyAbortSeverity(StrEnum):
@@ -73,17 +77,40 @@ class SafetyAbortSeverity(StrEnum):
 class SafetyAbort(RuntimeError):
     """Raised when a hardware or simulated run must stop; carries the violated rule and severity."""
 
-    def __init__(self, message: str, *, severity: SafetyAbortSeverity = SafetyAbortSeverity.SOFT) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        severity: SafetyAbortSeverity = SafetyAbortSeverity.SOFT,
+        category: FailureCategory = FailureCategory.SAFETY_ABORT,
+    ) -> None:
         super().__init__(message)
         self.severity = severity
+        self.category = category
 
 
 class PlanningError(RuntimeError):
     """Raised when workspace bounds, IK convergence, or up-front clearance validation fails."""
 
+    def __init__(self, message: str, *, category: FailureCategory = FailureCategory.IK_UNREACHABLE) -> None:
+        super().__init__(message)
+        self.category = category
+
 
 class LocalizationError(ValueError):
     """Raised when a required perception measurement is missing, stale, ambiguous, or inconsistent."""
+
+    def __init__(self, message: str, *, category: FailureCategory = FailureCategory.PERCEPTION_MISS) -> None:
+        super().__init__(message)
+        self.category = category
+
+
+class RecoverableSkillFailure(RuntimeError):
+    """Raised when a skill fails in a retryable way (e.g., missed grasp or carry slip)."""
+
+    def __init__(self, message: str, *, category: FailureCategory = FailureCategory.NONE) -> None:
+        super().__init__(message)
+        self.category = category
 
 
 @dataclass(frozen=True, slots=True)
@@ -473,6 +500,145 @@ class EpisodeMetrics:
     total_return: float
 
 
+@dataclass(frozen=True, slots=True)
+class SceneImage:
+    """Immutable calibrated RGB frame passed across perception and embodied planner boundaries."""
+
+    rgb: np.ndarray
+    intrinsic: np.ndarray
+    distortion: np.ndarray
+    timestamp_s: float
+    camera_id: str = "overhead_c920s"
+
+    def __post_init__(self) -> None:
+        """Validate 3-channel uint8 RGB image and intrinsics, freezing all arrays read-only."""
+        raw = np.asarray(self.rgb)
+        if raw.ndim != 3 or raw.shape[2] != 3:
+            raise ValueError(f"Expected RGB image shape (H, W, 3), got {raw.shape}")
+        object.__setattr__(self, "rgb", freeze_array(raw, finite=False, dtype=np.uint8))
+        object.__setattr__(self, "intrinsic", freeze_array(self.intrinsic, shape=(3, 3)))
+        object.__setattr__(self, "distortion", freeze_array(self.distortion))
+
+
+@dataclass(frozen=True, slots=True)
+class RoiTransform:
+    """Explicit mapping between full-frame pixels, cropped ROI pixels, and normalized `[y, x]` coordinates."""
+
+    x0: int
+    y0: int
+    width: int
+    height: int
+    full_width: int
+    full_height: int
+
+    def __post_init__(self) -> None:
+        """Validate non-empty crop rectangle strictly inside full-frame dimensions."""
+        if self.full_width < 1 or self.full_height < 1:
+            raise ValueError("full_width and full_height must be >= 1")
+        if self.width < 1 or self.height < 1:
+            raise ValueError("ROI width and height must be >= 1")
+        if self.x0 < 0 or self.y0 < 0:
+            raise ValueError(f"ROI origin must be non-negative, got ({self.x0}, {self.y0})")
+        if self.x0 + self.width > self.full_width or self.y0 + self.height > self.full_height:
+            raise ValueError("ROI rectangle exceeds full-frame dimensions")
+
+    def to_roi(self, xy_full: np.ndarray | tuple[float, float] | list[float]) -> np.ndarray:
+        """Convert full-frame `(x, y)` pixel coordinate(s) into ROI-local coordinates."""
+        pts = np.asarray(xy_full, dtype=float)
+        return pts - np.array([self.x0, self.y0], dtype=float)
+
+    def to_full_frame(self, xy_roi: np.ndarray | tuple[float, float] | list[float]) -> np.ndarray:
+        """Convert ROI-local `(x, y)` pixel coordinate(s) into full-frame coordinates."""
+        pts = np.asarray(xy_roi, dtype=float)
+        return pts + np.array([self.x0, self.y0], dtype=float)
+
+    def from_norm_1000(
+        self,
+        yx_norm: np.ndarray | tuple[float, float] | list[float],
+        *,
+        in_roi: bool = False,
+    ) -> np.ndarray:
+        """Convert normalized `[y, x]` in `[0, 1000]` to full-frame `(x, y)` pixels."""
+        arr = np.asarray(yx_norm, dtype=float)
+        y_frac = arr[..., 0] / 1000.0
+        x_frac = arr[..., 1] / 1000.0
+        if in_roi:
+            return np.stack([self.x0 + x_frac * self.width, self.y0 + y_frac * self.height], axis=-1)
+        return np.stack([x_frac * self.full_width, y_frac * self.full_height], axis=-1)
+
+
+@dataclass(frozen=True, slots=True)
+class ObjectMask:
+    """Single detected instance mask produced by an `ObjectMaskDetector`."""
+
+    mask: np.ndarray
+    score: float
+    label: str = "cube"
+    bbox_xyxy: tuple[int, int, int, int] = (0, 0, 0, 0)
+
+    def __post_init__(self) -> None:
+        """Freeze boolean `(H, W)` mask read-only."""
+        arr = np.asarray(self.mask)
+        if arr.ndim != 2:
+            raise ValueError(f"Expected 2D mask array (H, W), got {arr.shape}")
+        object.__setattr__(self, "mask", freeze_array(arr, finite=False, dtype=np.bool_))
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    """Declarative tool descriptor exposed to embodied planners."""
+
+    name: str
+    description: str
+    parameters_schema: Mapping[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class SymbolicToolCall:
+    """Validated symbolic action emitted by an `EmbodiedPlanner`."""
+
+    name: str
+    args: Mapping[str, Any] = field(default_factory=dict)
+    rationale: str = ""
+    call_id: str = ""
+
+
+@dataclass(frozen=True)
+class PlannerDecision:
+    """Planner output wrapping one `SymbolicToolCall` and provenance metadata."""
+
+    tool_call: SymbolicToolCall
+    raw_text: str = ""
+    latency_ms: float = 0.0
+    model_id: str = ""
+
+
+@dataclass(frozen=True)
+class TrackingContext:
+    """Optional task-level context passed through `SegmentTracker` and `ObservationBuilder`."""
+
+    support_top_z_m: float | None = None
+    target_level: int = 0
+    image: SceneImage | None = None
+    task_extras: Mapping[str, float] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class ObsBuildInput:
+    """Structured per-tick inputs passed into `ObservationBuilder.build()`."""
+
+    state: RobotState
+    q_ref: np.ndarray
+    g_ff: np.ndarray
+    cart_err_m: np.ndarray
+    last_residual_rad: np.ndarray
+    phase: str
+    phase_progress: float
+    is_grasped: bool
+    pinch_z_actual_m: float = 0.0
+    context: TrackingContext = field(default_factory=TrackingContext)
+
+
 @dataclass(frozen=True)
 class ObjectSpec:
     """Known physical and visual properties of a manipulable cube or workspace object."""
@@ -483,6 +649,12 @@ class ObjectSpec:
     top_tag_id: int | None = None
     mass_kg: float = 0.015
     rgba: tuple[float, float, float, float] = (0.15, 0.35, 0.85, 1.0)
+    extents_m: tuple[float, float, float] | None = None
+
+    @property
+    def resolved_extents_m(self) -> tuple[float, float, float]:
+        """Full `(dx, dy, dz)` bounding dimensions in meters."""
+        return self.extents_m if self.extents_m is not None else (self.side_m, self.side_m, self.side_m)
 
 
 @dataclass(frozen=True)
@@ -496,6 +668,21 @@ class DetectedObject:
     confidence: float
     yaw_mod90: bool = False
     stack_level: int = 0
+    extents_m: tuple[float, float, float] | None = None
+
+    @property
+    def resolved_extents_m(self) -> tuple[float, float, float]:
+        """Full `(dx, dy, dz)` bounding dimensions in meters."""
+        return self.extents_m if self.extents_m is not None else (self.side_m, self.side_m, self.side_m)
+
+
+@dataclass(frozen=True, slots=True)
+class AssociationOutcome:
+    """Result of matching raw detections against tracked `WorldModel` objects."""
+
+    matched: tuple[tuple[str, DetectedObject], ...]
+    unmatched_prior_ids: tuple[str, ...]
+    unmatched_detections: tuple[DetectedObject, ...]
 
 
 @dataclass(frozen=True)
@@ -507,6 +694,12 @@ class SceneObservation:
     base_from_camera: FramePose
     anchor_ids: tuple[int, ...]
     timestamp_s: float
+    image: SceneImage | None = None
+
+    @property
+    def world_from_camera(self) -> FramePose:
+        """Canonical alias for the registered camera pose (strictly `WORLD` in Phase 0B+ observers)."""
+        return self.base_from_camera
 
     def object(self, object_id: str) -> DetectedObject:
         """Look up a detected object by ID, raising `KeyError` if absent."""
@@ -537,6 +730,14 @@ class TrackedObject:
     stack_level: int = 0
     confidence: float = 1.0
     source: str = ""
+    is_visible: bool = True
+    last_observed_s: float | None = None
+    extents_m: tuple[float, float, float] | None = None
+
+    @property
+    def resolved_extents_m(self) -> tuple[float, float, float]:
+        """Full `(dx, dy, dz)` bounding dimensions in meters."""
+        return self.extents_m if self.extents_m is not None else (self.side_m, self.side_m, self.side_m)
 
 
 @dataclass(frozen=True, slots=True)
@@ -581,29 +782,51 @@ class CollisionScene:
 
 @dataclass(frozen=True)
 class WorldModel:
-    """Immutable task-level belief over all objects, updated on Observe, Pick, and Place."""
+    """Immutable task-level belief over all objects strictly in `FrameId.WORLD`."""
 
     objects: Mapping[str, TrackedObject] = field(default_factory=dict)
     held_object_id: str | None = None
 
-    def with_observation(self, obs: SceneObservation) -> WorldModel:
-        """Merge a stateless `SceneObservation` into the tracked object map."""
+    def get(self, object_id: str) -> TrackedObject:
+        """Look up a tracked object by ID, raising `KeyError` if absent."""
+        return self.objects[object_id]
+
+    def with_observation(
+        self,
+        obs: SceneObservation,
+        *,
+        converter: FrameConverter | None = None,
+        associator: Any = None,
+    ) -> WorldModel:
+        """Merge a raw `SceneObservation` into the `WORLD`-only belief via `ObjectAssociator`."""
+        from rbe_501_so101.core.matching import Hungarian3DAssociator
+
+        dets = tuple(_to_world_detection(det, converter) for det in obs.objects if det.object_id != self.held_object_id)
         updated = dict(self.objects)
-        for det in obs.objects:
-            if det.object_id == self.held_object_id:
-                continue
-            prev = updated.get(det.object_id)
-            status = ObjectStatus.STACKED if det.stack_level > 0 else ObjectStatus.ON_TABLE
-            updated[det.object_id] = TrackedObject(
-                object_id=det.object_id,
-                pose=det.pose,
-                side_m=det.side_m,
-                status=status,
-                support_id=prev.support_id if prev and det.stack_level > 0 else None,
-                stack_level=det.stack_level,
-                confidence=det.confidence,
-                source=det.source,
-            )
+        stationary_prior = {
+            oid: obj
+            for oid, obj in self.objects.items()
+            if oid != self.held_object_id and obj.status is not ObjectStatus.IN_HAND
+        }
+        active_assoc = associator if associator is not None else Hungarian3DAssociator()
+        outcome = active_assoc.associate(stationary_prior, dets)
+
+        for prior_id, det in outcome.matched:
+            prev = updated[prior_id]
+            updated[prior_id] = _tracked_from_detection(prior_id, det, obs.timestamp_s, prev=prev)
+
+        unmatched_prior = list(outcome.unmatched_prior_ids)
+        unmatched_dets = list(outcome.unmatched_detections)
+        if len(unmatched_prior) == 1 and len(unmatched_dets) == 1:
+            # Single stationary object vanished simultaneously with one detection (>45 mm nudge).
+            pid = unmatched_prior.pop()
+            det = unmatched_dets.pop()
+            updated[pid] = _tracked_from_detection(pid, det, obs.timestamp_s, prev=updated[pid])
+
+        for pid in unmatched_prior:
+            updated[pid] = replace(updated[pid], is_visible=False)
+        for det in unmatched_dets:
+            updated[det.object_id] = _tracked_from_detection(det.object_id, det, obs.timestamp_s, prev=None)
         return WorldModel(objects=updated, held_object_id=self.held_object_id)
 
     def mark_picked(self, object_id: str) -> WorldModel:
@@ -621,9 +844,11 @@ class WorldModel:
         *,
         support_id: str | None,
     ) -> WorldModel:
-        """Transition `object_id` from `IN_HAND` to `ON_TABLE` or `STACKED` at `pose`."""
+        """Transition `object_id` from `IN_HAND` to `ON_TABLE` or `STACKED` at `pose` in `WORLD`."""
         if object_id not in self.objects:
             raise KeyError(f"Cannot place unknown object '{object_id}'")
+        if pose.frame is not FrameId.WORLD:
+            raise ValueError(f"WorldModel.mark_placed requires FrameId.WORLD pose, got {pose.frame}")
         updated = dict(self.objects)
         support_level = updated[support_id].stack_level + 1 if support_id and support_id in updated else 0
         status = ObjectStatus.STACKED if support_id is not None else ObjectStatus.ON_TABLE
@@ -643,17 +868,15 @@ class WorldModel:
         converter: FrameConverter | None = None,
         exempt_object_ids: frozenset[str] = frozenset(),
     ) -> CollisionScene:
-        """Build a world-frame `CollisionScene` snapshot from tracked static and held objects."""
+        """Build a world-frame `CollisionScene` snapshot including occluded/hidden stationary objects."""
         obstacles: list[ObstacleBox] = []
         held_spec: HeldObjectSpec | None = None
         for obj in self.objects.values():
-            half = np.full(3, obj.side_m / 2.0, dtype=float)
+            half = np.asarray(obj.resolved_extents_m, dtype=float) / 2.0
             if obj.object_id == self.held_object_id or obj.status is ObjectStatus.IN_HAND:
                 held_spec = HeldObjectSpec(object_id=obj.object_id, half_extents_m=half)
                 continue
-            if obj.status is ObjectStatus.OCCLUDED:
-                continue
-            world_fp = converter.to_world(obj.pose) if converter is not None else obj.pose
+            world_fp = _resolve_world_pose(obj.pose, converter, obj.object_id)
             obstacles.append(
                 ObstacleBox(
                     object_id=obj.object_id,
@@ -667,6 +890,46 @@ class WorldModel:
             held_object=held_spec,
             exempt_ids=exempt_object_ids,
         )
+
+
+def _resolve_world_pose(pose: FramePose, converter: FrameConverter | None, label: str) -> FramePose:
+    """Return `pose` in `FrameId.WORLD` using explicit `converter` or fail fast."""
+    if pose.frame is FrameId.WORLD:
+        return pose
+    if converter is not None:
+        return converter.to_world(pose)
+    raise ValueError(f"WorldModel requires FrameId.WORLD for '{label}', got {pose.frame}")
+
+
+def _to_world_detection(det: DetectedObject, converter: FrameConverter | None) -> DetectedObject:
+    """Ensure detection pose is in `FrameId.WORLD` (converting only when `converter` is explicit)."""
+    world_pose = _resolve_world_pose(det.pose, converter, det.object_id)
+    return det if world_pose is det.pose else replace(det, pose=world_pose)
+
+
+def _tracked_from_detection(
+    object_id: str,
+    det: DetectedObject,
+    timestamp_s: float,
+    *,
+    prev: TrackedObject | None,
+) -> TrackedObject:
+    """Build a visible `TrackedObject` from a `WORLD`-frame detection and optional prior."""
+    status = ObjectStatus.STACKED if det.stack_level > 0 else ObjectStatus.ON_TABLE
+    support_id = prev.support_id if (prev is not None and det.stack_level > 0) else None
+    return TrackedObject(
+        object_id=object_id,
+        pose=det.pose,
+        side_m=det.side_m,
+        status=status,
+        support_id=support_id,
+        stack_level=det.stack_level,
+        confidence=det.confidence,
+        source=det.source,
+        is_visible=True,
+        last_observed_s=float(timestamp_s),
+        extents_m=det.extents_m if det.extents_m is not None else (prev.extents_m if prev is not None else None),
+    )
 
 
 class RungMode(StrEnum):
@@ -719,6 +982,11 @@ class PolicyMetadata:
     max_residual_rad: float
     calibration_provenance: dict[str, Any] = field(default_factory=dict)
     extra: dict[str, Any] = field(default_factory=dict)
+    max_stack_level: int = 1
+    downward_ff_scale: float = 1.0
+    held_jaw_offset_m: float = 0.0
+    control_dt_s: float = 1.0 / 30.0
+    vecnormalize_sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -738,6 +1006,7 @@ class TaskTrialResult:
     policy_info: dict[str, Any] | None = None
     calibration_provenance: dict[str, Any] | None = None
     metrics: dict[str, Any] = field(default_factory=dict)
+    failure_category: FailureCategory = FailureCategory.NONE
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize trial record to a JSON-compatible dictionary."""
@@ -746,6 +1015,7 @@ class TaskTrialResult:
             "rung": str(self.rung),
             "success": self.success,
             "failure_reason": self.failure_reason,
+            "failure_category": str(self.failure_category),
             "retries_used": self.retries_used,
             "final_xy_error_mm": self.final_xy_error_mm,
             "policy_info": self.policy_info,

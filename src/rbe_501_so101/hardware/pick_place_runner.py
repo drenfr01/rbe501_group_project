@@ -361,11 +361,10 @@ class PhysicalPickPlaceRunner:
             if dec.status is LoweringStatus.TIMEOUT:
                 raise PlanningError("guarded_lower_timeout")
             if dec.status in (LoweringStatus.RELAXING, LoweringStatus.READY_TO_RELEASE):
+                if dec.status is LoweringStatus.READY_TO_RELEASE:
+                    return self._relax_after_touchdown(state, ctx, dec.trigger_reason, float(pinch[2]))
                 state = self._relax_one_tick(state, ctx, relax_step)
                 relax_step += 1
-                if dec.status is LoweringStatus.READY_TO_RELEASE:
-                    self._transition(ctx, "lower_relaxed", dec.trigger_reason, {"z_actual_mm": float(pinch[2] * 1000)})
-                    return state
                 continue
             z_cmd = dec.next_z_cmd_m
             if abs(z_cmd - last_solved_z) > 1e-9:
@@ -374,6 +373,15 @@ class PhysicalPickPlaceRunner:
                 last_solved_z = z_cmd
             state = self._command_arm_toward(q_wp, state, ctx, "lower", k, self._cfg.lower_max_steps, check_grasp=True)
         raise PlanningError("guarded_lower_timeout")
+
+    def _relax_after_touchdown(
+        self, state: RobotState, ctx: _TrialContext, reason: str, pinch_z_m: float
+    ) -> RobotState:
+        """Run full zero-stress relax ticks after the pure touchdown detector triggers."""
+        for relax_k in range(self._cfg.relax_steps):
+            state = self._relax_one_tick(state, ctx, relax_k)
+        self._transition(ctx, "lower_relaxed", reason, {"z_actual_mm": pinch_z_m * 1000})
+        return state
 
     def _relax_one_tick(self, state: RobotState, ctx: _TrialContext, phase_step: int) -> RobotState:
         """Zero-stress relax: pull `q_cmd` onto `qpos` so stored spring tension does not flick the cube."""

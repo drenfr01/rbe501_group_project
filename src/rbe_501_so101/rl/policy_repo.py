@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -82,6 +83,11 @@ class TaskPolicyRepository:
         max_residual_rad: float,
         calibration_provenance: dict[str, Any] | None = None,
         extra: dict[str, Any] | None = None,
+        max_stack_level: int = 1,
+        downward_ff_scale: float = 1.0,
+        held_jaw_offset_m: float = 0.0,
+        control_dt_s: float = 1.0 / 30.0,
+        vecnormalize_sha256: str | None = None,
     ) -> Path:
         """Write task-tagged checkpoint metadata to `run_config.json`."""
         self.run_dir.mkdir(parents=True, exist_ok=True)
@@ -92,6 +98,11 @@ class TaskPolicyRepository:
             "obs_dim": int(obs_dim),
             "history_len": int(history_len),
             "max_residual_rad": float(max_residual_rad),
+            "max_stack_level": int(max_stack_level),
+            "downward_ff_scale": float(downward_ff_scale),
+            "held_jaw_offset_m": float(held_jaw_offset_m),
+            "control_dt_s": float(control_dt_s),
+            "vecnormalize_sha256": vecnormalize_sha256,
             "calibration_provenance": dict(calibration_provenance or {}),
             "extra": dict(extra or {}),
         }
@@ -114,6 +125,11 @@ class TaskPolicyRepository:
             max_residual_rad=max_res,
             calibration_provenance=dict(raw.get("calibration_provenance", {})),
             extra=dict(raw.get("extra", {})),
+            max_stack_level=int(raw.get("max_stack_level", rl_cfg.get("max_stack_level", 1))),
+            downward_ff_scale=float(raw.get("downward_ff_scale", 1.0)),
+            held_jaw_offset_m=float(raw.get("held_jaw_offset_m", 0.0)),
+            control_dt_s=float(raw.get("control_dt_s", 1.0 / 30.0)),
+            vecnormalize_sha256=raw.get("vecnormalize_sha256"),
         )
 
     def validate_compatibility(
@@ -187,9 +203,36 @@ class TaskPolicyRepository:
         )
         model_file, norm_file = self._resolve_checkpoint_paths(tag)
         model = SAC.load(str(model_file), device="cpu")
-        vec_norm: VecNormalize | None = None
-        if norm_file is not None and dummy_env_factory is not None:
-            vec_norm = VecNormalize.load(str(norm_file), DummyVecEnv([dummy_env_factory]))
-            vec_norm.training = False
-            vec_norm.norm_reward = False
+        vec_norm = self._load_vec_norm_fail_closed(norm_file, meta, dummy_env_factory)
         return SB3TaskResidualPolicy(model=model, vec_norm=vec_norm, metadata=meta)
+
+    @staticmethod
+    def _load_vec_norm_fail_closed(
+        norm_file: Path | None,
+        meta: PolicyMetadata,
+        dummy_env_factory: Any,
+    ) -> VecNormalize | None:
+        """Load `VecNormalize` stats strictly, failing closed on missing, mismatched SHA, or unloadable stats."""
+        if meta.vecnormalize_sha256 is not None and norm_file is None:
+            raise PolicyCompatibilityError(
+                f"Expected VecNormalize stats (sha256={meta.vecnormalize_sha256}) are missing on disk"
+            )
+        if norm_file is None:
+            return None
+        if meta.vecnormalize_sha256 is not None:
+            actual_sha = hashlib.sha256(norm_file.read_bytes()).hexdigest()
+            if actual_sha != meta.vecnormalize_sha256:
+                raise PolicyCompatibilityError(
+                    f"VecNormalize SHA-256 mismatch: got {actual_sha}, expected {meta.vecnormalize_sha256}"
+                )
+        if dummy_env_factory is None:
+            raise PolicyCompatibilityError(
+                f"VecNormalize stats found at {norm_file} require dummy_env_factory (fail-closed)"
+            )
+        try:
+            vec_norm = VecNormalize.load(str(norm_file), DummyVecEnv([dummy_env_factory]))
+        except Exception as exc:
+            raise PolicyCompatibilityError(f"Failed to load VecNormalize stats from {norm_file}: {exc}") from exc
+        vec_norm.training = False
+        vec_norm.norm_reward = False
+        return vec_norm

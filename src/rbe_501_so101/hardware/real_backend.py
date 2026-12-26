@@ -88,6 +88,12 @@ class LeRobotSo101Backend:
         self._deadline = self._clock.monotonic()
         return RobotState(qpos=q, qvel=np.zeros_like(q), q_cmd=self._q_cmd.copy(), tcp_pos=self._fk.forward(q))
 
+    def reset_control_clock(self) -> None:
+        """Reset monotonic deadline, velocity baseline, and safety timing streak after pauses."""
+        self._deadline = self._clock.monotonic()
+        self._prev_q = None
+        self._safety.reset_timing()
+
     def apply_delta(self, delta_arm_rad: np.ndarray) -> None:
         """Integrate a relative arm command and clip it to the safe limits."""
         n = self._n_arm

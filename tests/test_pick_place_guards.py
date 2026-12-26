@@ -80,7 +80,7 @@ def test_guarded_lowering_ignores_midair_stall_and_relaxes_on_early_touchdown() 
         assert dec.status is LoweringStatus.DESCENDING
         z_cmd = dec.next_z_cmd_m
 
-    # 2) Inside guard window (+4 mm cmd vs +7 mm high spot): sustained 3 mm Z stall triggers RELAXING.
+    # 2) Inside guard window (+4 mm cmd vs +7 mm high spot): pure detector signals READY_TO_RELEASE on stall.
     z_cmd = z_rest + 0.004
     z_surface = z_rest + 0.007  # high spot on desk holds actual Z 3 mm above z_cmd
     for _ in range(2):
@@ -89,12 +89,8 @@ def test_guarded_lowering_ignores_midair_stall_and_relaxes_on_early_touchdown() 
         z_cmd = dec.next_z_cmd_m
 
     dec = ctrl.step(z_cmd_m=z_cmd, z_actual_m=z_surface, max_arm_speed_rad_s=0.01)
-    assert dec.status is LoweringStatus.RELAXING
+    assert dec.status is LoweringStatus.READY_TO_RELEASE
     assert dec.trigger_reason == "proprioceptive_z_stall"
-
-    # Zero-stress relax runs for `relax_steps` ticks before authorizing RELEASE.
-    dec2 = ctrl.step(z_cmd_m=z_surface, z_actual_m=z_surface, max_arm_speed_rad_s=0.0)
-    assert dec2.status is LoweringStatus.READY_TO_RELEASE
 
 
 def test_guarded_lowering_stops_at_calibrated_floor_and_relaxes() -> None:
@@ -118,7 +114,6 @@ def test_guarded_lowering_stops_at_calibrated_floor_and_relaxes() -> None:
         assert z_cmd >= floor_z - 1e-9
         if dec.status is LoweringStatus.READY_TO_RELEASE:
             break
-    assert LoweringStatus.RELAXING in statuses
     assert statuses[-1] is LoweringStatus.READY_TO_RELEASE
 
 

@@ -180,6 +180,10 @@ class _FakeGraspGuard:
     def check_retained(self, measured_pct: float) -> bool:
         return self._retained
 
+    def is_holding(self, measured_pct: float) -> bool:
+        del measured_pct
+        return False
+
 
 class _FakeLowering:
     def __init__(self, target_rest_z_m: float) -> None:
@@ -199,8 +203,6 @@ class _FakeLowering:
         self.ticks += 1
         if self.ticks == 1:
             return LoweringDecision(LoweringStatus.DESCENDING, z_cmd_m - 0.005)
-        if self.ticks == 2:
-            return LoweringDecision(LoweringStatus.RELAXING, z_actual_m, "calibrated_floor")
         return LoweringDecision(LoweringStatus.READY_TO_RELEASE, z_actual_m, "calibrated_floor")
 
 
@@ -397,7 +399,9 @@ def _make_skill_ctx(
     cube_world = converter.to_world(obs_list[0].object("cube_0").pose).pose.position
     dest_world = converter.to_world(obs_list[0].zones["destination"]).pose.position
     planner = _FakePlanner(cube_world, dest_world)
-    cfg = SkillConfig(close_steps=2, open_steps=2, settle_steps=1, hold_steps=2)
+    cfg = SkillConfig(close_steps=12, open_steps=12, settle_steps=1, hold_steps=2)
+
+    from rbe_501_so101.control.lowering_strategies import GuardedLoweringStrategy
 
     ctx = SkillContext(
         backend=backend,
@@ -411,6 +415,7 @@ def _make_skill_ctx(
         abort=abort,
         converter=converter,
         config=cfg,
+        lowering_strategy=GuardedLoweringStrategy(),
     )
     park = ParkSkill()
     observe = ObserveSkill(park=park)

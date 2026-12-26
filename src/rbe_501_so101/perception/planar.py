@@ -5,9 +5,9 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from rbe_501_so101.config import SIM_TABLE_Z_BASE_M
-from rbe_501_so101.core.geometry import FrameId, FramePose
-from rbe_501_so101.core.types import ObjectSpec, SceneObservation, WorldModel
+from rbe_501_so101.config import SIM_ROBOT_MOUNT_POS_M, SIM_TABLE_Z_BASE_M
+from rbe_501_so101.core.geometry import FrameConverter, FrameId, FramePose
+from rbe_501_so101.core.types import ObjectSpec, SceneImage, SceneObservation, WorldModel
 from rbe_501_so101.perception.anchors import anchor_camera, validate_measurements
 from rbe_501_so101.perception.camera import CameraFrame
 from rbe_501_so101.perception.cube_localizer import (
@@ -77,11 +77,13 @@ class PlanarLocalizer:
         cube_localizer: CubeLocalizer | None = None,
         *,
         require_destination: bool = True,
+        converter: FrameConverter | None = None,
     ) -> None:
         """Store physical survey values and pluggable cube localizer independently of a simulator."""
         self.cfg, self.plane = cfg, plane
         self._cube_localizer: CubeLocalizer = cube_localizer or AprilTagCubeLocalizer(self.plane)
         self._require_destination = bool(require_destination)
+        self._converter = converter or FrameConverter.from_mount_position(SIM_ROBOT_MOUNT_POS_M)
 
     def observe_frame(
         self,
@@ -93,43 +95,56 @@ class PlanarLocalizer:
         prior: WorldModel | None = None,
         stationary_on_table: bool = True,
     ) -> SceneObservation:
-        """Register camera via desk anchors, localize requested objects and optional destination tag."""
+        """Register camera via desk anchors, convert once to `WORLD`, and localize objects/zones."""
         if not stationary_on_table:
             raise LocalizationError("Planar mode requires stationary objects resting on level support planes")
         measured = validate_measurements(detections, frame.timestamp_s, self.cfg)
-        camera, anchors = anchor_camera(frame, measured, self.cfg, self.plane.anchor_mode)
+        mount_from_camera, anchors = anchor_camera(frame, measured, self.cfg, self.plane.anchor_mode)
+        world_from_camera = self._converter.to_world(FramePose(FrameId.ROBOT_MOUNT, mount_from_camera)).pose
+        table_z_world_m = float(
+            self._converter.to_world(
+                FramePose(FrameId.ROBOT_MOUNT, Pose.euler_z(0.0, [0.0, 0.0, self.plane.table_z_base_m]))
+            ).position[2]
+        )
         zones: dict[str, FramePose] = {}
         if self.cfg.destination_id in measured:
             marker = plane_tag(
                 frame,
                 measured[self.cfg.destination_id],
-                camera,
-                self.plane.table_z_base_m,
+                world_from_camera,
+                table_z_world_m,
                 self.plane.destination_black_m,
                 self.plane,
             )
             target = marker @ Pose.euler_z(0.0, self.cfg.destination_offset_m)
-            zones["destination"] = FramePose(FrameId.ROBOT_MOUNT, target)
+            zones["destination"] = FramePose(FrameId.WORLD, target)
         elif self._require_destination:
             raise LocalizationError("Missing destination tag")
         localizer = multi_localizer or MultiObjectLocalizer((AprilTagMultiObjectLocalizer(self.plane),))
         ctx = MultiObjectLocalizationContext(
             frame=frame,
-            base_from_camera=camera,
+            world_from_camera=world_from_camera,
             detections=measured,
-            table_z_base_m=self.plane.table_z_base_m,
+            table_z_world_m=table_z_world_m,
             object_specs=object_specs,
             prior=prior,
         )
         objects = localizer.localize(ctx)
         if not objects:
             raise LocalizationError("No workspace objects localized")
+        scene_img = SceneImage(
+            rgb=frame.image,
+            intrinsic=frame.intrinsic,
+            distortion=frame.distortion,
+            timestamp_s=frame.timestamp_s,
+        )
         return SceneObservation(
             objects=objects,
             zones=zones,
-            base_from_camera=FramePose(FrameId.ROBOT_MOUNT, camera),
+            base_from_camera=FramePose(FrameId.WORLD, world_from_camera),
             anchor_ids=anchors,
             timestamp_s=frame.timestamp_s,
+            image=scene_img,
         )
 
     def estimate_frame(self, frame: CameraFrame, detections: list[Detection], *,

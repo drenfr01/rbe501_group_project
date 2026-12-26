@@ -218,6 +218,29 @@ def test_concrete_adapters_conform_to_layer0_protocols() -> None:
         realistic_backend.close()
 
 
+def test_phase0b_layer0_protocols_and_conformance() -> None:
+    """New Phase 0B Layer-0 protocols and updated methods conform on concrete adapters."""
+    from rbe_501_so101.core.matching import Hungarian3DAssociator
+    from rbe_501_so101.core.protocols import (
+        ArtifactStore,
+        EmbodiedPlanner,
+        HardwareCapabilities,
+        LoweringStrategy,
+        ObjectAssociator,
+        ObjectMaskDetector,
+        ObservationBuilder,
+    )
+
+    assert hasattr(SafetyChecker, "reset_timing")
+    assert hasattr(HardwareCapabilities, "reset_control_clock")
+    assert hasattr(GraspGuard, "is_holding")
+    assert isinstance(Hungarian3DAssociator(), ObjectAssociator)
+    assert all(
+        cls is not None
+        for cls in (ObjectMaskDetector, EmbodiedPlanner, ArtifactStore, ObservationBuilder, LoweringStrategy)
+    )
+
+
 def test_skill_context_forwards_real_telemetry_to_anomaly_detector() -> None:
     """`SkillContext.step_and_trace()` must forward real jaw, velocity, phase, and empty-jaw telemetry."""
     from rbe_501_so101.core.types import AnomalyStepInput

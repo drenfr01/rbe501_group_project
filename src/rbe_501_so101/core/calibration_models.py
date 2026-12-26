@@ -190,6 +190,8 @@ class PhysicalSetupConfig:
     black_square_sizes_m: Mapping[int, float]
     planar_shape_residual_m: float = 0.003
     anchor_consistency_m: float = DEFAULT_ANCHOR_CONSISTENCY_M
+    approximate_camera_position_in_robot_base_m: tuple[float, float, float] | None = None
+    base_from_camera: Pose | None = None
 
     @property
     def table_z_world_m(self) -> float:
@@ -231,6 +233,12 @@ def parse_physical_setup_record(
         record.get("anchor_consistency_m", DEFAULT_ANCHOR_CONSISTENCY_M),
         "anchor_consistency_m",
     )
+    approx_cam = _parse_optional_vec3(record, "approximate_camera_position_in_robot_base_m")
+    base_from_cam = (
+        _parse_required_pose(record, "base_from_camera_4x4")
+        if record.get("base_from_camera_4x4") is not None
+        else None
+    )
     return PhysicalSetupConfig(
         status=str(record["status"]),
         measurements_verified=True,
@@ -248,6 +256,8 @@ def parse_physical_setup_record(
         black_square_sizes_m=sizes,
         planar_shape_residual_m=residual,
         anchor_consistency_m=anchor_consistency,
+        approximate_camera_position_in_robot_base_m=approx_cam,
+        base_from_camera=base_from_cam,
     )
 
 
@@ -317,6 +327,19 @@ def _parse_cube_dimensions(record: Mapping[str, Any]) -> tuple[float, float, flo
     if not np.all(np.isfinite(dims)) or np.any(dims <= 0.0):
         raise ValueError("Measured positive cube XYZ dimensions in meters are required")
     return (float(dims[0]), float(dims[1]), float(dims[2]))
+
+
+def _parse_optional_vec3(record: Mapping[str, Any], key: str) -> tuple[float, float, float] | None:
+    """Parse an optional finite 3-element coordinate list."""
+    raw = record.get(key)
+    if raw is None:
+        return None
+    if not isinstance(raw, list) or len(raw) != 3:
+        raise ValueError(f"{key} must be a 3-element list")
+    vals = np.asarray(raw, dtype=float)
+    if not np.all(np.isfinite(vals)):
+        raise ValueError(f"{key} entries must be finite")
+    return (float(vals[0]), float(vals[1]), float(vals[2]))
 
 
 def _parse_required_pose(record: Mapping[str, Any], key: str) -> Pose:

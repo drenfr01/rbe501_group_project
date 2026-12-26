@@ -74,10 +74,15 @@ class PhysicalTrajectoryPlanner:
         self._geom = geometry or RobotGeometry.from_model(
             model,
             sim_cfg,
-            gripper=GripperFrameSpec(site_name=sim_cfg.tcp_site, pinch_clearance_m=GripperConfig().pinch_clearance_m),
+            gripper=GripperFrameSpec(
+                site_name=sim_cfg.tcp_site,
+                pinch_clearance_m=GripperConfig().pinch_clearance_m,
+                held_jaw_offset_m=cfg.feedforward_grasp.held_jaw_offset_m,
+            ),
         )
         self._p_b = self._geom.gripper.pick_pinch_point_b(env_cfg.cube_side_m)
-        self._solver = JawIKSolver(
+        self._p_b_held = self._geom.gripper.held_pinch_point_b(env_cfg.cube_side_m)
+        self._pick_solver = JawIKSolver(
             model,
             ids,
             PinchIKConfig(),
@@ -86,6 +91,16 @@ class PhysicalTrajectoryPlanner:
             JawIKConfig(planar_axis=True),
             joint_limits=joint_limits,
         )
+        self._held_solver = JawIKSolver(
+            model,
+            ids,
+            PinchIKConfig(),
+            self._p_b_held,
+            lambda: 0.0,
+            JawIKConfig(planar_axis=True),
+            joint_limits=joint_limits,
+        )
+        self._solver = self._pick_solver
         self._pan_axis_xy = self._geom.pan_axis_xy_world_m
 
     @classmethod
@@ -134,20 +149,29 @@ class PhysicalTrajectoryPlanner:
         """Injected geometric safety checker used by this planner."""
         return self._safety
 
-    def pinch_forward(self, q: np.ndarray) -> np.ndarray:
-        """World-frame pinch-point XYZ (m) for joint configuration `q`."""
-        return self._solver.forward(q)
+    def _active_solver(self, *, held: bool) -> JawIKSolver:
+        """Select open-jaw (`held=False`) or closed-jaw (`held=True`) IK/FK solver view."""
+        return self._held_solver if held else self._pick_solver
+
+    def pinch_forward(self, q: np.ndarray, *, held: bool = False) -> np.ndarray:
+        """World-frame pinch-point XYZ (m) for joint configuration `q` (`held=True` uses closed-jaw frame)."""
+        return self._active_solver(held=held).forward(q)
 
     def tcp_pose(self, q: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """World-frame `(position_m, rotation_3x3)` of the gripper TCP site."""
         return self._solver.tcp_pose(q)
 
-    def apply_gravity_ff(self, q_ref: np.ndarray) -> np.ndarray:
-        """Add bounded static gravity feedforward (`torque / kp`) to the 5 arm joints."""
+    def apply_gravity_ff(self, q_ref: np.ndarray, *, scale: float = 1.0) -> np.ndarray:
+        """Add bounded static gravity feedforward (`scale * torque / kp`) to the 5 arm joints."""
+        s = float(scale)
+        if not math.isfinite(s) or not (0.0 <= s <= 1.0):
+            raise ValueError(f"gravity FF scale must be in [0, 1], got {scale}")
         out = np.asarray(q_ref, dtype=float).copy()
+        if s == 0.0:
+            return out
         out[: self._ids.n_arm] = compensate(
             out[: self._ids.n_arm],
-            self._gravity.torque(out),
+            self._gravity.torque(out) * s,
             self._kp,
             self._solver.arm_range,
             self._cfg.gravity_correction_limit_rad,
@@ -160,10 +184,13 @@ class PhysicalTrajectoryPlanner:
         q_seed: np.ndarray,
         jaw_axis: np.ndarray,
         gripper_rad: float,
+        *,
+        held: bool = False,
     ) -> tuple[np.ndarray, float]:
         """Solve one top-down oriented waypoint and verify shifted-table clearance."""
-        self._solver.desired_axis = np.asarray(jaw_axis, dtype=float)
-        result = self._solver.solve(xyz, q_seed, top_down=True)
+        solver = self._active_solver(held=held)
+        solver.desired_axis = np.asarray(jaw_axis, dtype=float)
+        result = solver.solve(xyz, q_seed, top_down=True)
         if not result.converged():
             raise PlanningError(f"IK failed at {xyz.round(4)} (err={result.error_m * 1000:.2f} mm)")
         q = result.q.copy()
@@ -177,6 +204,8 @@ class PhysicalTrajectoryPlanner:
         jaw_axis_world: np.ndarray,
         q_seed: np.ndarray,
         gripper_rad: float,
+        *,
+        held: bool = False,
     ) -> np.ndarray:
         """Solve one top-down Cartesian pinch target with jaw-axis alignment."""
         q, _ = self.solve_guarded_waypoint(
@@ -184,6 +213,7 @@ class PhysicalTrajectoryPlanner:
             np.asarray(q_seed, dtype=float),
             np.asarray(jaw_axis_world, dtype=float),
             float(gripper_rad),
+            held=held,
         )
         return q
 
@@ -281,7 +311,6 @@ class PhysicalTrajectoryPlanner:
         carry_end_xyz = np.array([target[0], target[1], carry_z], dtype=float)
         guard_top_xyz = target + np.array([0.0, 0.0, c.guard_window_m], dtype=float)
         floor_xyz = target + np.array([0.0, 0.0, c.lower_floor_margin_m], dtype=float)
-        retreat_xyz = target + np.array([0.0, 0.0, retreat_dz], dtype=float)
 
         carry_seg, axis_dest = self._solve_carry_elevated(
             start, carry_end_xyz, q_start, start_axis, grasp_rad, target_yaw_rad=target_yaw_rad
@@ -289,13 +318,18 @@ class PhysicalTrajectoryPlanner:
         prev_scene = self._temporarily_exempt(support_id)
         try:
             lower_app = self._solve_linear(
-                "lower_approach", carry_end_xyz, guard_top_xyz, carry_seg.waypoints_q[-1], axis_dest, grasp_rad
+                "lower_approach", carry_end_xyz, guard_top_xyz, carry_seg.waypoints_q[-1], axis_dest, grasp_rad, held=True
             )
             lower_full = self._solve_linear(
-                "lower", carry_end_xyz, floor_xyz, carry_seg.waypoints_q[-1], axis_dest, grasp_rad
+                "lower", carry_end_xyz, floor_xyz, carry_seg.waypoints_q[-1], axis_dest, grasp_rad, held=True
             )
+            q_target_held, _ = self.solve_guarded_waypoint(
+                target, lower_app.waypoints_q[-1], axis_dest, grasp_rad, held=True
+            )
+            retreat_start = self.pinch_forward(q_target_held, held=False)
+            retreat_end = retreat_start + np.array([0.0, 0.0, retreat_dz], dtype=float)
             retreat_seg = self._solve_linear(
-                "retreat", target, retreat_xyz, lower_app.waypoints_q[-1], axis_dest, open_rad
+                "retreat", retreat_start, retreat_end, q_target_held, axis_dest, open_rad, held=False
             )
         finally:
             self._restore_scene(prev_scene)
@@ -401,14 +435,16 @@ class PhysicalTrajectoryPlanner:
         lift_dz = c.lift_height_m if lift_height_m is None else float(lift_height_m)
         hover_xyz = cube_world + np.array([0.0, 0.0, c.hover_height_m], dtype=float)
         grasp_xyz = cube_world + np.array([0.0, 0.0, c.grasp_z_offset_m], dtype=float)
-        lift_xyz = grasp_xyz + np.array([0.0, 0.0, lift_dz], dtype=float)
         prev_scene = self._temporarily_exempt(object_id)
         try:
             axis_pick = _select_initial_axis(self._solver, hover_xyz, q_start, cube_yaw, branch_offset)
-            q_hover, clr_h = self.solve_guarded_waypoint(hover_xyz, q_start, axis_pick, open_rad)
+            q_hover, clr_h = self.solve_guarded_waypoint(hover_xyz, q_start, axis_pick, open_rad, held=False)
             hover_seg = PlannedSegment("hover_cube", (q_hover,), (hover_xyz,), clr_h)
-            descend_seg = self._solve_linear("descend", hover_xyz, grasp_xyz, q_hover, axis_pick, open_rad)
-            lift_seg = self._solve_linear("lift", grasp_xyz, lift_xyz, descend_seg.waypoints_q[-1], axis_pick, grasp_rad)
+            descend_seg = self._solve_linear("descend", hover_xyz, grasp_xyz, q_hover, axis_pick, open_rad, held=False)
+            q_grasp = descend_seg.waypoints_q[-1]
+            lift_start_xyz = self.pinch_forward(q_grasp, held=True)
+            lift_end_xyz = lift_start_xyz + np.array([0.0, 0.0, lift_dz], dtype=float)
+            lift_seg = self._solve_linear("lift", lift_start_xyz, lift_end_xyz, q_grasp, axis_pick, grasp_rad, held=True)
         finally:
             self._restore_scene(prev_scene)
         min_clr = min(hover_seg.min_clearance_m, descend_seg.min_clearance_m, lift_seg.min_clearance_m)
@@ -459,8 +495,8 @@ class PhysicalTrajectoryPlanner:
             yaw = base_yaw + ((t - t0 + math.pi) % (2.0 * math.pi) - math.pi) + alpha * yaw_correction
             axes.append(np.array([math.cos(yaw), math.sin(yaw), 0.0], dtype=float))
         all_pts = tuple([*climb_pts, *arc_pts])
-        raw_qs = self._solve_sequence(all_pts, q_seed, axes, gripper_rad)
-        return self._time_scale_and_verify("carry", raw_qs), axes[-1]
+        raw_qs = self._solve_sequence(all_pts, q_seed, axes, gripper_rad, held=True)
+        return self._time_scale_and_verify("carry", raw_qs, held=True), axes[-1]
 
     def _temporarily_exempt(self, object_id: str | None) -> CollisionScene | None:
         """Temporarily add `object_id` to `SafetyMonitor.collision_scene.exempt_ids`, returning prior scene."""
@@ -539,22 +575,28 @@ class PhysicalTrajectoryPlanner:
         c = self._cfg
         hover_xyz = cube_world + np.array([0.0, 0.0, c.hover_height_m])
         grasp_xyz = cube_world + np.array([0.0, 0.0, c.grasp_z_offset_m])
-        lift_xyz = grasp_xyz + np.array([0.0, 0.0, c.lift_height_m])
-        carry_end_xyz = np.array([dest_world[0], dest_world[1], lift_xyz[2]])
-        guard_top_xyz = dest_world + np.array([0.0, 0.0, c.guard_window_m])
-        retreat_xyz = dest_world + np.array([0.0, 0.0, c.retreat_height_m])
 
         axis_pick = _select_initial_axis(self._solver, hover_xyz, q_start, cube_yaw, branch_offset)
-        q_hover, clr_h = self.solve_guarded_waypoint(hover_xyz, q_start, axis_pick, open_rad)
+        q_hover, clr_h = self.solve_guarded_waypoint(hover_xyz, q_start, axis_pick, open_rad, held=False)
         hover_seg = PlannedSegment("hover_cube", (q_hover,), (hover_xyz,), clr_h)
-        descend_seg = self._solve_linear("descend", hover_xyz, grasp_xyz, q_hover, axis_pick, open_rad)
-        lift_seg = self._solve_linear("lift", grasp_xyz, lift_xyz, descend_seg.waypoints_q[-1], axis_pick, grasp_rad)
+        descend_seg = self._solve_linear("descend", hover_xyz, grasp_xyz, q_hover, axis_pick, open_rad, held=False)
+        q_grasp = descend_seg.waypoints_q[-1]
+        lift_start_xyz = self.pinch_forward(q_grasp, held=True)
+        lift_xyz = lift_start_xyz + np.array([0.0, 0.0, c.lift_height_m])
+        carry_end_xyz = np.array([dest_world[0], dest_world[1], lift_xyz[2]])
+        guard_top_xyz = dest_world + np.array([0.0, 0.0, c.guard_window_m])
+        lift_seg = self._solve_linear("lift", lift_start_xyz, lift_xyz, q_grasp, axis_pick, grasp_rad, held=True)
         carry_seg, axis_dest = self._solve_carry(lift_xyz, carry_end_xyz, lift_seg.waypoints_q[-1], axis_pick, grasp_rad)
         lower_seg = self._solve_linear(
-            "lower_approach", carry_end_xyz, guard_top_xyz, carry_seg.waypoints_q[-1], axis_dest, grasp_rad
+            "lower_approach", carry_end_xyz, guard_top_xyz, carry_seg.waypoints_q[-1], axis_dest, grasp_rad, held=True
         )
+        q_target_held, _ = self.solve_guarded_waypoint(
+            dest_world, lower_seg.waypoints_q[-1], axis_dest, grasp_rad, held=True
+        )
+        retreat_start = self.pinch_forward(q_target_held, held=False)
+        retreat_xyz = retreat_start + np.array([0.0, 0.0, c.retreat_height_m])
         retreat_seg = self._solve_linear(
-            "retreat", dest_world, retreat_xyz, lower_seg.waypoints_q[-1], axis_dest, open_rad
+            "retreat", retreat_start, retreat_xyz, q_target_held, axis_dest, open_rad, held=False
         )
         min_clr = min(s.min_clearance_m for s in (hover_seg, descend_seg, lift_seg, carry_seg, lower_seg, retreat_seg))
         return PlannedPickPlace(
@@ -578,7 +620,7 @@ class PhysicalTrajectoryPlanner:
         jaw_axis /= max(float(np.linalg.norm(jaw_axis)), 1e-9)
         start_xyz = plan.carry.waypoints_xyz[-1]
         floor_xyz = plan.dest_world_m + np.array([0.0, 0.0, self._cfg.lower_floor_margin_m])
-        return self._solve_linear("lower", start_xyz, floor_xyz, q_seed, jaw_axis, grasp_rad)
+        return self._solve_linear("lower", start_xyz, floor_xyz, q_seed, jaw_axis, grasp_rad, held=True)
 
     def _solve_linear(
         self,
@@ -588,11 +630,13 @@ class PhysicalTrajectoryPlanner:
         q_seed: np.ndarray,
         axis: np.ndarray,
         gripper_rad: float,
+        *,
+        held: bool = False,
     ) -> PlannedSegment:
         """Sequentially solve and time-scale a straight Cartesian segment with clearance checks."""
         points = linear_points(start_xyz, end_xyz, self._cfg.cartesian_step_m)
-        raw_qs = self._solve_sequence(points, q_seed, [axis] * len(points), gripper_rad)
-        return self._time_scale_and_verify(phase, raw_qs)
+        raw_qs = self._solve_sequence(points, q_seed, [axis] * len(points), gripper_rad, held=held)
+        return self._time_scale_and_verify(phase, raw_qs, held=held)
 
     def _solve_carry(
         self,
@@ -611,8 +655,8 @@ class PhysicalTrajectoryPlanner:
             _, t = polar_around_pan(pt, self._pan_axis_xy)
             yaw = base_yaw + ((t - t0 + math.pi) % (2.0 * math.pi) - math.pi)
             axes.append(np.array([math.cos(yaw), math.sin(yaw), 0.0], dtype=float))
-        raw_qs = self._solve_sequence(points, q_seed, axes, gripper_rad)
-        return self._time_scale_and_verify("carry", raw_qs), axes[-1]
+        raw_qs = self._solve_sequence(points, q_seed, axes, gripper_rad, held=True)
+        return self._time_scale_and_verify("carry", raw_qs, held=True), axes[-1]
 
     def _solve_sequence(
         self,
@@ -620,23 +664,25 @@ class PhysicalTrajectoryPlanner:
         q_seed: np.ndarray,
         axes: list[np.ndarray],
         gripper_rad: float,
+        *,
+        held: bool = False,
     ) -> list[np.ndarray]:
         """Solve sequential IK waypoints along `points`, seeding each from the previous solution."""
         qs: list[np.ndarray] = []
         seed = q_seed.copy()
         for pt, axis in zip(points, axes, strict=True):
-            q, _ = self.solve_guarded_waypoint(pt, seed, axis, gripper_rad)
+            q, _ = self.solve_guarded_waypoint(pt, seed, axis, gripper_rad, held=held)
             qs.append(q)
             seed = q
         return qs
 
-    def _time_scale_and_verify(self, phase: str, raw_qs: list[np.ndarray]) -> PlannedSegment:
+    def _time_scale_and_verify(self, phase: str, raw_qs: list[np.ndarray], *, held: bool = False) -> PlannedSegment:
         """Apply configured `TimeScaler` and verify shifted-table clearance on every final waypoint."""
         scaled_qs = resample_joint_trajectory(
             raw_qs, max_joint_step_rad=self._cfg.arm_rate_rad, scaler=self._scaler, n_arm=self._ids.n_arm
         )
         min_clr = min(self._verify_clearance(q) for q in scaled_qs)
-        xyzs = tuple(self.pinch_forward(q) for q in scaled_qs)
+        xyzs = tuple(self.pinch_forward(q, held=held) for q in scaled_qs)
         return PlannedSegment(phase, scaled_qs, xyzs, min_clr)
 
     def _verify_clearance(self, q: np.ndarray) -> float:

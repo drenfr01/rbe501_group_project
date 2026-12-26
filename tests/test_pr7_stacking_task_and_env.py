@@ -122,11 +122,13 @@ def _make_stack_ctx(obs_list: list[SceneObservation]) -> tuple[SkillContext, Ski
     observer = _SequenceObserver(obs_list)
     cfg = SkillConfig(
         table_z_world_m=0.4775 + 0.00491,
-        close_steps=2,
-        open_steps=2,
+        close_steps=12,
+        open_steps=12,
         settle_steps=1,
         hold_steps=2,
     )
+    from rbe_501_so101.control.lowering_strategies import GuardedLoweringStrategy
+
     ctx = SkillContext(
         backend=_FakeBackend(),
         planner=planner,
@@ -139,6 +141,7 @@ def _make_stack_ctx(obs_list: list[SceneObservation]) -> tuple[SkillContext, Ski
         abort=_FakeAbortToken(),
         converter=converter,
         config=cfg,
+        lowering_strategy=GuardedLoweringStrategy(),
     )
     return ctx, SkillKit.default(), planner, observer
 

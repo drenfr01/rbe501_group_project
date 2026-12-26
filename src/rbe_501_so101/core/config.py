@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
-from math import pi
+from math import ceil, pi
 from pathlib import Path
 from typing import Any
 
@@ -368,13 +368,24 @@ class StationaryCaptureConfig:
     max_yaw_spread_rad: float = pi * 2.0 / 180.0
     max_cv_yaw_spread_rad: float = pi * 5.0 / 180.0
     required_anchors: tuple[int, ...] = (0, 6)
+    min_frame_quorum: int | None = None
+    burst_match_max_dist_m: float = 0.020
 
     def __post_init__(self) -> None:
-        """Reject non-positive frame counts or spread limits."""
+        """Reject non-positive frame counts, invalid quorum, or spread limits."""
         if self.num_frames < 1:
             raise ValueError("num_frames must be >= 1")
         if self.max_xy_spread_m <= 0.0 or self.max_yaw_spread_rad <= 0.0 or self.max_cv_yaw_spread_rad <= 0.0:
             raise ValueError("spread thresholds must be positive")
+        if self.burst_match_max_dist_m <= 0.0:
+            raise ValueError("burst_match_max_dist_m must be positive")
+        if self.min_frame_quorum is not None and not (1 <= self.min_frame_quorum <= self.num_frames):
+            raise ValueError(f"min_frame_quorum must be in [1, {self.num_frames}], got {self.min_frame_quorum}")
+
+    @property
+    def resolved_quorum(self) -> int:
+        """Minimum agreeing frames required inside one stationary burst."""
+        return ceil(self.num_frames / 2) if self.min_frame_quorum is None else self.min_frame_quorum
 
     @classmethod
     def from_pick_place(cls, cfg: Any) -> StationaryCaptureConfig:
@@ -406,6 +417,30 @@ class StackStabilityTolerances:
 
 
 @dataclass(frozen=True)
+class FeedforwardAndGraspConfig:
+    """Shared downward gravity-FF, held-jaw `X_site` offset, and safe-release tolerances."""
+
+    downward_gravity_ff_scale: float = 1.0
+    ff_blend_steps: int = 3
+    held_jaw_offset_m: float = 0.0
+    release_timeout_max_z_err_m: float = 0.006
+    jaw_open_verify_tol_rad: float = 0.08
+
+    def __post_init__(self) -> None:
+        """Validate downward-FF scale, ramp length, jaw offset range, and release thresholds."""
+        if not np.isfinite(self.downward_gravity_ff_scale) or not (0.0 <= self.downward_gravity_ff_scale <= 1.0):
+            raise ValueError(f"downward_gravity_ff_scale must be in [0, 1], got {self.downward_gravity_ff_scale}")
+        if self.ff_blend_steps < 1:
+            raise ValueError(f"ff_blend_steps must be >= 1, got {self.ff_blend_steps}")
+        if not np.isfinite(self.held_jaw_offset_m) or not (-0.006 <= self.held_jaw_offset_m <= 0.006):
+            raise ValueError(f"held_jaw_offset_m must be in [-0.006, 0.006], got {self.held_jaw_offset_m}")
+        if not np.isfinite(self.release_timeout_max_z_err_m) or self.release_timeout_max_z_err_m <= 0.0:
+            raise ValueError(f"release_timeout_max_z_err_m must be > 0, got {self.release_timeout_max_z_err_m}")
+        if not np.isfinite(self.jaw_open_verify_tol_rad) or self.jaw_open_verify_tol_rad <= 0.0:
+            raise ValueError(f"jaw_open_verify_tol_rad must be > 0, got {self.jaw_open_verify_tol_rad}")
+
+
+@dataclass(frozen=True)
 class SkillConfig:
     """Pure Layer 0 parameter bundle shared by composable manipulation skills."""
 
@@ -415,8 +450,8 @@ class SkillConfig:
     cube_side_m: float = PHYSICAL_CUBE_SIDE_M
     open_rad: float = 0.7853981633974483
     grasp_rad: float = -0.17453292519943295
-    close_steps: int = 30
-    open_steps: int = 20
+    close_steps: int = 44
+    open_steps: int = 42
     settle_steps: int = 12
     hold_steps: int = 30
     max_retries: int = 2
@@ -437,3 +472,4 @@ class SkillConfig:
     grasp_confirm_steps: int = 4
     slip_confirm_steps: int = 5
     control_dt_s: float = 1.0 / 30.0
+    feedforward_grasp: FeedforwardAndGraspConfig = field(default_factory=FeedforwardAndGraspConfig)

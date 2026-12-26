@@ -10,7 +10,7 @@ from typing import Any
 import numpy as np
 
 from rbe_501_so101.core.config import ARM_DOF
-from rbe_501_so101.core.enums import SkillPhase
+from rbe_501_so101.core.enums import FailureCategory, SkillPhase
 from rbe_501_so101.core.geometry import FrameConverter
 from rbe_501_so101.core.protocols import (
     AbortToken,
@@ -19,7 +19,9 @@ from rbe_501_so101.core.protocols import (
     GraspGuard,
     GraspHardwareBackend,
     LoweringController,
+    LoweringStrategy,
     MotionPlanner,
+    ObjectAssociator,
     ResidualPolicy,
     SceneObserver,
     SegmentTracker,
@@ -28,16 +30,14 @@ from rbe_501_so101.core.types import (
     AnomalyStepInput,
     PhaseTransitionRecord,
     PlannedSegment,
+    RecoverableSkillFailure,
     RobotState,
     SceneObservation,
     SkillConfig,
     StepTraceRecord,
+    TrackingContext,
     WorldModel,
 )
-
-
-class RecoverableSkillFailure(RuntimeError):
-    """Raised when a skill fails in a retryable way (e.g., missed grasp or carry slip)."""
 
 
 @dataclass(frozen=True)
@@ -87,10 +87,36 @@ class SkillContext:
     phase: SkillPhase | str = SkillPhase.INIT
     step_count: int = 0
     elapsed_s: float = 0.0
-    is_parked: bool = False
+    lowering_strategy: LoweringStrategy | None = None
+    associator: ObjectAssociator | None = None
     observations: list[dict[str, Any]] = field(default_factory=list)
     transitions: list[PhaseTransitionRecord] = field(default_factory=list)
     steps: list[StepTraceRecord] = field(default_factory=list)
+
+    def is_parked(self, tol_rad: float = math.radians(5.0)) -> bool:
+        """Derived park check comparing measured arm `qpos` against `config.observation_deg`."""
+        if self.last_state is None:
+            return False
+        target = np.deg2rad(np.asarray(self.config.observation_deg[:ARM_DOF], dtype=float))
+        return bool(np.max(np.abs(self.last_state.arm_qpos - target)) <= tol_rad)
+
+    def commit_world(
+        self,
+        new_world: WorldModel,
+        *,
+        exempt_object_ids: frozenset[str] = frozenset(),
+    ) -> WorldModel:
+        """Single mutation gateway updating `self.world` and syncing `CollisionScene` atomically."""
+        self.world = new_world
+        self.sync_collision_scene(exempt_object_ids=exempt_object_ids)
+        return self.world
+
+    def resume_control_clock(self) -> None:
+        """Reset backend control deadline/velocity baseline and anomaly continuity after pauses."""
+        reset_clk = getattr(self.backend, "reset_control_clock", None)
+        if callable(reset_clk):
+            reset_clk()
+        self.anomaly.reset_continuity()
 
     def transition(self, next_phase: SkillPhase | str, reason: str, metrics: dict[str, float] | None = None) -> None:
         """Record a phase transition with current step and timestamp."""
@@ -128,7 +154,6 @@ class SkillContext:
         state = self.backend.step()
         self.last_state = state
         self.step_count += 1
-        self.is_parked = False
         dt_s = float(self.backend.last_loop_dt_s)
         self.elapsed_s += dt_s if dt_s > 0.0 else self.config.control_dt_s
         jaw_pct = float(self.backend.gripper_pct_from_rad(state.gripper_qpos))
@@ -148,7 +173,7 @@ class SkillContext:
                 expect_empty_jaw=expect_empty_jaw,
             )
         )
-        pinch = self.planner.pinch_forward(state.qpos)
+        pinch = self._pinch_forward(state.qpos, held=is_grasped)
         res_deg = (
             tuple(0.0 for _ in range(ARM_DOF))
             if residual_rad is None
@@ -172,6 +197,45 @@ class SkillContext:
         )
         return state
 
+    def _pinch_forward(self, q: np.ndarray, *, held: bool) -> np.ndarray:
+        """Call `planner.pinch_forward(q, held=...)` with fallback for legacy 1-arg fakes."""
+        try:
+            return np.asarray(self.planner.pinch_forward(q, held=held), dtype=float)
+        except TypeError:
+            return np.asarray(self.planner.pinch_forward(q), dtype=float)
+
+    def _compute_tracker_step(
+        self,
+        *,
+        state: RobotState,
+        q_ref: np.ndarray,
+        phase_name: str,
+        progress: float,
+        is_grasped: bool,
+        policy: ResidualPolicy | None,
+        context: TrackingContext | None,
+    ) -> Any:
+        """Call `tracker.compute_step`, tolerating legacy fakes without `context` kwarg."""
+        try:
+            return self.tracker.compute_step(
+                state=state,
+                q_ref=q_ref,
+                phase=phase_name,
+                phase_progress=progress,
+                is_grasped=is_grasped,
+                context=context,
+                policy=policy,
+            )
+        except TypeError:
+            return self.tracker.compute_step(
+                state=state,
+                q_ref=q_ref,
+                phase=phase_name,
+                phase_progress=progress,
+                is_grasped=is_grasped,
+                policy=policy,
+            )
+
     def track_segment(
         self,
         segment: PlannedSegment,
@@ -180,6 +244,7 @@ class SkillContext:
         policy: ResidualPolicy | None = None,
         is_grasped: bool = False,
         check_slip: bool = False,
+        context: TrackingContext | None = None,
     ) -> RobotState:
         """Execute every waypoint of `segment` through the shared `SegmentTracker`."""
         self.transition(phase_name, f"start_{segment.phase}")
@@ -190,20 +255,20 @@ class SkillContext:
             state = self.backend.ramp_to(goal, self.config.park_duration_s)
             self.anomaly.reset_continuity()
             self.last_state = state
-            self.is_parked = False
             return state
         state = self.last_state if self.last_state is not None else self.backend.step()
         self.last_state = state
         for idx, q_ref in enumerate(segment.waypoints_q):
             self.abort.check()
             progress = float(idx / max(n - 1, 1))
-            cmd = self.tracker.compute_step(
+            cmd = self._compute_tracker_step(
                 state=state,
                 q_ref=q_ref,
-                phase=str(phase_name),
-                phase_progress=progress,
+                phase_name=str(phase_name),
+                progress=progress,
                 is_grasped=is_grasped,
                 policy=policy,
+                context=context,
             )
             self.backend.apply_delta(cmd.delta_arm_rad)
             self.backend.set_gripper_rad(float(q_ref[ARM_DOF]))
@@ -216,7 +281,10 @@ class SkillContext:
             if check_slip:
                 jaw_pct = float(self.backend.gripper_pct_from_rad(state.gripper_qpos))
                 if not self.grasp_guard.check_retained(jaw_pct):
-                    raise RecoverableSkillFailure(f"Carry slip detected during {phase_name} (jaw={jaw_pct:.1f}%)")
+                    raise RecoverableSkillFailure(
+                        f"Carry slip detected during {phase_name} (jaw={jaw_pct:.1f}%)",
+                        category=FailureCategory.CARRY_SLIP,
+                    )
         return state
 
     def serialize_anomalies(self) -> tuple[dict[str, Any], ...]:
